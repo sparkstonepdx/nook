@@ -9,9 +9,11 @@ package core
 //	            the server's authorized_keys. The password or key is never written anywhere.
 //	3. check    Debian, root or passwordless sudo
 //	4. install  setup-server.sh from GitHub, as in the README
-//	5. move     (when asked) this server makes a pairing code and the new one runs `nook-admin move from`
+//	5. secure   (when asked) your own public key into the login user's authorized_keys, and password logins off
+//	            (/etc/ssh/sshd_config.d/00-nook.conf, checked with sshd -t before ssh reloads)
+//	6. move     (when asked) this server makes a pairing code and the new one runs `nook-admin move from`
 //	            with it: the same move as nook-admin move, driven from here
-//	6. finish   this server's key comes out of the new server's authorized_keys again
+//	7. finish   this server's key comes out of the new server's authorized_keys again
 //
 // One setup runs at a time; its progress is /var/lib/nook/server-setup.json, which the dashboard polls.
 
@@ -40,6 +42,7 @@ const (
 	SetupConnect = "connect"
 	SetupCheck   = "check"
 	SetupInstall = "install"
+	SetupSecure  = "secure"
 	SetupMove    = "move"
 	SetupFinish  = "finish"
 )
@@ -89,6 +92,7 @@ type HostKey struct {
 type SetupJob struct {
 	SetupTarget
 	Move        bool      `json:"move"`
+	SSH         SetupSSH  `json:"ssh"`
 	Fingerprint string    `json:"fingerprint"`
 	Step        string    `json:"step"`
 	Log         []string  `json:"log"`
@@ -169,11 +173,45 @@ type SetupLogin struct {
 	Key      string
 }
 
+// SetupSSH is what to change about SSH on the new server: a public key of yours to log in with, and password
+// logins off.
+type SetupSSH struct {
+	PublicKey  string `json:"publicKey,omitempty"`
+	NoPassword bool   `json:"noPassword,omitempty"`
+}
+
+// checkPublicKey is key as one authorized_keys line, if it's an SSH public key.
+func checkPublicKey(key string) (string, error) {
+	key = strings.TrimSpace(key)
+	if strings.Contains(key, "PRIVATE KEY") {
+		return "", errors.New("that's a private key: give the public one (the .pub file beside it), and keep the private key to yourself")
+	}
+	if strings.ContainsAny(key, "\r\n") {
+		return "", errors.New("give one public key, on one line")
+	}
+	w := strings.Fields(key)
+	if len(w) < 2 || !regexp.MustCompile(`^(ssh-(ed25519|rsa)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com)$`).MatchString(w[0]) {
+		return "", errors.New("that isn't an SSH public key (it starts with ssh-ed25519, ssh-rsa or ecdsa-sha2-…)")
+	}
+	if _, err := RunInput(key+"\n", "ssh-keygen", "-lf", "-"); err != nil {
+		return "", errors.New("that SSH public key doesn't read: copy the whole line from the .pub file")
+	}
+	return key, nil
+}
+
 // SetupServer checks what it can, then sets the server up in the background (follow it in ServerSetupStatus).
-func (h *Host) SetupServer(t SetupTarget, fingerprint string, login SetupLogin, move bool) error {
+func (h *Host) SetupServer(t SetupTarget, fingerprint string, login SetupLogin, sshOpts SetupSSH, move bool) error {
 	t, err := t.check()
 	if err != nil {
 		return err
+	}
+	if sshOpts.PublicKey != "" {
+		if sshOpts.PublicKey, err = checkPublicKey(sshOpts.PublicKey); err != nil {
+			return err
+		}
+	}
+	if sshOpts.NoPassword && sshOpts.PublicKey == "" && login.Key == "" {
+		return errors.New("turning password logins off needs a key to log in with: add your public key, or log in with your private key")
 	}
 	if !fingerRE.MatchString(strings.TrimSpace(fingerprint)) {
 		return errors.New("check the server's fingerprint first")
@@ -197,7 +235,7 @@ func (h *Host) SetupServer(t SetupTarget, fingerprint string, login SetupLogin, 
 		return errors.New("a server is already being set up")
 	}
 	now := time.Now().UTC()
-	j := &SetupJob{SetupTarget: t, Move: move, Fingerprint: strings.TrimSpace(fingerprint), Step: SetupScan, Started: now, Updated: now, Log: []string{}}
+	j := &SetupJob{SetupTarget: t, Move: move, SSH: sshOpts, Fingerprint: strings.TrimSpace(fingerprint), Step: SetupScan, Started: now, Updated: now, Log: []string{}}
 	saveSetup(j)
 	go func() {
 		defer setupMu.Unlock()
@@ -380,7 +418,15 @@ func (h *Host) runSetup(j *SetupJob, login SetupLogin) error {
 		return fmt.Errorf("the install failed: %s", sshError(out, err))
 	}
 
-	// 5. the move, or the first login
+	// 5. your key, and password logins off
+	if j.SSH.PublicKey != "" || j.SSH.NoPassword {
+		j.step(SetupSecure)
+		if err := secureSSH(j, kh, key, sudo, login.Key != ""); err != nil {
+			return err
+		}
+	}
+
+	// 6. the move, or the first login
 	if j.Move {
 		j.step(SetupMove)
 		code, err := h.PairCode()
@@ -531,3 +577,45 @@ func sshError(out string, err error) string {
 
 // shellQuote quotes s for sh.
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// sshdDropIn turns password logins off. Debian reads sshd_config.d/*.conf before the rest, and the first value
+// of a setting wins, so this beats a cloud image's 50-cloud-init.conf.
+const sshdDropIn = `# Written by nook when it set this server up: keys only.
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin prohibit-password
+`
+
+func secureSSH(j *SetupJob, kh string, key sshAuth, sudo string, loggedInWithKey bool) error {
+	t := j.SetupTarget
+	if pk := j.SSH.PublicKey; pk != "" {
+		q := shellQuote(pk)
+		add := "umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && (grep -qxF " + q + " ~/.ssh/authorized_keys || printf '%s\\n' " + q + " >> ~/.ssh/authorized_keys)"
+		if out, err := sshRun(t, kh, key, add, nil); err != nil {
+			return fmt.Errorf("adding your key: %s", sshError(out, err))
+		}
+		w := strings.Fields(pk)
+		j.line(fmt.Sprintf("added your %s key%s to %s's authorized_keys", w[0], map[bool]string{true: " (" + strings.Join(w[2:], " ") + ")", false: ""}[len(w) > 2], t.User))
+	}
+	if !j.SSH.NoPassword {
+		return nil
+	}
+	if j.SSH.PublicKey == "" && !loggedInWithKey {
+		return errors.New("not turning password logins off: there'd be no key of yours to log in with")
+	}
+	conf := "/etc/ssh/sshd_config.d/00-nook.conf"
+	cmd := sudo + "sh -c " + shellQuote("mkdir -p /etc/ssh/sshd_config.d && printf '%s' "+shellQuote(sshdDropIn)+" > "+conf+".new && "+
+		"(grep -qiE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config.d' /etc/ssh/sshd_config || { rm -f "+conf+".new; echo 'sshd_config does not include sshd_config.d'; exit 3; }) && "+
+		"mv "+conf+".new "+conf+" && sshd -t && (systemctl reload ssh || systemctl reload sshd) && "+
+		"sshd -T 2>/dev/null | grep -i '^passwordauthentication'")
+	out, err := sshRun(t, kh, key, cmd, nil)
+	if err != nil {
+		sshRun(t, kh, key, sudo+"rm -f "+conf, nil) // never leave a config sshd won't take
+		return fmt.Errorf("turning password logins off: %s", sshError(out, err))
+	}
+	if !strings.Contains(strings.ToLower(out), "passwordauthentication no") {
+		return fmt.Errorf("wrote %s, but sshd still allows passwords (%s): check the other files in /etc/ssh/sshd_config.d", conf, strings.TrimSpace(out))
+	}
+	j.line("password logins are off: SSH takes keys only (" + conf + ")")
+	return nil
+}
