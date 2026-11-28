@@ -286,7 +286,7 @@ func (s *Server) routes() []route {
 	add("POST", "/api/apps/:app/login", false, helper("setLogin", p("app", "on"), true))
 	add("POST", "/api/apps/:app/ports", false, helper("setPorts", p("app", "ports", "revoke"), true))
 	add("POST", "/api/servers/scan", false, helper("serverScan", p("host", "port", "user"), false))
-	add("POST", "/api/servers/setup", false, helper("serverSetup", p("host", "port", "user", "fingerprint", "move"), false))
+	add("POST", "/api/servers/setup", false, helper("serverSetup", p("host", "port", "user", "fingerprint", "move", "publicKey", "noPassword"), false))
 	add("GET", "/api/servers/setup", false, helper("serverSetupStatus", nil, false))
 	add("GET", "/api/system", false, helper("systemStatus", nil, false))
 	add("POST", "/api/system/check", false, helper("systemCheck", nil, true))

@@ -351,7 +351,7 @@ func Dispatch(req *rpc.Request) rpc.Response {
 	case "serverSetup":
 		port, _ := strconv.Atoi(p["port"])
 		err := New(io.Discard).SetupServer(SetupTarget{Host: p["host"], Port: port, User: p["user"]}, p["fingerprint"],
-			SetupLogin{Password: req.Set["password"], Key: req.Set["key"]}, p["move"] == "true")
+			SetupLogin{Password: req.Set["password"], Key: req.Set["key"]}, SetupSSH{PublicKey: p["publicKey"], NoPassword: p["noPassword"] == "true"}, p["move"] == "true")
 		return data(map[string]any{"started": err == nil}, err)
 	case "serverSetupStatus":
 		return data(map[string]any{"job": ServerSetupStatus()}, nil)

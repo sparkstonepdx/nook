@@ -13,6 +13,7 @@ import (
 type fakeServer struct {
 	line, fingerprint string
 	os, uid, sudo     string
+	sshdT             string
 	cmds              []string
 	auths             []sshAuth
 }
@@ -25,7 +26,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 	}
 	pub, _ := os.ReadFile(filepath.Join(dir, "host.pub"))
 	w := strings.Fields(string(pub))
-	f := &fakeServer{line: "203.0.113.7 " + w[0] + " " + w[1], os: "debian 12", uid: "0"}
+	f := &fakeServer{line: "203.0.113.7 " + w[0] + " " + w[1], os: "debian 12", uid: "0", sshdT: "passwordauthentication no\n"}
 	out, _ := RunInput(f.line+"\n", "ssh-keygen", "-lf", "-")
 	f.fingerprint = strings.Fields(out)[1]
 
@@ -47,6 +48,8 @@ func newFakeServer(t *testing.T) *fakeServer {
 			out = "os=" + f.os + "\nuid=" + f.uid + "\n" + f.sudo
 		case strings.Contains(cmd, "nook-admin invite"):
 			out = "https://203.0.113.7:8443/invite?t=abc\n"
+		case strings.Contains(cmd, "00-nook.conf"):
+			out = f.sshdT
 		case strings.Contains(cmd, "echo installing"):
 			out = "==> packages\n==> nook-admin\n"
 		}
@@ -55,7 +58,9 @@ func newFakeServer(t *testing.T) *fakeServer {
 		}
 		return out, nil
 	}
-	t.Cleanup(func() { sshKeyscan, sshRun, sshDir, setupFile, setupScript = oldScan, oldRun, oldDir, oldFile, oldScript })
+	t.Cleanup(func() {
+		sshKeyscan, sshRun, sshDir, setupFile, setupScript = oldScan, oldRun, oldDir, oldFile, oldScript
+	})
 	return f
 }
 
@@ -175,5 +180,55 @@ func TestSetupKeyLogin(t *testing.T) {
 	}
 	if st, _ := os.Stat(a.key); st.Mode().Perm() != 0o600 {
 		t.Fatalf("key file is %v", st.Mode())
+	}
+}
+
+func TestCheckPublicKey(t *testing.T) {
+	dir := t.TempDir()
+	exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "adam@laptop", "-f", filepath.Join(dir, "k")).Run()
+	pub, _ := os.ReadFile(filepath.Join(dir, "k.pub"))
+	priv, _ := os.ReadFile(filepath.Join(dir, "k"))
+	if got, err := checkPublicKey(" " + string(pub) + "\n"); err != nil || !strings.HasSuffix(got, "adam@laptop") {
+		t.Fatalf("%q %v", got, err)
+	}
+	if _, err := checkPublicKey(string(priv)); err == nil || !strings.Contains(err.Error(), "private key") {
+		t.Fatalf("a private key: %v", err)
+	}
+	for _, bad := range []string{"ssh-ed25519 notbase64", "hello", string(pub) + "\n" + string(pub)} {
+		if _, err := checkPublicKey(bad); err == nil {
+			t.Errorf("%q was taken", bad)
+		}
+	}
+}
+
+func TestSetupSecure(t *testing.T) {
+	f := newFakeServer(t)
+	dir := t.TempDir()
+	exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "adam@laptop", "-f", filepath.Join(dir, "k")).Run()
+	pub, _ := os.ReadFile(filepath.Join(dir, "k.pub"))
+	pk, _ := checkPublicKey(string(pub))
+	target := SetupTarget{Host: "203.0.113.7", Port: 22, User: "root"}
+
+	j := &SetupJob{SetupTarget: target, Fingerprint: f.fingerprint, SSH: SetupSSH{PublicKey: pk, NoPassword: true}}
+	if err := New(io.Discard).runSetup(j, SetupLogin{Password: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if !f.ran("grep -qxF '"+pk+"'") || !f.ran("PasswordAuthentication no") || !f.ran("sshd -t") {
+		t.Fatalf("commands: %q", f.cmds)
+	}
+	if !strings.Contains(strings.Join(j.Log, "\n"), "password logins are off") {
+		t.Fatalf("log: %q", j.Log)
+	}
+
+	// sshd still taking passwords (another file wins) is an error, not a quiet success
+	f.sshdT, f.cmds = "passwordauthentication yes\n", nil
+	j = &SetupJob{SetupTarget: target, Fingerprint: f.fingerprint, SSH: SetupSSH{PublicKey: pk, NoPassword: true}}
+	if err := New(io.Discard).runSetup(j, SetupLogin{Password: "x"}); err == nil || !strings.Contains(err.Error(), "still allows passwords") {
+		t.Fatalf("passwords still on: %v", err)
+	}
+
+	// no key to fall back on: refused before anything
+	if err := New(io.Discard).SetupServer(target, f.fingerprint, SetupLogin{Password: "x"}, SetupSSH{NoPassword: true}, false); err == nil || !strings.Contains(err.Error(), "needs a key") {
+		t.Fatalf("no key: %v", err)
 	}
 }
