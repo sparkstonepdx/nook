@@ -5,19 +5,20 @@ import { ago } from "./format";
 
 type HostKey = { type: string; fingerprint: string };
 type Job = {
-  host: string; port: number; user: string; move: boolean; fingerprint: string; step: string; log: string[];
+  host: string; port: number; user: string; move: boolean; ssh?: { publicKey?: string; noPassword?: boolean }; fingerprint: string; step: string; log: string[];
   started: string; updated: string; done?: boolean; error?: string; invite?: string;
 };
 
-const steps = (move: boolean) => [
+const steps = (move: boolean, ssh?: Job["ssh"]) => [
   ["connect", "Log in and add this server's key"],
   ["check", "Check it's Debian"],
   ["install", "Install nook"],
+  ...(ssh?.publicKey || ssh?.noPassword ? [["secure", [ssh.publicKey && "Add your key", ssh.noPassword && "turn password logins off"].filter(Boolean).join(", ")]] : []),
   ...(move ? [["move", "Move every app there"]] : []),
   ["finish", "Take this server's key back out"],
 ] as const;
 
-const order = ["scan", "connect", "check", "install", "move", "finish"];
+const order = ["scan", "connect", "check", "install", "secure", "move", "finish"];
 
 // The Servers part of the Server page: set a fresh VPS up from here over SSH, and the last setup's state.
 export function ServerSetup() {
@@ -40,7 +41,7 @@ export function ServerSetup() {
               <span class={`status-dot status-${j().error ? "tight" : j().done ? "ok" : "watch"}`} aria-hidden="true" />
               <span class="row-main">
                 <span>{j().error ? `Setting up ${j().host} stopped` : j().done ? `${j().host} is set up${j().move ? " and this server moved there" : ""}` : `Setting up ${j().host}…`}</span>
-                <small>{j().done ? `${ago(Date.parse(j().updated) / 1000)}` : (steps(j().move).find(([s]) => s === j().step)?.[1] ?? "Reading its host key")}</small>
+                <small>{j().done ? `${ago(Date.parse(j().updated) / 1000)}` : (steps(j().move, j().ssh).find(([s]) => s === j().step)?.[1] ?? "Reading its host key")}</small>
               </span>
               <span class="row-end">
                 <button class="btn btn-secondary btn-sm" onClick={() => setOpen(true)}>{running() ? "Follow" : "Details"}</button>
@@ -74,6 +75,10 @@ function SetupForm(props: { onStarted: () => void }) {
   const [by, setBy] = createSignal<"password" | "key">("password");
   const [secret, setSecret] = createSignal("");
   const [move, setMove] = createSignal(false);
+  const [pub, setPub] = createSignal("");
+  const [noPw, setNoPw] = createSignal(false);
+  // turning passwords off needs a key left to log in with: yours, or the private key you're logging in with
+  const canNoPw = () => !!pub().trim() || by() === "key";
   const [keys, setKeys] = createSignal<HostKey[] | null>(null);
   const [asking, setAsking] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
@@ -92,7 +97,7 @@ function SetupForm(props: { onStarted: () => void }) {
   const start = async () => {
     setBusy(true); setError("");
     try {
-      await api("/api/servers/setup", { ...target(), fingerprint: key()!.fingerprint, move: move(), set: { [by()]: secret() } });
+      await api("/api/servers/setup", { ...target(), fingerprint: key()!.fingerprint, move: move(), publicKey: pub().trim(), noPassword: noPw() && canNoPw(), set: { [by()]: secret() } });
       setSecret("");
       props.onStarted();
     } catch (err) { setError((err as Error).message); }
@@ -121,6 +126,23 @@ function SetupForm(props: { onStarted: () => void }) {
           <input class="input" type="password" required autocomplete="off" value={secret()} onInput={(e) => setSecret(e.currentTarget.value)} />
         </Field>
       </Show>
+      <Field label="Your SSH key" hint="Optional: the public key (.pub) from your computer, so you can log in yourself. nook takes its own key back out when it's done.">
+        <textarea class="textarea mono" rows={2} autocomplete="off" spellcheck={false} placeholder="ssh-ed25519 AAAA… you@laptop" value={pub()} onInput={(e) => setPub(e.currentTarget.value)} />
+      </Field>
+      <div class="actions-row">
+        <label class="btn btn-secondary btn-sm file-btn">
+          Load a .pub file
+          <input type="file" accept=".pub,text/plain" hidden onChange={async (e) => {
+            const f = e.currentTarget.files?.[0];
+            if (f) setPub((await f.text()).trim());
+            e.currentTarget.value = "";
+          }} />
+        </label>
+      </div>
+      <label class="switch-row">
+        <input type="checkbox" role="switch" checked={noPw() && canNoPw()} disabled={!canNoPw()} onChange={(e) => setNoPw(e.currentTarget.checked)} />
+        <span><span>Turn password logins off</span><small>{canNoPw() ? "SSH then takes keys only. Checked with sshd -t before ssh reloads." : "Add your key first (or log in with your private key), so there's still a way in."}</small></span>
+      </label>
       <label class="switch-row">
         <input type="checkbox" role="switch" checked={move()} onChange={(e) => setMove(e.currentTarget.checked)} />
         <span><span>Move this server there</span><small>Every app, its data, users and settings, through a last backup. Off: only install nook there.</small></span>
@@ -157,7 +179,7 @@ function Progress(props: { job: Job; again: () => void }) {
   return (
     <div class="stack">
       <ul class="list">
-        <For each={steps(props.job.move)}>
+        <For each={steps(props.job.move, props.job.ssh)}>
           {([s, label]) => {
             const i = order.indexOf(s);
             const state = () => (i < at() || (props.job.done && !props.job.error) ? "ok" : i === at() ? (props.job.error ? "tight" : "watch") : "learning");
