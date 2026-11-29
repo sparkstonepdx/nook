@@ -1,7 +1,8 @@
-import { For, Show, createResource, createRoot, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createResource, createRoot, createSignal } from "solid-js";
 import { api, attempt, runCmd, say } from "./api";
 import { Confirm, Field, Sheet } from "./components";
 import { bytes } from "./format";
+import { live } from "./live";
 
 // Backups (core/backup.go): set up once with an S3-compatible bucket, then daily, before each update, and on
 // demand. Its own page (/backups); each app's Manage sheet has its own switch and Restore.
@@ -13,19 +14,24 @@ export type BackupStatus = {
 };
 type Snapshot = { id: string; short_id: string; time: string; hostname: string; tags: string[] };
 
-// fetched when a page that shows it opens, not at startup (which may be the login page)
-const [on, setOn] = createSignal(false);
-const [status, { refetch: refetchStatus }] = createRoot(() => createResource(on, () => api<BackupStatus>("/api/backup").catch(() => undefined)));
-const load = () => (on() ? refetchStatus() : setOn(true));
+// live once a page that shows it opens (not at startup, which may be the login page), and kept across pages
+const [status, setStatus] = createSignal<BackupStatus>();
+let poke: (() => void) | undefined;
+const refetchStatus = () => poke?.();
+const load = () => {
+  if (poke) return;
+  createRoot(() => {
+    const b = live<BackupStatus>("backup");
+    createEffect(() => { const d = b.data(); if (d) setStatus(d); });
+    poke = b.poke;
+  });
+};
 export { status as backupStatus, refetchStatus };
 
 const when = (unix: number) => new Date(unix * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
 
 export function Backups() {
   load();
-  // poll while one runs
-  const timer = setInterval(() => status()?.running && refetchStatus(), 2000);
-  onCleanup(() => clearInterval(timer));
   return (
     <div class="stack backups">
       <Show when={status()} fallback={<p class="hint">Reading…</p>}>
@@ -109,7 +115,7 @@ function BackupSetup() {
 
 // In an app's Manage sheet: whether it's backed up, its last snapshot, and Restore.
 export function AppBackupRow(props: { app: string; after: (p?: Promise<unknown>) => void }) {
-  if (!on()) setOn(true);
+  load();
   const [open, setOpen] = createSignal(false);
   const s = () => status();
   const skipped = () => !!s()?.skip.includes(props.app);

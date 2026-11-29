@@ -1,7 +1,8 @@
-import { For, Show, createResource, createSignal, onCleanup } from "solid-js";
+import { For, Show, createSignal } from "solid-js";
 import { api } from "./api";
 import { ConfirmStrip, Field, Sheet, StatusBadge } from "./components";
 import { ago } from "./format";
+import { live } from "./live";
 
 type HostKey = { type: string; fingerprint: string };
 type Job = {
@@ -22,10 +23,10 @@ const order = ["scan", "connect", "check", "install", "secure", "move", "finish"
 
 // The Servers part of the Server page: set a fresh VPS up from here over SSH, and the last setup's state.
 export function ServerSetup() {
-  const [job, { refetch }] = createResource(() => api<{ job: Job | null }>("/api/servers/setup").then((r) => r.job));
+  const l = live<{ job: Job | null }>("setup", undefined, { server: "" });
+  const job = () => l.data()?.job ?? null;
+  const refetch = l.poke;
   const [open, setOpen] = createSignal(false);
-  const timer = setInterval(() => { if (!document.hidden && (open() || (job() && !job()!.done))) refetch(); }, 2000);
-  onCleanup(() => clearInterval(timer));
   const running = () => !!job() && !job()!.done;
   return (
     <div class="stack">

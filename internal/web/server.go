@@ -36,6 +36,8 @@ type Server struct {
 	good   map[string]bool // client keys that have logged in since start; not paused by the global limit
 
 	tickets map[string]int64 // spent login tickets (nonce -> expiry), so each works once
+
+	live *hub // the live watchers (live.go)
 }
 
 type failState struct {
@@ -540,6 +542,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/api/v1/directory" || strings.HasPrefix(r.URL.Path, "/api/v1/directory/") {
 		s.publicDirectory(w, r)
+		return
+	}
+	if r.URL.Path == "/api/ws" {
+		s.liveAPI(w, r)
+		return
+	}
+	if r.URL.Path == "/api/v1/link/ws" {
+		s.linkLive(w, r)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/link/") {

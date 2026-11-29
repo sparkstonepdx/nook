@@ -2,7 +2,7 @@ import { For, Show, createEffect, createResource, createSignal, on } from "solid
 import { A, useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router";
 import { api, attempt, say } from "../api";
 import { Field, PageHead, Sheet, StatusBadge, Confirm } from "../components";
-import { JobProgress, jobFor, jobLine, jobs, pollJobs, running } from "../storejobs";
+import { JobProgress, jobFor, jobLine, jobs, running, watchJobs } from "../storejobs";
 
 // Requests this page has in flight, so polling runs every second from the click, before the job file exists.
 const [busy, setBusy] = createSignal(0);
@@ -66,7 +66,7 @@ export default function Store() {
   const [adding, setAdding] = createSignal(false);
   const navigate = useNavigate();
   const row = () => data()?.installed.find((r) => r.app === open());
-  const pollNow = pollJobs(() => busy() > 0);
+  const pollNow = watchJobs();
   // a job that just finished changes versions and the list: read it again
   createEffect(on(() => jobs().filter((j) => j.done).map((j) => j.app + j.updated).join(), (k, prev) => { if (prev !== undefined && k !== prev) refetch(); }));
   const installing = () => jobs().filter((j) => j.action === "install" && (running(j) || (j.error && !data()?.installed.some((r) => r.app === j.app))));

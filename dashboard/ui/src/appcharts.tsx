@@ -1,9 +1,10 @@
-import { Show, createResource, createRoot, createSignal, onCleanup } from "solid-js";
+import { Show, createEffect, createRoot, createSignal } from "solid-js";
 import { api } from "./api";
 import { bytes } from "./format";
+import { live } from "./live";
 
 // Each app's memory, CPU and disk over the last week, with where they're heading, shown inside its row on the Apps page.
-// One request for every app (the headroom view at a week), refreshed every minute while the page is open.
+// One live value for every app (the headroom view at a week), sent again when it changes.
 type Point = { t: number; v: number };
 type DiskParts = { total: number; sites: number; builds: number; data: number; logs: number; store: number; at: number };
 export type AppTrend = {
@@ -12,21 +13,20 @@ export type AppTrend = {
   disk: number; diskParts?: DiskParts; diskFree: number; diskPerDay: number; diskDaysLeft: number; diskFullAt: number; diskPoints: Point[]; diskProjection: Point[];
 };
 
-// Fetched when the Apps page opens, not at startup (which may be the login page), and kept across pages.
-const [on, setOn] = createSignal(false);
-const [trends, { refetch }] = createRoot(() =>
-  createResource(on, () => api<{ apps?: AppTrend[] }>("/api/headroom?range=7d").then((h) => h.apps ?? []).catch(() => [] as AppTrend[])),
-);
+// Live once the Apps page first opens (not at startup, which may be the login page), and kept across pages.
+const [trends, setTrends] = createSignal<AppTrend[]>();
+let poke: (() => void) | undefined;
 export const trendFor = (app: string) => trends()?.find((t) => t.app === app);
 // After a change the charts show (a new limit): the server reads the apps live, so this is current at once.
-export const reloadTrends = () => on() && refetch();
+export const reloadTrends = () => poke?.();
 
-// Loads the figures now and keeps them fresh while the calling page is open.
 export function refreshTrends() {
-  if (on()) refetch();
-  else setOn(true);
-  const timer = setInterval(() => !document.hidden && refetch(), 60_000);
-  onCleanup(() => clearInterval(timer));
+  if (poke) return;
+  createRoot(() => {
+    const h = live<{ apps?: AppTrend[] }>("headroom", () => ({ range: "7d" }));
+    createEffect(() => { const d = h.data(); if (d) setTrends(d.apps ?? []); });
+    poke = h.poke;
+  });
 }
 
 const dayText = (unix: number) => new Date(unix * 1000).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
@@ -57,7 +57,7 @@ const measured = new Map<string, number>();
 async function measureDisk(app: string) {
   if (Date.now() - (measured.get(app) ?? 0) < 60_000) return;
   measured.set(app, Date.now());
-  try { await api(`/api/apps/${app}/disk`, {}); refetch(); } catch { /* the next pass catches up */ }
+  try { await api(`/api/apps/${app}/disk`, {}); reloadTrends(); } catch { /* the next pass catches up */ }
 }
 
 export function AppCharts(props: { app: string; onLimits: (app: string) => void }) {

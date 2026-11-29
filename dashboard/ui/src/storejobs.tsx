@@ -1,5 +1,5 @@
-import { For, Show, createSignal, onCleanup } from "solid-js";
-import { api } from "./api";
+import { For, Show, createEffect, createSignal } from "solid-js";
+import { live } from "./live";
 
 // What a store install or update is doing, from /api/store/jobs. The server writes it as it goes, so a job the
 // daily check started, or one whose sheet was closed, shows up all the same.
@@ -13,23 +13,12 @@ export { jobs };
 export const jobFor = (app: string) => jobs().find((j) => j.app === app);
 export const running = (j?: StoreJob) => !!j && !j.done;
 
-export async function loadJobs() {
-  try { setJobs((await api<{ jobs: StoreJob[] }>("/api/store/jobs")).jobs); } catch { /* the next poll tries again */ }
-}
-
-// Polls while the page that calls it is open: every second while something runs (or `busy` says one is
-// starting), every 10 otherwise.
-export function pollJobs(busy: () => boolean) {
-  let stop = false;
-  let timer: number | undefined;
-  const tick = async () => {
-    await loadJobs();
-    if (stop) return;
-    timer = window.setTimeout(tick, busy() || jobs().some(running) ? 1000 : 10_000);
-  };
-  tick();
-  onCleanup(() => { stop = true; clearTimeout(timer); });
-  return () => { clearTimeout(timer); tick(); }; // poll now
+// Live while the page that calls it is open: the server sends them whenever they change. Returns "read it now",
+// for right after starting one.
+export function watchJobs() {
+  const l = live<{ jobs: StoreJob[] }>("storeJobs");
+  createEffect(() => { const d = l.data(); if (d) setJobs(d.jobs ?? []); });
+  return l.poke;
 }
 
 const mb = (n: number) => (n / 1048576).toFixed(n < 10 * 1048576 ? 1 : 0);

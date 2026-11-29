@@ -43,7 +43,7 @@ var Ops = map[string]bool{
 	"services": true, "bind": true, "unbind": true, "migrate": true, "instructions": true, "setRepo": true, "setLogin": true, "setPorts": true, "ciEnv": true,
 	"store": true, "storeJobs": true, "backupStatus": true, "appDisk": true, "pairStep": true, "backupSetup": true, "backupRun": true, "backupSnapshots": true, "backupRestore": true, "backupSkip": true, "storeInstall": true, "storeUpdate": true, "storePolicy": true, "catalogAdd": true, "headroom": true, "setLimits": true, "catalogRemove": true, "storeImage": true, "certs": true, "certSet": true, "certRemove": true, "caddyPlugin": true, "caddyUpgrade": true,
 	"directory": true, "directorySet": true, "dnsPlan": true, "dnsSet": true,
-	"links": true, "linkCode": true, "linkJoin": true, "linkRemove": true, "linkHello": true, "linkServe": true, "linkCheck": true, "linkSend": true, "linkAudit": true,
+	"links": true, "linkCode": true, "linkJoin": true, "linkRemove": true, "linkHello": true, "linkServe": true, "linkCheck": true, "linkSend": true, "linkAudit": true, "linkSign": true, "linkPolicy": true,
 	"appMoveOut": true, "appMoveIn": true, "appMoveBack": true,
 	"serverScan": true, "serverSetup": true, "serverSetupStatus": true,
 	"systemStatus": true, "systemCheck": true, "systemUpdate": true, "systemAuto": true, "systemRestart": true,
@@ -142,4 +142,21 @@ func ReadRequest(r io.Reader) (*Request, error) {
 		return nil, err
 	}
 	return &req, nil
+}
+
+// Streams the helper sends as JSON lines until the caller hangs up: what's appended to a site's log.
+var Streams = map[string]bool{"siteLogsFollow": true}
+
+// Stream asks the helper for a stream and returns it: one JSON value a line. Close it to stop.
+func Stream(socket string, req Request) (io.ReadCloser, error) {
+	c, err := net.DialTimeout("unix", socket, 5*time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("the nook-admin helper isn't running (%v)", err)
+	}
+	if err := json.NewEncoder(c).Encode(req); err != nil {
+		c.Close()
+		return nil, err
+	}
+	c.(*net.UnixConn).CloseWrite()
+	return c, nil
 }
