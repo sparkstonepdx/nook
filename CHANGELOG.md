@@ -1,5 +1,12 @@
 # nook
 
+## 1.51.0
+
+### Minor Changes
+
+- f78fdaf: Linked servers: link two of your nook servers and act on either from one dashboard (a server picker in the top bar, every server's apps on the Apps page), with logins kept in step, and move an app between them through a backup both use.
+- 90e7882: Managed servers: a client's server can let your nook manage it, as operator or full admin, chosen by the client when it makes the code. Your dashboard groups those servers by client; the client's Server page lists everything a manager did, and the client can unlink any time.
+
 ## 1.50.0
 
 ### Minor Changes
