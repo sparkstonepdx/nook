@@ -1,5 +1,18 @@
 # nook
 
+## 1.51.0
+
+### Minor Changes
+
+- f78fdaf: Linked servers: link two of your nook servers and act on either from one dashboard (a server picker in the top bar, every server's apps on the Apps page), with logins kept in step, and move an app between them through a backup both use.
+- 90e7882: Managed servers: a client's server can let your nook manage it, as operator or full admin, chosen by the client when it makes the code. Your dashboard groups those servers by client; the client's Server page lists everything a manager did, and the client can unlink any time.
+
+## 1.50.0
+
+### Minor Changes
+
+- 6442484: Set up a new server from the dashboard: give a fresh Debian VPS's address and SSH login, check its host key fingerprint, and nook installs itself there and can move this server onto it (Server page, Servers). Optionally it adds your own SSH public key there and turns password logins off. It can keep its own key there too, for getting in when nook there is down.
+
 ## 1.49.2
 
 ### Patch Changes
