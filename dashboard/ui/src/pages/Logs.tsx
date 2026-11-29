@@ -1,12 +1,19 @@
 import { storedSignal } from "../storage";
-import { Show, createResource, createEffect, createMemo, createSignal } from "solid-js";
+import { Show, createEffect, createMemo, createSignal } from "solid-js";
 import { useParams } from "@solidjs/router";
-import { api, say } from "../api";
+import { say } from "../api";
+import { live } from "../live";
 import { PageHead } from "../components";
 import { Ansi } from "../ansi";
 import { LogView, parseLine, plain } from "../logview";
 
 const RAW_KEY = "nook:logs-raw";
+const KEEP_LINES = 3000;
+const trimLines = (s: string) => {
+  let i = s.length, n = 0;
+  while (n <= KEEP_LINES && i > 0) { i = s.lastIndexOf("\n", i - 1); if (i < 0) return s; n++; }
+  return s.slice(i + 1);
+};
 const LEVELS = { all: "All", warn: "Warnings", error: "Errors" } as const;
 type Filter = keyof typeof LEVELS;
 const keep: Record<Filter, (l?: string) => boolean> = {
@@ -18,12 +25,20 @@ const keep: Record<Filter, (l?: string) => boolean> = {
 export default function Logs() {
   const params = useParams();
   const isSite = () => !!params.site;
-  const [data, { refetch }] = createResource(
-    () => ({ app: params.app, site: params.site }),
-    (p) => p.site
-      ? api<{ host: string; status: string; log: string }>(`/api/apps/${p.app}/sites/${encodeURIComponent(p.site)}/logs`)
-      : api<{ log: string }>(`/api/apps/${p.app}/sync-log`).then((r) => ({ host: "", status: "", ...r })),
+  // live: a site's log is followed as it's written (a snapshot, then what's appended); the sync log is sent again
+  // when it changes. The log keeps the last 3000 lines on screen.
+  const [log, setLog] = createSignal("");
+  const site = live<{ host: string; status: string; log: string }>("siteLogs", () => (params.site && params.app ? { app: params.app, site: params.site } : undefined), {
+    onAppend: (t) => setLog((l) => trimLines(l + t)),
+  });
+  const sync = live<{ log: string }>("syncLog", () => (params.site || !params.app ? undefined : { app: params.app }));
+  createEffect(() => { const d = isSite() ? site.data() : sync.data(); if (d) setLog(d.log); });
+  const src = () => (isSite() ? site : sync);
+  const data = Object.assign(
+    () => { const d = src().data(); return d ? { host: "", status: "", ...d, log: log() } : undefined; },
+    { get error() { return src().error() ? new Error(src().error()) : undefined; } },
   );
+  const refetch = () => src().restart();
   const [raw, setRaw] = storedSignal(RAW_KEY, false);
   const [filter, setFilter] = createSignal<Filter>("all");
 
@@ -41,13 +56,17 @@ export default function Logs() {
     navigator.clipboard?.writeText(text).then(() => say(`${shown().length} lines copied`), () => say("Couldn't copy", { kind: "error" }));
   };
 
+  // new lines keep the box at its end, unless you've scrolled up to read: then it stays put
   let box!: HTMLElement;
-  createEffect(() => { shown(); raw(); if (data()) queueMicrotask(() => box && (box.scrollTop = box.scrollHeight)); });
+  let stick = true;
+  const onScroll = () => { stick = box.scrollHeight - box.scrollTop - box.clientHeight < 40; };
+  createEffect(() => { shown(); raw(); if (data() && stick) queueMicrotask(() => box && (box.scrollTop = box.scrollHeight)); });
   return (
     <div class="stack">
       <PageHead title={isSite() ? "Logs" : "Sync log"} back={{ href: "/", label: "Apps" }} detail={isSite() ? data()?.host || params.site : params.app}>
         <button class="btn btn-secondary btn-sm" disabled={!data()} onClick={copy}>Copy</button>
-        <button class="btn btn-secondary btn-sm" onClick={() => refetch()}>Refresh</button>
+        <span class="badge badge-success live-badge" title="New lines show as they're written">Live</span>
+        <button class="btn btn-secondary btn-sm" onClick={() => refetch()}>Reload</button>
       </PageHead>
       <Show when={data.error}><div class="note note-bad">{String(data.error!.message)}</div></Show>
       <Show when={isSite() && data()?.status}><pre class="output"><Ansi text={data()!.status} /></pre></Show>
@@ -62,9 +81,9 @@ export default function Logs() {
       <Show when={data()} fallback={<pre class="output log">Loading…</pre>}>
         <Show
           when={!raw()}
-          fallback={<pre ref={(el) => (box = el)} class="output log"><Ansi text={filter() === "all" ? data()!.log : shown().map((l) => l.raw).join("\n")} /></pre>}
+          fallback={<pre ref={(el) => (box = el)} onScroll={onScroll} class="output log"><Ansi text={filter() === "all" ? data()!.log : shown().map((l) => l.raw).join("\n")} /></pre>}
         >
-          <div ref={(el) => (box = el)} class="output log lv-box"><LogView lines={shown()} /></div>
+          <div ref={(el) => (box = el)} onScroll={onScroll} class="output log lv-box"><LogView lines={shown()} /></div>
         </Show>
       </Show>
     </div>

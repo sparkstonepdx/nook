@@ -1,5 +1,6 @@
 import { For, Show, createResource, createSignal, onCleanup } from "solid-js";
 import { MoveRow, OtherServersApps } from "../links";
+import { live } from "../live";
 import { A } from "@solidjs/router";
 import { api, runCmd, setResult, type CmdResult } from "../api";
 import { StatusBadge, Field, PageHead, Sheet, TokenBox, Confirm } from "../components";
@@ -82,9 +83,9 @@ function siteDetail(s: Site) {
 }
 
 export default function Apps() {
-  const [data, { refetch }] = createResource(() => api<Overview>("/api/overview"));
-  const timer = setInterval(() => !document.hidden && refetch(), 10_000);
-  onCleanup(() => clearInterval(timer));
+  const ov = live<Overview>("overview");
+  const data = Object.assign(() => ov.data(), { get error() { return ov.error() ? new Error(ov.error()) : undefined; } });
+  const refetch = ov.poke;
   const after = async (p?: Promise<unknown>) => { await p; refetch(); };
   refreshTrends();
   const [creating, setCreating] = createSignal(false);

@@ -1,8 +1,10 @@
 import { createSignal } from "solid-js";
+import { onReconnect } from "./live";
 
 // Spotting a new dashboard: build-docs' kit update.ts. An open or installed dashboard keeps running the code it
 // loaded, even after nook updates itself. Each build writes /version.json naming its entry script; this checks it on
-// start, when the page comes back to the screen, and every 15 minutes.
+// start, when the page comes back to the screen, and when the live socket comes back after dropping (an update
+// restarts the dashboard, which drops it).
 
 const [ready, setReady] = createSignal(false);
 export const updateReady = ready;
@@ -11,8 +13,8 @@ export const updateReady = ready;
 const mine = () => document.querySelector<HTMLScriptElement>('script[type="module"][src^="/assets/"]')?.getAttribute("src") ?? "";
 
 let last = 0;
-async function check() {
-  if (ready() || !mine() || Date.now() - last < 60_000) return;
+async function check(now = false) {
+  if (ready() || !mine() || (!now && Date.now() - last < 60_000)) return;
   last = Date.now();
   try {
     const res = await fetch(`/version.json?t=${Date.now()}`, { cache: "no-store" });
@@ -25,7 +27,8 @@ async function check() {
 export function watchForUpdates() {
   if (!mine()) return; // the dev server
   setTimeout(check, 10_000);
-  setInterval(check, 15 * 60_000);
+  // the new dashboard can take a moment to be the one answering
+  onReconnect(() => setTimeout(() => void check(true), 2000));
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") void check(); });
 }
 

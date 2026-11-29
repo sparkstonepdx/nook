@@ -112,11 +112,20 @@ func handleHelper(c *net.UnixConn, webUID int) {
 		log.Printf("%s: %s (%d bytes)", req.By, req.Op, len(req.Params["html"]))
 	} else if req.Op == "certSet" { // and so does the DNS token
 		log.Printf("%s: %s %s via %s", req.By, req.Op, req.Params["domain"], req.Params["provider"])
-	} else {
+	} else if req.By != "live" { // the dashboard's live watchers read every second or so: not worth a line each
 		log.Printf("%s: %s %v", req.By, req.Op, req.Params)
 	}
 	if req.Op == "deploy" {
 		json.NewEncoder(c).Encode(DispatchDeploy(req, file))
+		return
+	}
+	if rpc.Streams[req.Op] {
+		c.SetDeadline(time.Time{}) // until the dashboard hangs up
+		enc := json.NewEncoder(c)
+		send := func(v any) error { c.SetWriteDeadline(time.Now().Add(30 * time.Second)); return enc.Encode(v) }
+		if err := FollowSiteLog(req.Params["app"], req.Params["site"], send); err != nil {
+			send(map[string]string{"error": err.Error()})
+		}
 		return
 	}
 	json.NewEncoder(c).Encode(Dispatch(req))
@@ -351,6 +360,15 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		return data(map[string]any{"code": code}, err)
 	case "linkJoin":
 		return command("nook-admin link join CODE", func(h *Host) error { _, err := h.LinkJoin(req.Secret, p["entity"]); return err })
+	case "linkSign":
+		h, err := LinkSign(p["server"], cmp.Or(p["method"], "GET"), p["path"])
+		return data(h, err)
+	case "linkPolicy":
+		l, err := LinkPolicy(p["from"], p["by"], p["op"], p["detail"])
+		if err != nil {
+			return rpc.Response{Error: err.Error(), Status: 403}
+		}
+		return data(l, nil)
 	case "linkAudit":
 		return data(map[string]any{"entries": LinkAudit(50, p["all"] == "true")}, nil)
 	case "linkRemove":

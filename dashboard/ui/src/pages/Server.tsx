@@ -1,5 +1,6 @@
-import { For, Show, createMemo, createResource, createSignal, onCleanup } from "solid-js";
-import { api, runCmd, server } from "../api";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
+import { runCmd, server } from "../api";
+import { live } from "../live";
 import { LinkedServers, current, links } from "../links";
 import { StatusBadge } from "../components";
 import { ServerSetup } from "../serversetup";
@@ -17,10 +18,11 @@ const statusWord = { ok: "plenty", watch: "watch", tight: "tight" } as const;
 // something to add, and how memory, CPU and disk moved over a day, a week or a month.
 export default function Server(props: { caddy: string; onLimits: (app: string) => void; after: (p?: Promise<unknown>) => void }) {
   const [range, setRange] = createSignal<"24h" | "7d" | "30d">("24h");
-  const [data, { refetch }] = createResource(range, (r) => api<Headroom>(`/api/headroom?range=${r}`));
-  const timer = setInterval(() => !document.hidden && refetch(), 60_000);
-  onCleanup(() => clearInterval(timer));
-  // keep the last figures on screen while a new range loads: no flash, no jump
+  const h = live<Headroom>("headroom", () => ({ range: range() }));
+  // the range the figures on screen are for: while a new one loads the last stay, dimmed (no flash, no jump)
+  const [shownRange, setShownRange] = createSignal(range());
+  createEffect(() => { if (h.data()?.series) setShownRange(untrack(range)); });
+  const data = Object.assign(() => h.data(), { get loading() { return shownRange() !== range(); } });
   const view = createMemo<Headroom | undefined>((prev) => data() ?? prev);
   const [hover, setHover] = createSignal<number | null>(null); // a time, shared by the three charts
 

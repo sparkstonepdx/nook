@@ -538,3 +538,41 @@ func GetLinks() LinkInfo {
 	}
 	return i
 }
+
+// LinkSignedHeaders are the headers of a signed request with no body, and where to send it: for opening a
+// websocket to a linked server, which the dashboard dials itself.
+type LinkSignedHeaders struct {
+	URL     string            `json:"url"`
+	Headers map[string]string `json:"headers"`
+}
+
+// LinkSign signs a bodiless request to a linked server's path.
+func LinkSign(id, method, path string) (LinkSignedHeaders, error) {
+	l, ok := FindLink(id)
+	if !ok {
+		return LinkSignedHeaders{}, fmt.Errorf("this server isn't linked with %s", id)
+	}
+	k, err := linkKey()
+	if err != nil {
+		return LinkSignedHeaders{}, err
+	}
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	sig := ed25519.Sign(k, linkMessage(serverID(), l.ID, method, path, ts, nil))
+	return LinkSignedHeaders{URL: linkBase(l.Name) + path, Headers: map[string]string{
+		"Nook-Link": serverID(), "Nook-Time": ts, "Nook-Signature": base64.StdEncoding.EncodeToString(sig),
+	}}, nil
+}
+
+// LinkPolicy says whether linked server id may run op here, for one thing it asks for over a websocket it has
+// already opened (signed); a manager's asking is audited like any other request.
+func LinkPolicy(id, by, op, detail string) (Link, error) {
+	l, ok := FindLink(id)
+	if !ok {
+		return Link{}, errors.New("this server isn't linked with yours (any more)")
+	}
+	err := LinkAllowed(l, op)
+	if l.Kind == LinkManager {
+		linkAudit(l, by, op, detail, err == nil)
+	}
+	return l, err
+}
