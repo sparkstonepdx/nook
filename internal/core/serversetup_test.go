@@ -232,3 +232,31 @@ func TestSetupSecure(t *testing.T) {
 		t.Fatalf("no key: %v", err)
 	}
 }
+
+func TestSetupKeepKey(t *testing.T) {
+	f := newFakeServer(t)
+	target := SetupTarget{Host: "203.0.113.7", Port: 2222, User: "root"}
+	j := &SetupJob{SetupTarget: target, Fingerprint: f.fingerprint, SSH: SetupSSH{KeepKey: true}}
+	if err := New(io.Discard).runSetup(j, SetupLogin{Password: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if f.ran("grep -vxF") {
+		t.Fatal("the key was taken out though it was to be kept")
+	}
+	kh, _ := os.ReadFile(filepath.Join(sshDir, "known_hosts"))
+	if !strings.Contains(string(kh), f.line) {
+		t.Fatalf("known_hosts: %q", kh)
+	}
+	kept, _ := os.ReadFile(filepath.Join(sshDir, "kept.json"))
+	if !strings.Contains(string(kept), "2222") {
+		t.Fatalf("kept.json: %s", kept)
+	}
+
+	// a setup that fails takes it out anyway
+	f.os, f.cmds = "ubuntu 24.04", nil
+	j = &SetupJob{SetupTarget: target, Fingerprint: f.fingerprint, SSH: SetupSSH{KeepKey: true}}
+	New(io.Discard).runSetup(j, SetupLogin{Password: "x"})
+	if !f.ran("grep -vxF") {
+		t.Fatal("a failed setup left the key")
+	}
+}

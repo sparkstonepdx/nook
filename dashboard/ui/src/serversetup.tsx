@@ -5,7 +5,7 @@ import { ago } from "./format";
 
 type HostKey = { type: string; fingerprint: string };
 type Job = {
-  host: string; port: number; user: string; move: boolean; ssh?: { publicKey?: string; noPassword?: boolean }; fingerprint: string; step: string; log: string[];
+  host: string; port: number; user: string; move: boolean; ssh?: { publicKey?: string; noPassword?: boolean; keepKey?: boolean }; fingerprint: string; step: string; log: string[];
   started: string; updated: string; done?: boolean; error?: string; invite?: string;
 };
 
@@ -15,7 +15,7 @@ const steps = (move: boolean, ssh?: Job["ssh"]) => [
   ["install", "Install nook"],
   ...(ssh?.publicKey || ssh?.noPassword ? [["secure", [ssh.publicKey && "Add your key", ssh.noPassword && "turn password logins off"].filter(Boolean).join(", ")]] : []),
   ...(move ? [["move", "Move every app there"]] : []),
-  ["finish", "Take this server's key back out"],
+  ["finish", ssh?.keepKey ? "Keep this server's key there" : "Take this server's key back out"],
 ] as const;
 
 const order = ["scan", "connect", "check", "install", "secure", "move", "finish"];
@@ -77,6 +77,7 @@ function SetupForm(props: { onStarted: () => void }) {
   const [move, setMove] = createSignal(false);
   const [pub, setPub] = createSignal("");
   const [noPw, setNoPw] = createSignal(false);
+  const [keep, setKeep] = createSignal(true);
   // turning passwords off needs a key left to log in with: yours, or the private key you're logging in with
   const canNoPw = () => !!pub().trim() || by() === "key";
   const [keys, setKeys] = createSignal<HostKey[] | null>(null);
@@ -97,7 +98,7 @@ function SetupForm(props: { onStarted: () => void }) {
   const start = async () => {
     setBusy(true); setError("");
     try {
-      await api("/api/servers/setup", { ...target(), fingerprint: key()!.fingerprint, move: move(), publicKey: pub().trim(), noPassword: noPw() && canNoPw(), set: { [by()]: secret() } });
+      await api("/api/servers/setup", { ...target(), fingerprint: key()!.fingerprint, move: move(), publicKey: pub().trim(), noPassword: noPw() && canNoPw(), keepKey: keep(), set: { [by()]: secret() } });
       setSecret("");
       props.onStarted();
     } catch (err) { setError((err as Error).message); }
@@ -126,7 +127,7 @@ function SetupForm(props: { onStarted: () => void }) {
           <input class="input" type="password" required autocomplete="off" value={secret()} onInput={(e) => setSecret(e.currentTarget.value)} />
         </Field>
       </Show>
-      <Field label="Your SSH key" hint="Optional: the public key (.pub) from your computer, so you can log in yourself. nook takes its own key back out when it's done.">
+      <Field label="Your SSH key" hint="Optional: the public key (.pub) from your computer, so you can log in yourself.">
         <textarea class="textarea mono" rows={2} autocomplete="off" spellcheck={false} placeholder="ssh-ed25519 AAAA… you@laptop" value={pub()} onInput={(e) => setPub(e.currentTarget.value)} />
       </Field>
       <div class="actions-row">
@@ -142,6 +143,10 @@ function SetupForm(props: { onStarted: () => void }) {
       <label class="switch-row">
         <input type="checkbox" role="switch" checked={noPw() && canNoPw()} disabled={!canNoPw()} onChange={(e) => setNoPw(e.currentTarget.checked)} />
         <span><span>Turn password logins off</span><small>{canNoPw() ? "SSH then takes keys only. Checked with sshd -t before ssh reloads." : "Add your key first (or log in with your private key), so there's still a way in."}</small></span>
+      </label>
+      <label class="switch-row">
+        <input type="checkbox" role="switch" checked={keep()} onChange={(e) => setKeep(e.currentTarget.checked)} />
+        <span><span>Keep this server's key there</span><small>A way in for fixing nook there when it's down. Turn it off for a client's server you'll manage: they decide what you can do.</small></span>
       </label>
       <label class="switch-row">
         <input type="checkbox" role="switch" checked={move()} onChange={(e) => setMove(e.currentTarget.checked)} />

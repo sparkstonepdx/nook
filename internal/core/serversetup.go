@@ -13,7 +13,9 @@ package core
 //	            (/etc/ssh/sshd_config.d/00-nook.conf, checked with sshd -t before ssh reloads)
 //	6. move     (when asked) this server makes a pairing code and the new one runs `nook-admin move from`
 //	            with it: the same move as nook-admin move, driven from here
-//	7. finish   this server's key comes out of the new server's authorized_keys again
+//	7. finish   this server's key comes out of the new server's authorized_keys again, unless you asked to keep
+//	            it (your own server, not a client's) and setup went through: then it stays, and the new server's
+//	            host key goes in /etc/nook/ssh/known_hosts, for getting in when nook there is down
 //
 // One setup runs at a time; its progress is /var/lib/nook/server-setup.json, which the dashboard polls.
 
@@ -29,6 +31,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -178,6 +181,9 @@ type SetupLogin struct {
 type SetupSSH struct {
 	PublicKey  string `json:"publicKey,omitempty"`
 	NoPassword bool   `json:"noPassword,omitempty"`
+	// KeepKey leaves this server's own key on the new one (for your own servers, not a client's): a way in for
+	// fixing nook there when it's down. Its host key is kept beside it, in /etc/nook/ssh/known_hosts.
+	KeepKey bool `json:"keepKey,omitempty"`
 }
 
 // checkPublicKey is key as one authorized_keys line, if it's an SSH public key.
@@ -325,7 +331,7 @@ func (w *lines) flush() {
 	saveSetup(w.j)
 }
 
-func (h *Host) runSetup(j *SetupJob, login SetupLogin) error {
+func (h *Host) runSetup(j *SetupJob, login SetupLogin) (err error) {
 	t := j.SetupTarget
 	work, err := os.MkdirTemp("", "nook-setup-")
 	if err != nil {
@@ -371,8 +377,16 @@ func (h *Host) runSetup(j *SetupJob, login SetupLogin) error {
 	}
 	key := sshAuth{key: filepath.Join(sshDir, "id_ed25519")}
 	defer func() {
-		// 6. and out again, whatever happened, unless it's this server's key that can't log in
+		// 7. kept, for your own server set up all right; otherwise out again, whatever happened
 		j.step(SetupFinish)
+		if err == nil && j.SSH.KeepKey {
+			if kerr := keepHost(t, kh); kerr != nil {
+				j.line("kept this server's key there, but couldn't note where: " + kerr.Error())
+			}
+			j.line(fmt.Sprintf("kept this server's key (%s) in %s's authorized_keys there, for getting in if nook there is down", strings.Fields(pub)[len(strings.Fields(pub))-1], t.User))
+			saveSetup(j)
+			return
+		}
 		del := "f=~/.ssh/authorized_keys; grep -vxF " + q + " \"$f\" > \"$f.nook\"; cat \"$f.nook\" > \"$f\"; rm -f \"$f.nook\""
 		if out, err := sshRun(t, kh, key, del, nil); err != nil {
 			j.line("couldn't take this server's key back out of " + t.User + "'s authorized_keys there (" + sshError(out, err) + "): remove the line ending in " + strings.Fields(pub)[len(strings.Fields(pub))-1])
@@ -618,4 +632,37 @@ func secureSSH(j *SetupJob, kh string, key sshAuth, sudo string, loggedInWithKey
 	}
 	j.line("password logins are off: SSH takes keys only (" + conf + ")")
 	return nil
+}
+
+// keepHost records a server this one's key was left on: its host key lines in /etc/nook/ssh/known_hosts (any
+// earlier lines for it replaced) and where, in /etc/nook/ssh/kept.json.
+func keepHost(t SetupTarget, kh string) error {
+	b, err := os.ReadFile(kh)
+	if err != nil {
+		return err
+	}
+	name := t.Host
+	if t.Port != 22 {
+		name = "[" + t.Host + "]:" + strconv.Itoa(t.Port)
+	}
+	all := filepath.Join(sshDir, "known_hosts")
+	var keep []string
+	if old, err := os.ReadFile(all); err == nil {
+		for _, l := range strings.Split(strings.TrimSpace(string(old)), "\n") {
+			if f := strings.Fields(l); len(f) > 0 && f[0] != name {
+				keep = append(keep, l)
+			}
+		}
+	}
+	keep = append(keep, strings.Split(strings.TrimSpace(string(b)), "\n")...)
+	if err := config.WriteAtomic(all, []byte(strings.Join(keep, "\n")+"\n"), 0o600); err != nil {
+		return err
+	}
+	var kept []SetupTarget
+	if old, err := os.ReadFile(filepath.Join(sshDir, "kept.json")); err == nil {
+		json.Unmarshal(old, &kept)
+	}
+	kept = append(slices.DeleteFunc(kept, func(k SetupTarget) bool { return k.Host == t.Host && k.Port == t.Port }), t)
+	out, _ := json.MarshalIndent(kept, "", "  ")
+	return config.WriteAtomic(filepath.Join(sshDir, "kept.json"), out, 0o600)
 }
