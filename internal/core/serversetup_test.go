@@ -1,13 +1,17 @@
 package core
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeServer stands in for the new server: a real host key for the scan, and answers to the commands setup sends.
@@ -48,8 +52,13 @@ func newFakeServer(t *testing.T) *fakeServer {
 		switch {
 		case strings.Contains(cmd, "os-release"):
 			out = "os=" + f.os + "\nuid=" + f.uid + "\n" + f.sudo
+		case strings.Contains(cmd, "nook-admin link code"):
+			out = "On the other server, within 24 hours: …\n\n  nooklink_admin2.example.com/" + strings.Repeat("b", 43) + "\n\nor run …\n"
 		case strings.Contains(cmd, "nook-admin invite"):
-			out = "https://203.0.113.7:8443/invite?t=abc\n"
+			out = "https://admin2.example.com/invite?t=dom\nhttps://203.0.113.7:8443/invite?t=abc   (self-signed; accept the warning)\n"
+			if !f.ran("dashboard-host") {
+				out = "https://203.0.113.7:8443/invite?t=abc\n"
+			}
 		case strings.Contains(cmd, "command -v nook-admin"):
 			if f.noNook {
 				return "", errors.New("exit status 1")
@@ -235,7 +244,7 @@ func TestSetupSecure(t *testing.T) {
 	}
 
 	// no key to fall back on: refused before anything
-	if err := New(io.Discard).SetupServer(target, f.fingerprint, SetupLogin{Password: "x"}, SetupSSH{NoPassword: true}, false); err == nil || !strings.Contains(err.Error(), "needs a key") {
+	if err := New(io.Discard).SetupServer(target, f.fingerprint, SetupLogin{Password: "x"}, SetupSSH{NoPassword: true}, SetupThen{}); err == nil || !strings.Contains(err.Error(), "needs a key") {
 		t.Fatalf("no key: %v", err)
 	}
 }
@@ -316,5 +325,64 @@ func TestSetupScriptStopsWithoutCurl(t *testing.T) {
 	cmd.Path = "/bin/sh"
 	if out, err := cmd.CombinedOutput(); err == nil {
 		t.Fatalf("succeeded without curl: %s", out)
+	}
+}
+
+func TestSetupAddressAndLink(t *testing.T) {
+	me := linkTest(t)
+	f := newFakeServer(t)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(LinkSelf{ID: "new-1", Name: "admin2.example.com", URL: "https://admin2.example.com", Pub: me.Pub, Kind: LinkSame})
+	}))
+	defer srv.Close()
+	linkBase = func(string) string { return srv.URL }
+	linkClient = srv.Client()
+	oldReady, oldWait, oldEvery := linkReady, linkWait, linkEvery
+	tries := 0
+	linkReady = func(string) error {
+		tries++
+		if tries < 3 {
+			return errors.New("no certificate yet")
+		}
+		return nil
+	}
+	linkWait, linkEvery = time.Second, time.Millisecond
+	t.Cleanup(func() { linkReady, linkWait, linkEvery = oldReady, oldWait, oldEvery })
+
+	j := &SetupJob{SetupTarget: SetupTarget{Host: "203.0.113.7", Port: 22, User: "root"}, Fingerprint: f.fingerprint, Address: "admin2.example.com", Link: true}
+	if err := New(io.Discard).runSetup(j, SetupLogin{Password: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if !f.ran("nook-admin dashboard-host 'admin2.example.com'") || tries != 3 || !j.Linked {
+		t.Fatalf("address set %v, tries %d, linked %v: %q", f.ran("dashboard-host"), tries, j.Linked, f.cmds)
+	}
+	if l, ok := FindLink("new-1"); !ok || l.Kind != LinkSame {
+		t.Fatalf("link %+v", l)
+	}
+	if j.Invite != "https://admin2.example.com/invite?t=dom" {
+		t.Fatalf("invite %q: the address's should come first", j.Invite)
+	}
+
+	// never answering: a clear error, and no link
+	linkReady = func(string) error { return errors.New("x509: certificate is not valid") }
+	f.cmds = nil
+	j = &SetupJob{SetupTarget: SetupTarget{Host: "203.0.113.7", Port: 22, User: "root"}, Fingerprint: f.fingerprint, Address: "admin3.example.com", Link: true}
+	if err := New(io.Discard).runSetup(j, SetupLogin{Password: "x"}); err == nil || !strings.Contains(err.Error(), "didn't answer with a certificate") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestSetupLinkChecks(t *testing.T) {
+	f := newFakeServer(t)
+	old := pointsAt
+	t.Cleanup(func() { pointsAt = old })
+	pointsAt = func(name, host string) error { return errors.New(name + " points elsewhere") }
+	tg := SetupTarget{Host: "203.0.113.7"}
+	if err := New(io.Discard).SetupServer(tg, f.fingerprint, SetupLogin{Password: "x"}, SetupSSH{}, SetupThen{Address: "admin2.example.com"}); err == nil || !strings.Contains(err.Error(), "points elsewhere") {
+		t.Fatalf("dns: %v", err)
+	}
+	pointsAt = func(string, string) error { return nil }
+	if err := New(io.Discard).SetupServer(tg, f.fingerprint, SetupLogin{Password: "x"}, SetupSSH{}, SetupThen{Link: true}); err == nil || !strings.Contains(err.Error(), "needs the new server's dashboard address") {
+		t.Fatalf("no address: %v", err)
 	}
 }
