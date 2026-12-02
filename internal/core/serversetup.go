@@ -115,6 +115,7 @@ type SetupJob struct {
 	SetupTarget
 	Move        bool      `json:"move"`
 	Address     string    `json:"address,omitempty"` // the new server's dashboard address, set there
+	DNS         bool      `json:"dns,omitempty"`     // its A record added through Cloudflare, at the start
 	Link        bool      `json:"link,omitempty"`    // and linked with this server, once it answers there
 	Linked      bool      `json:"linked,omitempty"`
 	SSH         SetupSSH  `json:"ssh"`
@@ -233,6 +234,7 @@ func checkPublicKey(key string) (string, error) {
 type SetupThen struct {
 	Move    bool
 	Address string
+	DNS     bool // add Address's record through Cloudflare first
 	Link    bool
 }
 
@@ -246,11 +248,21 @@ func (h *Host) SetupServer(t SetupTarget, fingerprint string, login SetupLogin, 
 	if then.Move {
 		then.Address, then.Link = "", false
 	}
+	if then.Address == "" {
+		then.DNS = false
+	}
 	if then.Address != "" {
 		if !names.Host(then.Address) {
 			return fmt.Errorf("%q isn't a hostname", then.Address)
 		}
-		if err := pointsAt(then.Address, t.Host); err != nil {
+		if then.DNS {
+			if net.ParseIP(t.Host) == nil {
+				return errors.New("adding its DNS record needs the server's IP address as its address")
+			}
+			if !CloudflareSees(then.Address) {
+				return fmt.Errorf("no saved Cloudflare token can set records for %s (Domains → Certificates sets one up)", then.Address)
+			}
+		} else if err := pointsAt(then.Address, t.Host); err != nil {
 			return err
 		}
 	}
@@ -292,7 +304,7 @@ func (h *Host) SetupServer(t SetupTarget, fingerprint string, login SetupLogin, 
 		return errors.New("a server is already being set up")
 	}
 	now := time.Now().UTC()
-	j := &SetupJob{SetupTarget: t, Move: move, Address: then.Address, Link: then.Link, SSH: sshOpts, Fingerprint: strings.TrimSpace(fingerprint), Step: SetupScan, Started: now, Updated: now, Log: []string{}}
+	j := &SetupJob{SetupTarget: t, Move: move, Address: then.Address, DNS: then.DNS, Link: then.Link, SSH: sshOpts, Fingerprint: strings.TrimSpace(fingerprint), Step: SetupScan, Started: now, Updated: now, Log: []string{}}
 	saveSetup(j)
 	go func() {
 		defer setupMu.Unlock()
@@ -405,6 +417,14 @@ func (h *Host) runSetup(j *SetupJob, login SetupLogin) (err error) {
 	if len(known) == 0 {
 		return fmt.Errorf("%s's host key isn't the one you checked (%s) any more: check it again before going on", t.Host, j.Fingerprint)
 	}
+	// its address's record first, so it has spread by the time nook asks for a certificate there
+	if j.DNS {
+		var out strings.Builder
+		if err := New(&out).PointAt(j.Address, t.Host); err != nil {
+			return fmt.Errorf("adding %s's DNS record: %v", j.Address, err)
+		}
+		j.line(strings.TrimSpace(out.String()))
+	}
 	kh := filepath.Join(work, "known_hosts")
 	if err := os.WriteFile(kh, []byte(strings.Join(known, "\n")+"\n"), 0o600); err != nil {
 		return err
@@ -512,6 +532,15 @@ func (h *Host) runSetup(j *SetupJob, login SetupLogin) (err error) {
 	// 7. its address, and the link
 	if j.Address != "" {
 		j.step(SetupAddress)
+		if j.DNS {
+			deadline := time.Now().Add(linkWait)
+			for pointsAt(j.Address, t.Host) != nil {
+				if time.Now().After(deadline) {
+					return fmt.Errorf("%s still doesn't resolve to %s: check its record in Cloudflare", j.Address, t.Host)
+				}
+				time.Sleep(linkEvery)
+			}
+		}
 		if out, err := sshRun(t, kh, key, sudo+"nook-admin dashboard-host "+shellQuote(j.Address), nil); err != nil {
 			return fmt.Errorf("setting its dashboard address: %s", sshError(out, err))
 		}

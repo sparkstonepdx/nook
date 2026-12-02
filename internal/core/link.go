@@ -435,7 +435,7 @@ func LinkCheck(s LinkSigned) (Link, error) {
 
 // linkRefused are ops another server may never run here: the links themselves, moves and setups, deploys.
 var linkRefused = map[string]bool{"pairStep": true, "deploy": true, "undeploy": true, "tokenApp": true, "ciEnv": true,
-	"serverScan": true, "serverSetup": true, "serverSetupStatus": true}
+	"serverScan": true, "serverSetup": true, "serverSetupStatus": true, "serverSetupInfo": true}
 
 // operatorOps is what a manager with the operator role may run: deploys, the store, env, domains and
 // certificates, system and nook updates, logs, and looking. Not: deleting or moving apps, users (they're never

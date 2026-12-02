@@ -386,3 +386,44 @@ func TestSetupLinkChecks(t *testing.T) {
 		t.Fatalf("no address: %v", err)
 	}
 }
+
+func TestSetupAddsDNS(t *testing.T) {
+	f := newFakeServer(t)
+	oldCF, oldC, oldE, oldP, oldW, oldE2 := cfDo, certsFile, dnsEnvFile, pointsAt, linkWait, linkEvery
+	t.Cleanup(func() {
+		cfDo, certsFile, dnsEnvFile, pointsAt, linkWait, linkEvery = oldCF, oldC, oldE, oldP, oldW, oldE2
+	})
+	dir := t.TempDir()
+	certsFile, dnsEnvFile = filepath.Join(dir, "certs.json"), filepath.Join(dir, "dns.env")
+	os.WriteFile(certsFile, []byte(`{"wildcards":[{"domain":"example.com","provider":"cloudflare","env":"NOOK_DNS_1"}]}`), 0o600)
+	os.WriteFile(dnsEnvFile, []byte("NOOK_DNS_1=cf-token\n"), 0o600)
+	var order []string
+	cfDo = func(token, method, path string, body any) (map[string]any, error) {
+		if strings.HasPrefix(path, "/zones?name=") {
+			return map[string]any{"result": []any{map[string]any{"id": "Z1"}}}, nil
+		}
+		if method == "POST" {
+			order = append(order, "record")
+		}
+		return map[string]any{"result": []any{}}, nil
+	}
+	resolved := 0
+	pointsAt = func(string, string) error {
+		resolved++
+		if resolved < 3 {
+			return errors.New("not yet")
+		}
+		return nil
+	}
+	linkWait, linkEvery = time.Second, time.Millisecond
+	j := &SetupJob{SetupTarget: SetupTarget{Host: "203.0.113.7", Port: 22, User: "root"}, Fingerprint: f.fingerprint, Address: "server-2.admin.example.com", DNS: true}
+	if err := New(io.Discard).runSetup(j, SetupLogin{Password: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(order) != 1 || len(f.cmds) == 0 || resolved != 3 || !f.ran("dashboard-host 'server-2.admin.example.com'") {
+		t.Fatalf("record %v, resolved %d, cmds %q", order, resolved, f.cmds)
+	}
+	if !strings.Contains(strings.Join(j.Log, "\n"), "added A server-2.admin.example.com 203.0.113.7") {
+		t.Fatalf("log %q", j.Log)
+	}
+}

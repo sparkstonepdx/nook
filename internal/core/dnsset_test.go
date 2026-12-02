@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -91,5 +92,54 @@ func TestSetDNS(t *testing.T) {
 	}
 	if _, err := PlanDNS("other", "client.com"); err == nil {
 		t.Fatal("an app without a port grant there got a plan")
+	}
+}
+
+func TestPointAt(t *testing.T) {
+	dir := t.TempDir()
+	oldC, oldE, oldCF := certsFile, dnsEnvFile, cfDo
+	t.Cleanup(func() { certsFile, dnsEnvFile, cfDo = oldC, oldE, oldCF })
+	certsFile, dnsEnvFile = filepath.Join(dir, "certs.json"), filepath.Join(dir, "dns.env")
+	os.WriteFile(certsFile, []byte(`{"wildcards":[{"domain":"example.com","provider":"cloudflare","env":"NOOK_DNS_1"}]}`), 0o600)
+	os.WriteFile(dnsEnvFile, []byte("NOOK_DNS_1=cf-token\n"), 0o600)
+	records := map[string][]any{
+		"taken.admin.example.com": {map[string]any{"type": "A", "content": "198.51.100.9"}},
+		"same.admin.example.com":  {map[string]any{"type": "A", "content": "203.0.113.7"}},
+	}
+	var posted []map[string]any
+	cfDo = func(token, method, path string, body any) (map[string]any, error) {
+		switch {
+		case strings.HasPrefix(path, "/zones?name="):
+			if strings.HasSuffix(path, "=example.com") {
+				return map[string]any{"result": []any{map[string]any{"id": "Z1"}}}, nil
+			}
+			return map[string]any{"result": []any{}}, nil
+		case method == "GET":
+			name := path[strings.Index(path, "name=")+5:]
+			return map[string]any{"result": records[name]}, nil
+		case method == "POST":
+			posted = append(posted, body.(map[string]any))
+			return map[string]any{"success": true}, nil
+		}
+		return nil, fmt.Errorf("unexpected %s %s", method, path)
+	}
+	h := New(io.Discard)
+	if !CloudflareSees("server-2.admin.example.com") || CloudflareSees("other.org") {
+		t.Fatal("which names Cloudflare sees")
+	}
+	if err := h.PointAt("server-2.admin.example.com", "203.0.113.7"); err != nil {
+		t.Fatal(err)
+	}
+	if len(posted) != 1 || posted[0]["type"] != "A" || posted[0]["proxied"] != false || posted[0]["content"] != "203.0.113.7" {
+		t.Fatalf("posted %+v", posted)
+	}
+	if err := h.PointAt("same.admin.example.com", "203.0.113.7"); err != nil || len(posted) != 1 {
+		t.Fatalf("already right: %v, posted %d", err, len(posted))
+	}
+	if err := h.PointAt("taken.admin.example.com", "203.0.113.7"); err == nil || !strings.Contains(err.Error(), "already has") {
+		t.Fatalf("taken: %v", err)
+	}
+	if err := h.PointAt("v6.admin.example.com", "2001:db8::7"); err != nil || posted[1]["type"] != "AAAA" {
+		t.Fatalf("v6: %v %+v", err, posted)
 	}
 }
