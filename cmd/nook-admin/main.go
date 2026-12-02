@@ -63,6 +63,7 @@ const usage = `nook-admin: run apps and static sites on this server.  (root)
   nook-admin bind APP SERVICE [--provider ID] [--as NAME=NEWNAME ...]   e.g. bind blog postgres
   nook-admin unbind APP SERVICE                  (a database is kept)
   nook-admin dns plan|set APP NAME               the records its port grant on NAME needs, through the saved Cloudflare token
+  nook-admin dashboard-host HOST   the dashboard's address
   nook-admin link [list|code [--manage ROLE]|join CODE [CLIENT]|remove ID|audit]  linked and managed servers (#111)
   nook-admin migrate APP SERVICE TO              move it to another provider with its data (postgres-17)
   nook-admin firewall                            reload the rules that keep apps off each other's ports
@@ -294,6 +295,15 @@ func main() {
 			die(h.MoveResume())
 		default:
 			die(fmt.Errorf("usage: nook-admin move code | move from CODE | move resume"))
+		}
+	case "dashboard-host":
+		needRoot()
+		if len(args) != 1 {
+			die(fmt.Errorf("usage: nook-admin dashboard-host HOST   (\"\" to clear)"))
+		}
+		die(h.SetDashboardHost(args[0]))
+		if args[0] != "" {
+			fmt.Printf("The dashboard is at https://%s once its certificate comes (its DNS has to point here).\n", strings.ToLower(strings.TrimSpace(args[0])))
 		}
 	case "link":
 		needRoot()

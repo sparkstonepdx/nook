@@ -3,23 +3,26 @@ import { api } from "./api";
 import { ConfirmStrip, Field, Sheet, StatusBadge } from "./components";
 import { ago } from "./format";
 import { live } from "./live";
+import { refetchLinks } from "./links";
 
 type HostKey = { type: string; fingerprint: string };
 type Job = {
   host: string; port: number; user: string; move: boolean; ssh?: { publicKey?: string; noPassword?: boolean; keepKey?: boolean }; fingerprint: string; step: string; log: string[];
-  started: string; updated: string; done?: boolean; error?: string; invite?: string;
+  started: string; updated: string; done?: boolean; error?: string; invite?: string; address?: string; link?: boolean; linked?: boolean;
 };
 
-const steps = (move: boolean, ssh?: Job["ssh"]) => [
+const steps = (move: boolean, ssh?: Job["ssh"], j?: Pick<Job, "address" | "link">) => [
   ["connect", "Log in and add this server's key"],
   ["check", "Check it's Debian"],
   ["install", "Install nook"],
   ...(ssh?.publicKey || ssh?.noPassword ? [["secure", [ssh.publicKey && "Add your key", ssh.noPassword && "turn password logins off"].filter(Boolean).join(", ")]] : []),
   ...(move ? [["move", "Move every app there"]] : []),
+  ...(j?.address ? [["address", `Set its address: ${j.address}`]] : []),
+  ...(j?.link ? [["link", "Wait for its certificate, then link it with this server"]] : []),
   ["finish", ssh?.keepKey ? "Keep this server's key there" : "Take this server's key back out"],
 ] as const;
 
-const order = ["scan", "connect", "check", "install", "secure", "move", "finish"];
+const order = ["scan", "connect", "check", "install", "secure", "move", "address", "link", "finish"];
 
 // The Servers part of the Server page: set a fresh VPS up from here over SSH, and the last setup's state.
 export function ServerSetup() {
@@ -42,7 +45,7 @@ export function ServerSetup() {
               <span class={`status-dot status-${j().error ? "tight" : j().done ? "ok" : "watch"}`} aria-hidden="true" />
               <span class="row-main">
                 <span>{j().error ? `Setting up ${j().host} stopped` : j().done ? `${j().host} is set up${j().move ? " and this server moved there" : ""}` : `Setting up ${j().host}…`}</span>
-                <small>{j().done ? `${ago(Date.parse(j().updated) / 1000)}` : (steps(j().move, j().ssh).find(([s]) => s === j().step)?.[1] ?? "Reading its host key")}</small>
+                <small>{j().done ? `${ago(Date.parse(j().updated) / 1000)}` : (steps(j().move, j().ssh, j()).find(([s]) => s === j().step)?.[1] ?? "Reading its host key")}</small>
               </span>
               <span class="row-end">
                 <button class="btn btn-secondary btn-sm" onClick={() => setOpen(true)}>{running() ? "Follow" : "Details"}</button>
@@ -79,6 +82,8 @@ function SetupForm(props: { onStarted: () => void }) {
   const [pub, setPub] = createSignal("");
   const [noPw, setNoPw] = createSignal(false);
   const [keep, setKeep] = createSignal(true);
+  const [address, setAddress] = createSignal("");
+  const [link, setLink] = createSignal(true);
   // turning passwords off needs a key left to log in with: yours, or the private key you're logging in with
   const canNoPw = () => !!pub().trim() || by() === "key";
   const [keys, setKeys] = createSignal<HostKey[] | null>(null);
@@ -99,7 +104,7 @@ function SetupForm(props: { onStarted: () => void }) {
   const start = async () => {
     setBusy(true); setError("");
     try {
-      await api("/api/servers/setup", { ...target(), fingerprint: key()!.fingerprint, move: move(), publicKey: pub().trim(), noPassword: noPw() && canNoPw(), keepKey: keep(), set: { [by()]: secret() } });
+      await api("/api/servers/setup", { ...target(), fingerprint: key()!.fingerprint, move: move(), publicKey: pub().trim(), noPassword: noPw() && canNoPw(), keepKey: keep(), address: move() ? "" : address().trim(), link: !move() && !!address().trim() && link(), set: { [by()]: secret() } });
       setSecret("");
       props.onStarted();
     } catch (err) { setError((err as Error).message); }
@@ -157,6 +162,15 @@ function SetupForm(props: { onStarted: () => void }) {
         <input type="checkbox" role="switch" checked={move()} onChange={(e) => setMove(e.currentTarget.checked)} />
         <span><span>Move this server there</span><small>Every app, its data, users and settings, through a last backup. Off: only install nook there.</small></span>
       </label>
+      <Show when={!move()}>
+        <Field label="Its dashboard address" hint={`Optional: a name whose DNS (an A record) already points at ${host().trim() || "it"}, like admin2.example.com. It gets a real certificate there, and can be linked.`}>
+          <input class="input mono" autocomplete="off" spellcheck={false} placeholder="admin2.example.com" value={address()} onInput={(e) => setAddress(e.currentTarget.value)} />
+        </Field>
+        <label class="switch-row">
+          <input type="checkbox" role="switch" checked={link() && !!address().trim()} disabled={!address().trim()} onChange={(e) => setLink(e.currentTarget.checked)} />
+          <span><span>Link it with this server</span><small>{address().trim() ? "Run both from either dashboard, with your logins working on both." : "Give it an address first: linked servers reach each other there."}</small></span>
+        </label>
+      </Show>
 
       <Show when={key()} fallback={
         <div class="actions-row"><button class="btn" disabled={busy()}>{busy() ? "Reaching it…" : "Check the server"}</button></div>
@@ -239,7 +253,7 @@ function Progress(props: { job: Job; again: () => void }) {
   return (
     <div class="stack">
       <ul class="list">
-        <For each={steps(props.job.move, props.job.ssh)}>
+        <For each={steps(props.job.move, props.job.ssh, props.job)}>
           {([s, label]) => {
             const i = order.indexOf(s);
             const state = () => (i < at() || (props.job.done && !props.job.error) ? "ok" : i === at() ? (props.job.error ? "tight" : "watch") : "learning");
@@ -260,10 +274,19 @@ function Progress(props: { job: Job; again: () => void }) {
         </div>
       </Show>
       <Show when={props.job.invite}>
-        <div class="note note-warn">
-          <span>nook is installed on {props.job.host}. Open its dashboard to make its admin login (one use, 24 hours). Its certificate is self-signed until you set its address, so accept the warning.</span>
+        <Show when={props.job.linked} fallback={
+          <div class="note note-warn">
+            <span>nook is installed on {props.job.address || props.job.host}. Open its dashboard to make its admin login (one use, 24 hours).{props.job.address ? "" : " Its certificate is self-signed until you set its address, so accept the warning."}</span>
+          </div>
+        }>
+          <div class="note note-warn">
+            <span>nook is installed on {props.job.address} and linked: pick it in the server picker at the top, or log in there with your login from here (it gets there within a minute). The link below makes a separate login, if you want one.</span>
+          </div>
+        </Show>
+        <div class="actions-row">
+          <Show when={props.job.linked}><button class="btn" onClick={() => { refetchLinks(); location.reload(); }}>Show it in the picker</button></Show>
+          <a class={props.job.linked ? "btn btn-secondary" : "btn"} href={props.job.invite} target="_blank" rel="noopener">{props.job.linked ? "Make a login there" : `Open ${props.job.address || props.job.host}'s dashboard`}</a>
         </div>
-        <div class="actions-row"><a class="btn" href={props.job.invite} target="_blank" rel="noopener">Open {props.job.host}'s dashboard</a></div>
       </Show>
       <details open={!props.job.done || !!props.job.error}>
         <summary>What it printed</summary>

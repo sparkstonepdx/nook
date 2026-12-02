@@ -10,6 +10,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -188,12 +189,22 @@ func (s *Server) RunUserSync() {
 		}
 	}
 	t := time.NewTicker(10 * time.Minute)
+	// and at once for a server linked from elsewhere (a server setup, the CLI): checked every 30 seconds
+	look := time.NewTicker(30 * time.Second)
+	known := s.linkIDs()
 	for {
 		s.SyncUsers()
+	wait:
 		select {
 		case <-kick:
 			time.Sleep(time.Second) // a member invite is two changes
 		case <-t.C:
+		case <-look.C:
+			ids := s.linkIDs()
+			if ids == known {
+				goto wait
+			}
+			known = ids
 		}
 	}
 }
@@ -284,4 +295,15 @@ func (s *Server) moveApp(c *ctx) (any, error) {
 	}
 	log.WriteString("Now point its domains' DNS at the new server, and give its repo the new deploy token.\n")
 	return done(true, map[string]any{"token": res.Token, "server": to}), nil
+}
+
+func (s *Server) linkIDs() string {
+	var ids []string
+	for _, l := range s.links().Links {
+		if l.Kind == "same" {
+			ids = append(ids, l.ID)
+		}
+	}
+	sort.Strings(ids)
+	return strings.Join(ids, " ")
 }

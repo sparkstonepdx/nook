@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -38,6 +39,7 @@ import (
 	"time"
 
 	"github.com/sparkstonepdx/nook/internal/config"
+	"github.com/sparkstonepdx/nook/internal/names"
 )
 
 const (
@@ -46,6 +48,8 @@ const (
 	SetupCheck   = "check"
 	SetupInstall = "install"
 	SetupSecure  = "secure"
+	SetupAddress = "address"
+	SetupLink    = "link"
 	SetupMove    = "move"
 	SetupFinish  = "finish"
 )
@@ -110,6 +114,9 @@ type HostKey struct {
 type SetupJob struct {
 	SetupTarget
 	Move        bool      `json:"move"`
+	Address     string    `json:"address,omitempty"` // the new server's dashboard address, set there
+	Link        bool      `json:"link,omitempty"`    // and linked with this server, once it answers there
+	Linked      bool      `json:"linked,omitempty"`
 	SSH         SetupSSH  `json:"ssh"`
 	Fingerprint string    `json:"fingerprint"`
 	Step        string    `json:"step"`
@@ -221,10 +228,39 @@ func checkPublicKey(key string) (string, error) {
 }
 
 // SetupServer checks what it can, then sets the server up in the background (follow it in ServerSetupStatus).
-func (h *Host) SetupServer(t SetupTarget, fingerprint string, login SetupLogin, sshOpts SetupSSH, move bool) error {
+// SetupThen is what to do once nook is installed: move this server there, or give it a dashboard address and
+// link it with this one.
+type SetupThen struct {
+	Move    bool
+	Address string
+	Link    bool
+}
+
+func (h *Host) SetupServer(t SetupTarget, fingerprint string, login SetupLogin, sshOpts SetupSSH, then SetupThen) error {
 	t, err := t.check()
 	if err != nil {
 		return err
+	}
+	move := then.Move
+	then.Address = strings.ToLower(strings.TrimSpace(then.Address))
+	if then.Move {
+		then.Address, then.Link = "", false
+	}
+	if then.Address != "" {
+		if !names.Host(then.Address) {
+			return fmt.Errorf("%q isn't a hostname", then.Address)
+		}
+		if err := pointsAt(then.Address, t.Host); err != nil {
+			return err
+		}
+	}
+	if then.Link {
+		if then.Address == "" {
+			return errors.New("linking needs the new server's dashboard address: linked servers reach each other there")
+		}
+		if config.LoadDashboard().Host == "" {
+			return errors.New("set this server's dashboard address first (Domains page): linked servers reach each other there")
+		}
 	}
 	if sshOpts.PublicKey != "" {
 		if sshOpts.PublicKey, err = checkPublicKey(sshOpts.PublicKey); err != nil {
@@ -256,7 +292,7 @@ func (h *Host) SetupServer(t SetupTarget, fingerprint string, login SetupLogin, 
 		return errors.New("a server is already being set up")
 	}
 	now := time.Now().UTC()
-	j := &SetupJob{SetupTarget: t, Move: move, SSH: sshOpts, Fingerprint: strings.TrimSpace(fingerprint), Step: SetupScan, Started: now, Updated: now, Log: []string{}}
+	j := &SetupJob{SetupTarget: t, Move: move, Address: then.Address, Link: then.Link, SSH: sshOpts, Fingerprint: strings.TrimSpace(fingerprint), Step: SetupScan, Started: now, Updated: now, Log: []string{}}
 	saveSetup(j)
 	go func() {
 		defer setupMu.Unlock()
@@ -473,21 +509,115 @@ func (h *Host) runSetup(j *SetupJob, login SetupLogin) (err error) {
 		}
 		return nil
 	}
+	// 7. its address, and the link
+	if j.Address != "" {
+		j.step(SetupAddress)
+		if out, err := sshRun(t, kh, key, sudo+"nook-admin dashboard-host "+shellQuote(j.Address), nil); err != nil {
+			return fmt.Errorf("setting its dashboard address: %s", sshError(out, err))
+		}
+		j.line("its dashboard is at https://" + j.Address + " (once its certificate comes)")
+	}
+	if j.Link {
+		j.step(SetupLink)
+		if err := h.setupLink(j, kh, key, sudo); err != nil {
+			return err
+		}
+	}
 	out, err = sshRun(t, kh, key, sudo+"nook-admin invite", nil)
 	if err != nil {
 		return fmt.Errorf("nook is installed, but making its first login failed: %s", sshError(out, err))
 	}
 	for _, f := range strings.Fields(out) {
-		if strings.HasPrefix(f, "https://") && strings.Contains(f, "/invite?t=") {
+		if strings.HasPrefix(f, "https://") && strings.Contains(f, "/invite?t=") && j.Invite == "" {
 			setupJobMu.Lock()
-			j.Invite = f
+			j.Invite = f // the address's when it has one: printed first
 			setupJobMu.Unlock()
 		}
 	}
 	if j.Invite == "" {
 		return fmt.Errorf("nook is installed, but its first login link didn't come back: run nook-admin invite there")
 	}
-	j.line("nook is installed: open the link to make its admin login")
+	if j.Linked {
+		j.line("nook is installed and linked: your logins from here work there within a minute (or make one with the link)")
+	} else {
+		j.line("nook is installed: open the link to make its admin login")
+	}
+	return nil
+}
+
+// pointsAt says whether name resolves to the server at host (an address, or a name of its own).
+var pointsAt = func(name, host string) error {
+	want := map[string]bool{}
+	if ip := net.ParseIP(host); ip != nil {
+		want[ip.String()] = true
+	} else if ips, err := net.LookupHost(host); err == nil {
+		for _, ip := range ips {
+			want[net.ParseIP(ip).String()] = true
+		}
+	}
+	got, err := net.LookupHost(name)
+	if err != nil {
+		return fmt.Errorf("%s doesn't resolve yet: point its DNS (an A record) at %s first", name, host)
+	}
+	for _, ip := range got {
+		if want[net.ParseIP(ip).String()] {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s points at %s, not at %s: point its DNS at the new server first", name, strings.Join(got, ", "), host)
+}
+
+// linkWait is how long to wait for the new server's certificate (vars for tests).
+var (
+	linkWait  = 4 * time.Minute
+	linkEvery = 5 * time.Second
+	linkReady = func(address string) error {
+		c := &http.Client{Timeout: 10 * time.Second}
+		resp, err := c.Get("https://" + address + "/api/version")
+		if err != nil {
+			return err
+		}
+		resp.Body.Close()
+		return nil
+	}
+)
+
+// setupLink waits for the new server to answer at its address with a real certificate, then has it make a link
+// code and takes it here: the same as making one there and pasting it here.
+func (h *Host) setupLink(j *SetupJob, kh string, key sshAuth, sudo string) error {
+	j.line("waiting for " + j.Address + " to answer with its certificate")
+	deadline := time.Now().Add(linkWait)
+	for {
+		err := linkReady(j.Address)
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%s didn't answer with a certificate within %s (%v): check its DNS, then link it from the Server page", j.Address, linkWait, err)
+		}
+		time.Sleep(linkEvery)
+	}
+	out, err := sshRun(j.SetupTarget, kh, key, sudo+"nook-admin link code", nil)
+	if err != nil {
+		return fmt.Errorf("making a link code there: %s", sshError(out, err))
+	}
+	code := ""
+	for _, f := range strings.Fields(out) {
+		if linkRE.MatchString(f) {
+			code = f
+		}
+	}
+	if code == "" {
+		return errors.New("its link code didn't come back: link it from the Server page")
+	}
+	l, err := h.LinkJoin(code, "")
+	if err != nil {
+		return fmt.Errorf("linking: %v", err)
+	}
+	setupJobMu.Lock()
+	j.Linked = true
+	setupJobMu.Unlock()
+	j.line("linked with " + l.Name)
 	return nil
 }
 
