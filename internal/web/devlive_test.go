@@ -35,7 +35,7 @@ func TestDevLive(t *testing.T) {
 		case "siteLogs":
 			return rpc.Response{OK: true, Data: raw(map[string]string{"host": "web.example.com", "status": "● nook-site-web--www.service - web.example.com\n     Active: active (running)", "log": "2026-11-28T16:00:00Z INFO web: listening on :9101\n"})}
 		case "links":
-			return rpc.Response{OK: true, Data: raw(map[string]any{"links": []any{}})}
+			return rpc.Response{OK: true, Data: raw(map[string]any{"self": map[string]string{"id": "dev-1", "name": "127.0.0.1:8099"}, "links": []any{}})}
 		case "headroom":
 			return rpc.Response{OK: true, Data: raw(map[string]any{"status": "ok", "summary": "Plenty of room", "resources": []any{}, "advice": []any{}, "series": []any{}, "samples": 20, "apps": []any{}})}
 		case "calls":
@@ -50,6 +50,7 @@ func TestDevLive(t *testing.T) {
 		}
 	})
 	mux := http.NewServeMux()
+	mux.HandleFunc("/dev/invite", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(st.MakeInvite(""))) })
 	mux.HandleFunc("/dev/calls", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, calls) })
 	mux.Handle("/", s)
 	ln, err := net.Listen("tcp", addr)
