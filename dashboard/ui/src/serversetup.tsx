@@ -1,23 +1,23 @@
-import { For, Show, createSignal } from "solid-js";
+import { For, Show, createEffect, createResource, createSignal, untrack } from "solid-js";
 import { api } from "./api";
 import { ConfirmStrip, Field, Sheet, StatusBadge } from "./components";
 import { ago } from "./format";
 import { live } from "./live";
-import { refetchLinks } from "./links";
+import { links, refetchLinks } from "./links";
 
 type HostKey = { type: string; fingerprint: string };
 type Job = {
   host: string; port: number; user: string; move: boolean; ssh?: { publicKey?: string; noPassword?: boolean; keepKey?: boolean }; fingerprint: string; step: string; log: string[];
-  started: string; updated: string; done?: boolean; error?: string; invite?: string; address?: string; link?: boolean; linked?: boolean;
+  started: string; updated: string; done?: boolean; error?: string; invite?: string; address?: string; dns?: boolean; link?: boolean; linked?: boolean;
 };
 
-const steps = (move: boolean, ssh?: Job["ssh"], j?: Pick<Job, "address" | "link">) => [
+const steps = (move: boolean, ssh?: Job["ssh"], j?: Pick<Job, "address" | "link" | "dns">) => [
   ["connect", "Log in and add this server's key"],
   ["check", "Check it's Debian"],
   ["install", "Install nook"],
   ...(ssh?.publicKey || ssh?.noPassword ? [["secure", [ssh.publicKey && "Add your key", ssh.noPassword && "turn password logins off"].filter(Boolean).join(", ")]] : []),
   ...(move ? [["move", "Move every app there"]] : []),
-  ...(j?.address ? [["address", `Set its address: ${j.address}`]] : []),
+  ...(j?.address ? [["address", `Set its address: ${j.address}${j.dns ? " (its record added first)" : ""}`]] : []),
   ...(j?.link ? [["link", "Wait for its certificate, then link it with this server"]] : []),
   ["finish", ssh?.keepKey ? "Keep this server's key there" : "Take this server's key back out"],
 ] as const;
@@ -84,6 +84,14 @@ function SetupForm(props: { onStarted: () => void }) {
   const [keep, setKeep] = createSignal(true);
   const [address, setAddress] = createSignal("");
   const [link, setLink] = createSignal(true);
+  // with a Cloudflare token for this dashboard's domain, the new server gets a name under it, and its record
+  const [info] = createResource(() => api<{ dashboard: string; cloudflare: boolean }>("/api/servers/setup/info", undefined, "").catch(() => undefined));
+  const [dns, setDNS] = createSignal(true);
+  const underDash = () => !!info()?.cloudflare && address().trim().endsWith("." + info()!.dashboard);
+  createEffect(() => {
+    const i = info();
+    if (i?.cloudflare && !untrack(address)) setAddress(`server-${(links()?.links.length ?? 0) + 2}.${i.dashboard}`);
+  });
   // turning passwords off needs a key left to log in with: yours, or the private key you're logging in with
   const canNoPw = () => !!pub().trim() || by() === "key";
   const [keys, setKeys] = createSignal<HostKey[] | null>(null);
@@ -104,7 +112,7 @@ function SetupForm(props: { onStarted: () => void }) {
   const start = async () => {
     setBusy(true); setError("");
     try {
-      await api("/api/servers/setup", { ...target(), fingerprint: key()!.fingerprint, move: move(), publicKey: pub().trim(), noPassword: noPw() && canNoPw(), keepKey: keep(), address: move() ? "" : address().trim(), link: !move() && !!address().trim() && link(), set: { [by()]: secret() } });
+      await api("/api/servers/setup", { ...target(), fingerprint: key()!.fingerprint, move: move(), publicKey: pub().trim(), noPassword: noPw() && canNoPw(), keepKey: keep(), address: move() ? "" : address().trim(), dns: !move() && underDash() && dns(), link: !move() && !!address().trim() && link(), set: { [by()]: secret() } });
       setSecret("");
       props.onStarted();
     } catch (err) { setError((err as Error).message); }
@@ -163,9 +171,17 @@ function SetupForm(props: { onStarted: () => void }) {
         <span><span>Move this server there</span><small>Every app, its data, users and settings, through a last backup. Off: only install nook there.</small></span>
       </label>
       <Show when={!move()}>
-        <Field label="Its dashboard address" hint={`Optional: a name whose DNS (an A record) already points at ${host().trim() || "it"}, like admin2.example.com. It gets a real certificate there, and can be linked.`}>
+        <Field label="Its dashboard address" hint={underDash() && dns()
+          ? `A name under this dashboard's. nook adds its record in Cloudflare (DNS only), pointing at ${host().trim() || "the server"}.`
+          : `Optional: a name whose DNS (an A record) already points at ${host().trim() || "it"}, like admin2.example.com. It gets a real certificate there, and can be linked.`}>
           <input class="input mono" autocomplete="off" spellcheck={false} placeholder="admin2.example.com" value={address()} onInput={(e) => setAddress(e.currentTarget.value)} />
         </Field>
+        <Show when={underDash()}>
+          <label class="switch-row">
+            <input type="checkbox" role="switch" checked={dns()} onChange={(e) => setDNS(e.currentTarget.checked)} />
+            <span><span>Add its DNS record</span><small>Through Cloudflare, with the token this server already has. Off: you add it yourself first.</small></span>
+          </label>
+        </Show>
         <label class="switch-row">
           <input type="checkbox" role="switch" checked={link() && !!address().trim()} disabled={!address().trim()} onChange={(e) => setLink(e.currentTarget.checked)} />
           <span><span>Link it with this server</span><small>{address().trim() ? "Run both from either dashboard, with your logins working on both." : "Give it an address first: linked servers reach each other there."}</small></span>
