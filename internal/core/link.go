@@ -66,15 +66,15 @@ var (
 
 // Link is a server this one is linked to.
 type Link struct {
-	ID    string `json:"id"`   // its server id
-	Name  string `json:"name"` // its dashboard's address
-	URL   string `json:"url"`  // https://NAME
-	Pub   string `json:"pub"`  // its Ed25519 public key, base64
+	ID     string `json:"id"`               // its server id
+	Name   string `json:"name"`             // its dashboard's address
+	URL    string `json:"url"`              // https://NAME
+	Pub    string `json:"pub"`              // its Ed25519 public key, base64
 	Kind   string `json:"kind"`             // LinkSame, LinkManager or LinkClient
 	Role   string `json:"role,omitempty"`   // a managed link's: RoleOperator or RoleAdmin
 	Entity string `json:"entity,omitempty"` // on the managing side: which client the server belongs to
 	Since  int64  `json:"since"`
-	Seen  int64  `json:"seen,omitempty"` // the last request it sent that checked out
+	Seen   int64  `json:"seen,omitempty"` // the last request it sent that checked out
 }
 
 // LinkSelf is what this server tells another about itself.

@@ -50,8 +50,23 @@ const (
 	SetupFinish  = "finish"
 )
 
-// setupScript is what the new server runs to install nook (a var for tests).
-var setupScript = "curl -fsSL https://raw.githubusercontent.com/sparkstonepdx/nook/main/setup-server.sh | sh"
+// setupScript is what the new server runs to install nook (a var for tests). Not `curl … | sh`: a fresh Debian
+// image can come without curl, and then sh reads nothing and "succeeds". So the script goes to a file first, by
+// curl, or wget, or curl installed for it (setup-server.sh installs curl itself as its first step), and each step
+// stops the next if it fails.
+var setupScript = `set -e
+url=https://raw.githubusercontent.com/sparkstonepdx/nook/main/setup-server.sh
+f=$(mktemp)
+trap 'rm -f "$f"' EXIT
+if command -v curl >/dev/null 2>&1; then curl -fsSL "$url" -o "$f"
+elif command -v wget >/dev/null 2>&1; then wget -q -O "$f" "$url"
+else
+  echo "installing curl"
+  apt-get update -qq
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl ca-certificates >/dev/null
+  curl -fsSL "$url" -o "$f"
+fi
+sh "$f"`
 
 var (
 	setupFile   = func() string { return filepath.Join(config.LibDir, "server-setup.json") }
@@ -430,6 +445,9 @@ func (h *Host) runSetup(j *SetupJob, login SetupLogin) (err error) {
 	w.flush()
 	if err != nil {
 		return fmt.Errorf("the install failed: %s", sshError(out, err))
+	}
+	if out, err := sshRun(t, kh, key, sudo+"sh -c 'command -v nook-admin'", nil); err != nil || !strings.Contains(out, "nook-admin") {
+		return errors.New("the install ran but left no nook-admin there: see what it printed")
 	}
 
 	// 5. your key, and password logins off

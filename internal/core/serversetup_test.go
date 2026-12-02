@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ type fakeServer struct {
 	line, fingerprint string
 	os, uid, sudo     string
 	sshdT             string
+	noNook            bool // the install leaves no nook-admin
 	cmds              []string
 	auths             []sshAuth
 }
@@ -48,6 +50,11 @@ func newFakeServer(t *testing.T) *fakeServer {
 			out = "os=" + f.os + "\nuid=" + f.uid + "\n" + f.sudo
 		case strings.Contains(cmd, "nook-admin invite"):
 			out = "https://203.0.113.7:8443/invite?t=abc\n"
+		case strings.Contains(cmd, "command -v nook-admin"):
+			if f.noNook {
+				return "", errors.New("exit status 1")
+			}
+			out = "/usr/local/bin/nook-admin\n"
 		case strings.Contains(cmd, "00-nook.conf"):
 			out = f.sshdT
 		case strings.Contains(cmd, "echo installing"):
@@ -258,5 +265,56 @@ func TestSetupKeepKey(t *testing.T) {
 	New(io.Discard).runSetup(j, SetupLogin{Password: "x"})
 	if !f.ran("grep -vxF") {
 		t.Fatal("a failed setup left the key")
+	}
+}
+
+func TestSetupInstallLeftNothing(t *testing.T) {
+	f := newFakeServer(t)
+	f.noNook = true
+	j := &SetupJob{SetupTarget: SetupTarget{Host: "203.0.113.7", Port: 22, User: "root"}, Fingerprint: f.fingerprint, SSH: SetupSSH{PublicKey: "", NoPassword: false}}
+	err := New(io.Discard).runSetup(j, SetupLogin{Password: "x"})
+	if err == nil || !strings.Contains(err.Error(), "left no nook-admin") {
+		t.Fatalf("%v", err)
+	}
+	if f.ran("nook-admin invite") {
+		t.Fatal("went on to the first login anyway")
+	}
+}
+
+func TestSetupScriptFetchers(t *testing.T) {
+	// wget when there's no curl: the script it fetches is run
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "wget"), []byte("#!/bin/sh\n# wget -q -O FILE URL\necho 'echo ran-it' > \"$3\"\n"), 0o755)
+	os.WriteFile(filepath.Join(dir, "apt-get"), []byte("#!/bin/sh\necho apt-get-called; exit 1\n"), 0o755)
+	cmd := exec.Command("/bin/sh", "-c", setupScript)
+	cmd.Env = []string{"PATH=" + dir + ":/usr/bin:/bin", "HOME=" + dir}
+	if _, err := exec.LookPath("curl"); err == nil {
+		// hide the system's curl: only this test's tools and the basics
+		bin := t.TempDir()
+		for _, tool := range []string{"mktemp", "rm", "sh"} {
+			for _, d := range []string{"/usr/bin", "/bin"} {
+				if _, err := os.Stat(filepath.Join(d, tool)); err == nil {
+					os.Symlink(filepath.Join(d, tool), filepath.Join(bin, tool))
+					break
+				}
+			}
+		}
+		cmd.Env = []string{"PATH=" + dir + ":" + bin, "HOME=" + dir}
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "ran-it") || strings.Contains(string(out), "apt-get-called") {
+		t.Fatalf("with wget: %v %s", err, out)
+	}
+}
+
+func TestSetupScriptStopsWithoutCurl(t *testing.T) {
+	// the real script, with curl missing and apt-get failing: it must fail, not "succeed" on an empty pipe
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "apt-get"), []byte("#!/bin/sh\nexit 100\n"), 0o755)
+	cmd := exec.Command("/bin/sh", "-c", setupScript)
+	cmd.Env = []string{"PATH=" + dir + ":/usr/bin/nonexistent", "HOME=" + dir}
+	cmd.Path = "/bin/sh"
+	if out, err := cmd.CombinedOutput(); err == nil {
+		t.Fatalf("succeeded without curl: %s", out)
 	}
 }

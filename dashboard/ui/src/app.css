@@ -327,3 +327,6 @@ img.app-coin { background: var(--surface-2, transparent); }
 .other-server { margin-top: var(--space-lg); }
 .navbar-end .btn { white-space: nowrap; }
 @media (max-width: 600px) { .server-pick + .text-secondary { display: none; } }
+.cmd-row { align-items: center; }
+.cmd { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; padding: var(--space-xs) var(--space-sm); background: var(--surface-2, rgba(0,0,0,.05)); border-radius: var(--radius-sm, 6px); font-size: var(--text-sm); }
+.key-help summary { cursor: pointer; }
