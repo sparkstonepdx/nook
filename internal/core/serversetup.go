@@ -51,13 +51,21 @@ const (
 )
 
 // setupScript is what the new server runs to install nook (a var for tests). Not `curl … | sh`: a fresh Debian
-// image can come without curl, and then sh reads nothing and "succeeds". So curl first if it's missing, the
-// script to a file, and each step stopping the next if it fails.
+// image can come without curl, and then sh reads nothing and "succeeds". So the script goes to a file first, by
+// curl, or wget, or curl installed for it (setup-server.sh installs curl itself as its first step), and each step
+// stops the next if it fails.
 var setupScript = `set -e
-command -v curl >/dev/null 2>&1 || { echo "installing curl"; apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl ca-certificates >/dev/null; }
+url=https://raw.githubusercontent.com/sparkstonepdx/nook/main/setup-server.sh
 f=$(mktemp)
 trap 'rm -f "$f"' EXIT
-curl -fsSL https://raw.githubusercontent.com/sparkstonepdx/nook/main/setup-server.sh -o "$f"
+if command -v curl >/dev/null 2>&1; then curl -fsSL "$url" -o "$f"
+elif command -v wget >/dev/null 2>&1; then wget -q -O "$f" "$url"
+else
+  echo "installing curl"
+  apt-get update -qq
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl ca-certificates >/dev/null
+  curl -fsSL "$url" -o "$f"
+fi
 sh "$f"`
 
 var (

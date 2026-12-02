@@ -281,6 +281,32 @@ func TestSetupInstallLeftNothing(t *testing.T) {
 	}
 }
 
+func TestSetupScriptFetchers(t *testing.T) {
+	// wget when there's no curl: the script it fetches is run
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "wget"), []byte("#!/bin/sh\n# wget -q -O FILE URL\necho 'echo ran-it' > \"$3\"\n"), 0o755)
+	os.WriteFile(filepath.Join(dir, "apt-get"), []byte("#!/bin/sh\necho apt-get-called; exit 1\n"), 0o755)
+	cmd := exec.Command("/bin/sh", "-c", setupScript)
+	cmd.Env = []string{"PATH=" + dir + ":/usr/bin:/bin", "HOME=" + dir}
+	if _, err := exec.LookPath("curl"); err == nil {
+		// hide the system's curl: only this test's tools and the basics
+		bin := t.TempDir()
+		for _, tool := range []string{"mktemp", "rm", "sh"} {
+			for _, d := range []string{"/usr/bin", "/bin"} {
+				if _, err := os.Stat(filepath.Join(d, tool)); err == nil {
+					os.Symlink(filepath.Join(d, tool), filepath.Join(bin, tool))
+					break
+				}
+			}
+		}
+		cmd.Env = []string{"PATH=" + dir + ":" + bin, "HOME=" + dir}
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "ran-it") || strings.Contains(string(out), "apt-get-called") {
+		t.Fatalf("with wget: %v %s", err, out)
+	}
+}
+
 func TestSetupScriptStopsWithoutCurl(t *testing.T) {
 	// the real script, with curl missing and apt-get failing: it must fail, not "succeed" on an empty pipe
 	dir := t.TempDir()
