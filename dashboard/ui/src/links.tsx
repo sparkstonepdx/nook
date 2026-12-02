@@ -1,5 +1,5 @@
 import { For, Show, createResource, createRoot, createSignal } from "solid-js";
-import { api, runCmd, say, server, switchServer, type CmdResult } from "./api";
+import { api, runCmd, say, server, switchServer, user, type CmdResult } from "./api";
 import { ConfirmStrip, Field, Sheet, TokenBox } from "./components";
 import { ago } from "./format";
 
@@ -8,12 +8,18 @@ type Srv = { id: string; name: string; here: boolean; entity: string; role?: str
 const YOURS = "Yours";
 type LinkInfo = { self?: { id: string; name: string }; error?: string; links: Link[] };
 
-// This server and the servers linked with it, loaded once per page.
-export const [links, { refetch: refetchLinks }] = createRoot(() => createResource(async () => {
-  const i = await api<LinkInfo>("/api/links", undefined, "");
-  // acting on a server that isn't linked any more: back to this one
-  if (server && !i.links.some((l) => l.id === server)) switchServer("");
-  return i;
+// This server and the servers linked with it: loaded once someone's logged in (and again for each login), never
+// while logged out. A member, who can't see links, gets none; a failed load leaves the dashboard as one server
+// rather than an error that would take the top bar down with it.
+export const [links, { refetch: refetchLinks }] = createRoot(() => createResource(() => user() || undefined, async () => {
+  try {
+    const i = await api<LinkInfo>("/api/links", undefined, "");
+    // acting on a server that isn't linked any more: back to this one
+    if (server && !i.links.some((l) => l.id === server)) switchServer("");
+    return i;
+  } catch {
+    return undefined;
+  }
 }));
 
 /** Every server this dashboard can act on: this one first, your linked ones, then the ones it manages, each in
