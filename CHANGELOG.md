@@ -1,5 +1,11 @@
 # nook
 
+## 1.53.0
+
+### Minor Changes
+
+- 20a7b29: Setting up a server can give it a dashboard address and link it with this one in the same go, so your logins work there within a minute. New: `nook-admin dashboard-host HOST`.
+
 ## 1.52.2
 
 ### Patch Changes
