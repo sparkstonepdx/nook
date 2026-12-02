@@ -141,6 +141,10 @@ function SetupForm(props: { onStarted: () => void }) {
           }} />
         </label>
       </div>
+      <Show when={/PRIVATE KEY/.test(pub())}>
+        <div class="note note-bad" role="alert"><span>That's your private key: never paste it anywhere. Clear it and use the file ending in .pub instead.</span></div>
+      </Show>
+      <KeyHelp />
       <label class="switch-row">
         <input type="checkbox" role="switch" checked={noPw() && canNoPw()} disabled={!canNoPw()} onChange={(e) => setNoPw(e.currentTarget.checked)} />
         <span><span>Turn password logins off</span><small>{canNoPw() ? "SSH then takes keys only. Checked with sshd -t before ssh reloads." : "Add your key first (or log in with your private key), so there's still a way in."}</small></span>
@@ -175,6 +179,56 @@ function SetupForm(props: { onStarted: () => void }) {
       </Show>
       <Show when={error()}><div class="note note-bad" role="alert"><span>{error()}</span></div></Show>
     </form>
+  );
+}
+
+type OS = "mac" | "linux" | "windows";
+const guessOS = (): OS => (/Win/i.test(navigator.userAgent) ? "windows" : /Mac|iPhone|iPad/i.test(navigator.userAgent) ? "mac" : "linux");
+const keyHelp: Record<OS, { label: string; copy: string; copyNote: string; make: string; file: string; hidden: string }> = {
+  mac: {
+    label: "Mac", copy: "pbcopy < ~/.ssh/id_ed25519.pub", copyNote: "Copies it; paste it above.",
+    make: 'ssh-keygen -t ed25519 -C "you@example.com"', file: "~/.ssh/id_ed25519.pub", hidden: "In the file picker, Cmd+Shift+Period shows the hidden .ssh folder.",
+  },
+  linux: {
+    label: "Linux", copy: "cat ~/.ssh/id_ed25519.pub", copyNote: "Prints it: copy the one line, and paste it above.",
+    make: 'ssh-keygen -t ed25519 -C "you@example.com"', file: "~/.ssh/id_ed25519.pub", hidden: "In the file picker, Ctrl+H shows the hidden .ssh folder.",
+  },
+  windows: {
+    label: "Windows", copy: "Get-Content $env:USERPROFILE\\.ssh\\id_ed25519.pub | Set-Clipboard", copyNote: "Copies it; paste it above.",
+    make: 'ssh-keygen -t ed25519 -C "you@example.com"', file: "C:\\Users\\you\\.ssh\\id_ed25519.pub", hidden: "It's in your user folder, under .ssh.",
+  },
+};
+
+function Cmd(props: { text: string }) {
+  return (
+    <div class="field-row cmd-row">
+      <code class="mono cmd">{props.text}</code>
+      <button type="button" class="btn btn-secondary btn-sm" onClick={() => navigator.clipboard?.writeText(props.text)}>Copy</button>
+    </div>
+  );
+}
+
+// How to find your public key, or make one: for your own computer first, with the others a tap away.
+function KeyHelp() {
+  const [os, setOS] = createSignal<OS>(guessOS());
+  const h = () => keyHelp[os()];
+  return (
+    <details class="key-help">
+      <summary>Where's my SSH key?</summary>
+      <div class="stack">
+        <div class="seg" role="group" aria-label="Your computer">
+          {(Object.keys(keyHelp) as OS[]).map((o) => (
+            <button type="button" aria-pressed={os() === o} classList={{ on: os() === o }} onClick={() => setOS(o)}>{keyHelp[o].label}</button>
+          ))}
+        </div>
+        <p class="hint">Your public key is the file ending in <span class="mono">.pub</span> ({h().file}). It's safe to give out; the file without <span class="mono">.pub</span> is the private half, which never leaves your computer. {os() === "windows" ? "In PowerShell:" : "In a terminal:"}</p>
+        <Cmd text={h().copy} />
+        <p class="hint">{h().copyNote} An older key may be <span class="mono">id_rsa.pub</span> instead: that works too. Or pick the file with Load a .pub file. {h().hidden}</p>
+        <p class="hint">No such file? Make a key, pressing Enter for each question (a passphrase is up to you), then copy it as above:</p>
+        <Cmd text={h().make} />
+        <p class="hint">On a phone, an SSH app (Termius, Blink) can make a key and show its public half.</p>
+      </div>
+    </details>
   );
 }
 
