@@ -251,6 +251,7 @@ func Dispatch(req *rpc.Request) rpc.Response {
 				return err
 			}
 			go LinkAnnounce() // linked servers reach this one at its new address, once it answers there
+			KickOwnDNS()
 			return nil
 		})
 	case "notFoundGet":

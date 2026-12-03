@@ -420,6 +420,7 @@ func (h *Host) syncLocked(app string) error {
 	// Caddy's config really changed: a redeploy changes just the "# site" lines
 	if oldErr != nil || !caddyfile.SameConfig(string(old), text) {
 		systemctl("reload", "caddy")
+		KickOwnDNS() // a new name may need its record
 	}
 	refreshNested() // a host two levels under a wildcard domain gets a wildcard for its parent
 	live, red := caddyfile.Hosts(text)

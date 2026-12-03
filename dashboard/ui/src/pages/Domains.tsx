@@ -214,7 +214,7 @@ function OwnRecords() {
       <Show when={own()}>{(o) => (<div class="stack">
         <label class="switch-row">
           <input type="checkbox" role="switch" checked={o().on} onChange={(e) => set(e.currentTarget.checked)} />
-          <span><span>Add records for this server's names</span><small>Through Cloudflare, DNS only. Any name this server serves that doesn't point here gets an A record pointing here, a few minutes after it's added. A record already there for somewhere else is never replaced.</small></span>
+          <span><span>Add records for this server's names</span><small>Through Cloudflare, DNS only. Any name this server serves that doesn't point here gets an A record pointing here as soon as it's deployed. A record already there for somewhere else is never replaced.</small></span>
         </label>
         <Show when={o().on && o().names.length}>
           <ul class="list">

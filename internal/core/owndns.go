@@ -1,6 +1,6 @@
 package core
 
-// A server's own DNS through Cloudflare: with "Add DNS records" on, every name this server serves that doesn't
+// A server's own DNS through Cloudflare: with "Add records for this server's names" on, every name this server serves that doesn't
 // resolve here gets an A (or AAAA) record pointing here, DNS only, when a saved Cloudflare token can see its zone.
 // A record already there for another address is never replaced: that name stays where it points, and the Domains
 // page says so. Names a wildcard record already brings here are left alone, so a server with its own wildcard
@@ -146,12 +146,32 @@ func (h *Host) OwnDNS() {
 	}
 }
 
-// WatchOwnDNS looks for new names every 2 minutes.
+var ownDNSKick = make(chan struct{}, 1)
+
+// KickOwnDNS has the watcher look at this server's names now: after a deploy or any change to Caddy's sites,
+// or the dashboard's address.
+func KickOwnDNS() {
+	select {
+	case ownDNSKick <- struct{}{}:
+	default:
+	}
+}
+
+// WatchOwnDNS adds records when this server's names change, and hourly for names whose try is due again (and
+// names changed outside the helper, from nook-admin).
 func WatchOwnDNS() {
 	h := New(log.Writer())
 	for {
 		h.OwnDNS()
-		time.Sleep(2 * time.Minute)
+		select {
+		case <-ownDNSKick:
+			time.Sleep(2 * time.Second) // a sync of every app kicks once per app: take them together
+			select {
+			case <-ownDNSKick:
+			default:
+			}
+		case <-time.After(time.Hour):
+		}
 	}
 }
 
