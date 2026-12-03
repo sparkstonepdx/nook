@@ -256,8 +256,8 @@ func TestJoinManaged(t *testing.T) {
 	defer srv.Close()
 	linkBase = func(string) string { return srv.URL }
 	linkClient = srv.Client()
-	l, err := New(io.Discard).LinkJoin("nooklink_admin.shop.example/"+strings.Repeat("a", 43), "Second Chance Records")
-	if err != nil || l.Kind != LinkClient || l.Role != RoleAdmin || l.Entity != "Second Chance Records" {
+	l, err := New(io.Discard).LinkJoin("nooklink_admin.shop.example/"+strings.Repeat("a", 43), "Example Client")
+	if err != nil || l.Kind != LinkClient || l.Role != RoleAdmin || l.Entity != "Example Client" {
 		t.Fatalf("%+v %v", l, err)
 	}
 }
