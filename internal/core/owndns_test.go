@@ -88,3 +88,27 @@ func TestOwnDNS(t *testing.T) {
 		t.Fatalf("posted %v, status %+v", posted, OwnDNSStatus())
 	}
 }
+
+// From nook-admin, a change to Caddy's sites wakes the helper's watcher; in the helper, the kick is a signal.
+func TestKickOwnDNS(t *testing.T) {
+	oldOn, oldKick, oldIn := OwnDNSOn, helperKick, inHelper
+	t.Cleanup(func() { OwnDNSOn, helperKick, inHelper = oldOn, oldKick, oldIn })
+	kicked := 0
+	helperKick = func() { kicked++ }
+	on := false
+	OwnDNSOn = func() bool { return on }
+	inHelper = false
+	KickOwnDNS()
+	on = true
+	KickOwnDNS()
+	if kicked != 1 {
+		t.Fatalf("told the helper %d times", kicked)
+	}
+	inHelper = true
+	KickOwnDNS()
+	KickOwnDNS() // a second kick before the watcher wakes is the same kick
+	if kicked != 1 || len(ownDNSKick) != 1 {
+		t.Fatalf("kicked %d, queued %d", kicked, len(ownDNSKick))
+	}
+	<-ownDNSKick
+}

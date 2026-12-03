@@ -20,6 +20,7 @@ import (
 
 	"github.com/sparkstonepdx/nook/internal/caddyfile"
 	"github.com/sparkstonepdx/nook/internal/config"
+	"github.com/sparkstonepdx/nook/internal/rpc"
 )
 
 // OwnDNSName is one name's state: added, already here, or why not.
@@ -146,11 +147,24 @@ func (h *Host) OwnDNS() {
 	}
 }
 
-var ownDNSKick = make(chan struct{}, 1)
+var (
+	ownDNSKick = make(chan struct{}, 1)
+	inHelper   bool // this process is the helper, which runs the watcher
+	// helperKick wakes the helper's watcher from another process (nook-admin); a var for tests.
+	helperKick = func() {
+		rpc.Call(config.HelperSocket, rpc.Request{Op: "ownDNSKick", By: "nook-admin"}, 5*time.Second)
+	}
+)
 
 // KickOwnDNS has the watcher look at this server's names now: after a deploy or any change to Caddy's sites,
-// or the dashboard's address.
+// or the dashboard's address. From nook-admin, it tells the helper (best effort: the hourly pass is the backstop).
 func KickOwnDNS() {
+	if !inHelper {
+		if OwnDNSOn() {
+			helperKick()
+		}
+		return
+	}
 	select {
 	case ownDNSKick <- struct{}{}:
 	default:
@@ -158,7 +172,7 @@ func KickOwnDNS() {
 }
 
 // WatchOwnDNS adds records when this server's names change, and hourly for names whose try is due again (and
-// names changed outside the helper, from nook-admin).
+// any change nook-admin couldn't tell it about).
 func WatchOwnDNS() {
 	h := New(log.Writer())
 	for {

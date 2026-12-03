@@ -57,6 +57,7 @@ func ServeHelper() error {
 	}()
 	go WatchWildcards()
 	go WatchAppTLS()
+	inHelper = true
 	go WatchOwnDNS()
 	go SweepStoreScratch()
 	os.Chown(config.HelperSocket, 0, webGID)
@@ -401,6 +402,9 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		r := LinkServe(linkSigned(req))
 		b, _ := json.Marshal(r)
 		return rpc.Response{OK: true, Data: b}
+	case "ownDNSKick":
+		KickOwnDNS()
+		return data(map[string]any{}, nil)
 	case "ownDNS":
 		return data(map[string]any{"on": OwnDNSOn(), "names": OwnDNSStatus()}, nil)
 	case "ownDNSSet":
