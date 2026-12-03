@@ -295,7 +295,8 @@ func (h *Host) PointAt(name, ip string) error {
 			h.say("%s already points at %s", name, ip)
 			return nil
 		case t == "A" || t == "AAAA" || t == "CNAME":
-			return fmt.Errorf("%s already has a %s record (%s): pick another name, or change it in Cloudflare", name, t, c)
+			a := map[bool]string{true: "an", false: "a"}[t != "CNAME"]
+			return fmt.Errorf("%s already has %s %s record (%s): pick another name, or change it in Cloudflare", name, a, t, c)
 		}
 	}
 	rec := map[string]any{"type": typ, "name": name, "content": addr.String(), "ttl": 1, "proxied": false}

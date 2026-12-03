@@ -64,6 +64,7 @@ const usage = `nook-admin: run apps and static sites on this server.  (root)
   nook-admin unbind APP SERVICE                  (a database is kept)
   nook-admin dns plan|set APP NAME               the records its port grant on NAME needs, through the saved Cloudflare token
   nook-admin dashboard-host HOST   the dashboard's address
+  nook-admin own-dns [on|off]      add records through Cloudflare for this server's names that don't point here
   nook-admin link [list|code [--manage ROLE]|join CODE [CLIENT]|remove ID|audit]  linked and managed servers (#111)
   nook-admin migrate APP SERVICE TO              move it to another provider with its data (postgres-17)
   nook-admin firewall                            reload the rules that keep apps off each other's ports
@@ -296,6 +297,17 @@ func main() {
 		default:
 			die(fmt.Errorf("usage: nook-admin move code | move from CODE | move resume"))
 		}
+	case "own-dns":
+		needRoot()
+		if len(args) == 1 && (args[0] == "on" || args[0] == "off") {
+			die(h.SetOwnDNS(args[0] == "on"))
+		} else if len(args) != 0 {
+			die(fmt.Errorf("usage: nook-admin own-dns [on|off]"))
+		}
+		fmt.Printf("own records: %s\n", map[bool]string{true: "on", false: "off"}[core.OwnDNSOn()])
+		for _, n := range core.OwnDNSStatus() {
+			fmt.Printf("  %-40s %-9s %s\n", n.Name, n.State, n.Detail)
+		}
 	case "dashboard-host":
 		needRoot()
 		if len(args) != 1 {
@@ -304,6 +316,10 @@ func main() {
 		die(h.SetDashboardHost(args[0]))
 		if args[0] != "" {
 			fmt.Printf("The dashboard is at https://%s once its certificate comes (its DNS has to point here).\n", strings.ToLower(strings.TrimSpace(args[0])))
+		}
+		if len(core.GetLinks().Links) > 0 {
+			fmt.Println("Telling linked servers the new address once it answers (up to 4 minutes)...")
+			core.LinkAnnounce()
 		}
 	case "link":
 		needRoot()

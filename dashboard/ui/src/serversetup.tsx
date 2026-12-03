@@ -8,21 +8,22 @@ import { links, refetchLinks } from "./links";
 type HostKey = { type: string; fingerprint: string };
 type Job = {
   host: string; port: number; user: string; move: boolean; ssh?: { publicKey?: string; noPassword?: boolean; keepKey?: boolean }; fingerprint: string; step: string; log: string[];
-  started: string; updated: string; done?: boolean; error?: string; invite?: string; address?: string; dns?: boolean; link?: boolean; linked?: boolean;
+  started: string; updated: string; done?: boolean; error?: string; invite?: string; address?: string; dns?: boolean; link?: boolean; own?: boolean; linked?: boolean;
 };
 
-const steps = (move: boolean, ssh?: Job["ssh"], j?: Pick<Job, "address" | "link" | "dns">) => [
+const steps = (move: boolean, ssh?: Job["ssh"], j?: Pick<Job, "address" | "link" | "dns" | "own">) => [
   ["connect", "Log in and add this server's key"],
   ["check", "Check it's Debian"],
   ["install", "Install nook"],
   ...(ssh?.publicKey || ssh?.noPassword ? [["secure", [ssh.publicKey && "Add your key", ssh.noPassword && "turn password logins off"].filter(Boolean).join(", ")]] : []),
   ...(move ? [["move", "Move every app there"]] : []),
-  ...(j?.address ? [["address", `Set its address: ${j.address}${j.dns ? " (its record added first)" : ""}`]] : []),
-  ...(j?.link ? [["link", "Wait for its certificate, then link it with this server"]] : []),
+  ...(j?.address ? [["address", `Set its address: ${j.address}${j.dns ? (j.own ? " (its records added first)" : " (its record added first)") : ""}`]] : []),
+  ...(j?.link ? [["link", j.address ? "Wait for its certificate, then link it with this server" : "Link it with this server at its IP address"]] : []),
+  ...(j?.own ? [["own", `Give it its own domain: *.${j.address}`]] : []),
   ["finish", ssh?.keepKey ? "Keep this server's key there" : "Take this server's key back out"],
 ] as const;
 
-const order = ["scan", "connect", "check", "install", "secure", "move", "address", "link", "finish"];
+const order = ["scan", "connect", "check", "install", "secure", "move", "address", "link", "own", "finish"];
 
 // The Servers part of the Server page: set a fresh VPS up from here over SSH, and the last setup's state.
 export function ServerSetup() {
@@ -87,6 +88,8 @@ function SetupForm(props: { onStarted: () => void }) {
   // with a Cloudflare token for this dashboard's domain, the new server gets a name under it, and its record
   const [info] = createResource(() => api<{ dashboard: string; cloudflare: boolean }>("/api/servers/setup/info", undefined, "").catch(() => undefined));
   const [dns, setDNS] = createSignal(true);
+  const [own, setOwn] = createSignal(true);
+  const canOwn = () => !move() && underDash() && dns() && link();
   const underDash = () => !!info()?.cloudflare && address().trim().endsWith("." + info()!.dashboard);
   createEffect(() => {
     const i = info();
@@ -112,7 +115,7 @@ function SetupForm(props: { onStarted: () => void }) {
   const start = async () => {
     setBusy(true); setError("");
     try {
-      await api("/api/servers/setup", { ...target(), fingerprint: key()!.fingerprint, move: move(), publicKey: pub().trim(), noPassword: noPw() && canNoPw(), keepKey: keep(), address: move() ? "" : address().trim(), dns: !move() && underDash() && dns(), link: !move() && !!address().trim() && link(), set: { [by()]: secret() } });
+      await api("/api/servers/setup", { ...target(), fingerprint: key()!.fingerprint, move: move(), publicKey: pub().trim(), noPassword: noPw() && canNoPw(), keepKey: keep(), address: move() ? "" : address().trim(), dns: !move() && underDash() && dns(), link: !move() && link(), own: canOwn() && own(), set: { [by()]: secret() } });
       setSecret("");
       props.onStarted();
     } catch (err) { setError((err as Error).message); }
@@ -173,7 +176,7 @@ function SetupForm(props: { onStarted: () => void }) {
       <Show when={!move()}>
         <Field label="Its dashboard address" hint={underDash() && dns()
           ? `A name under this dashboard's. nook adds its record in Cloudflare (DNS only), pointing at ${host().trim() || "the server"}.`
-          : `Optional: a name whose DNS (an A record) already points at ${host().trim() || "it"}, like admin2.example.com. It gets a real certificate there, and can be linked.`}>
+          : `Optional: a name whose DNS (an A record) already points at ${host().trim() || "it"}, like admin2.example.com. It gets a real certificate there.`}>
           <input class="input mono" autocomplete="off" spellcheck={false} placeholder="admin2.example.com" value={address()} onInput={(e) => setAddress(e.currentTarget.value)} />
         </Field>
         <Show when={underDash()}>
@@ -183,9 +186,17 @@ function SetupForm(props: { onStarted: () => void }) {
           </label>
         </Show>
         <label class="switch-row">
-          <input type="checkbox" role="switch" checked={link() && !!address().trim()} disabled={!address().trim()} onChange={(e) => setLink(e.currentTarget.checked)} />
-          <span><span>Link it with this server</span><small>{address().trim() ? "Run both from either dashboard, with your logins working on both." : "Give it an address first: linked servers reach each other there."}</small></span>
+          <input type="checkbox" role="switch" checked={link()} onChange={(e) => setLink(e.currentTarget.checked)} />
+          <span><span>Link it with this server</span><small>{address().trim() ? "Run both from either dashboard, with your logins working on both." : "Run both from either dashboard, with your logins working on both. Without an address they link at its IP, trusting the certificate it shows over SSH; give it one any time and the link follows."}</small></span>
         </label>
+        <Show when={underDash() && dns()}>
+          <label class="switch-row">
+            <input type="checkbox" role="switch" checked={canOwn() && own()} disabled={!link()} onChange={(e) => setOwn(e.currentTarget.checked)} />
+            <span><span>Give it its own domain</span><small>{link()
+              ? `*.${address().trim()} points at it too, and its apps get names there with a wildcard certificate. It adds records itself for any other names it serves, never replacing one. It gets this server's Cloudflare token over the link.`
+              : "Needs the link: the new server gets this server's Cloudflare token over it."}</small></span>
+          </label>
+        </Show>
       </Show>
 
       <Show when={key()} fallback={
@@ -296,7 +307,7 @@ function Progress(props: { job: Job; again: () => void }) {
           </div>
         }>
           <div class="note note-warn">
-            <span>nook is installed on {props.job.address} and linked: pick it in the server picker at the top, or log in there with your login from here (it gets there within a minute). The link below makes a separate login, if you want one.</span>
+            <span>nook is installed on {props.job.address || props.job.host} and linked: pick it in the server picker at the top, or log in there with your login from here (it gets there within a minute). The link below makes a separate login, if you want one.</span>
           </div>
         </Show>
         <div class="actions-row">

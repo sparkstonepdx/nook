@@ -57,6 +57,8 @@ func ServeHelper() error {
 	}()
 	go WatchWildcards()
 	go WatchAppTLS()
+	inHelper = true
+	go WatchOwnDNS()
 	go SweepStoreScratch()
 	os.Chown(config.HelperSocket, 0, webGID)
 	os.Chmod(config.HelperSocket, 0o660)
@@ -245,7 +247,14 @@ func Dispatch(req *rpc.Request) rpc.Response {
 	case "setDefaultDomain":
 		return command("nook-admin default-domain "+p["domain"], func(h *Host) error { return h.SetDefaultDomain(p["domain"]) })
 	case "setDashboardHost":
-		return command("nook-admin dashboard-host "+p["host"], func(h *Host) error { return h.SetDashboardHost(p["host"]) })
+		return command("nook-admin dashboard-host "+p["host"], func(h *Host) error {
+			if err := h.SetDashboardHost(p["host"]); err != nil {
+				return err
+			}
+			go LinkAnnounce() // linked servers reach this one at its new address, once it answers there
+			KickOwnDNS()
+			return nil
+		})
 	case "notFoundGet":
 		html, custom, err := notfound.Read()
 		return data(map[string]any{"html": html, "custom": custom, "max": notfound.Max}, err)
@@ -262,7 +271,13 @@ func Dispatch(req *rpc.Request) rpc.Response {
 			return nil
 		})
 	case "setIPAccess":
-		return command("nook-admin ip-access "+p["on"], func(h *Host) error { return h.SetIPAccess(p["on"] == "true") })
+		return command("nook-admin ip-access "+p["on"], func(h *Host) error {
+			if err := h.SetIPAccess(p["on"] == "true"); err != nil {
+				return err
+			}
+			go LinkAnnounce()
+			return nil
+		})
 	case "updateCheck":
 		if UpdateHooks.Check == nil {
 			return data(nil, errors.New("updates aren't available"))
@@ -387,6 +402,21 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		r := LinkServe(linkSigned(req))
 		b, _ := json.Marshal(r)
 		return rpc.Response{OK: true, Data: b}
+	case "ownDNSKick":
+		KickOwnDNS()
+		return data(map[string]any{}, nil)
+	case "ownDNS":
+		return data(map[string]any{"on": OwnDNSOn(), "names": OwnDNSStatus()}, nil)
+	case "ownDNSSet":
+		return command("nook-admin own-dns "+map[bool]string{true: "on", false: "off"}[p["on"] == "true"], func(h *Host) error { return h.SetOwnDNS(p["on"] == "true") })
+	case "linkCA":
+		return data(map[string]any{"ca": LinkCA()}, nil)
+	case "linkUpdate":
+		l, err := LinkUpdate(linkSigned(req))
+		if err != nil {
+			return rpc.Response{Error: err.Error(), Status: 401}
+		}
+		return data(l, nil)
 	case "linkCheck":
 		l, err := LinkCheck(linkSigned(req))
 		if err != nil {
@@ -432,7 +462,7 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		port, _ := strconv.Atoi(p["port"])
 		err := New(io.Discard).SetupServer(SetupTarget{Host: p["host"], Port: port, User: p["user"]}, p["fingerprint"],
 			SetupLogin{Password: req.Set["password"], Key: req.Set["key"]}, SetupSSH{PublicKey: p["publicKey"], NoPassword: p["noPassword"] == "true", KeepKey: p["keepKey"] == "true"},
-			SetupThen{Move: p["move"] == "true", Address: p["address"], DNS: p["dns"] == "true", Link: p["link"] == "true"})
+			SetupThen{Move: p["move"] == "true", Address: p["address"], DNS: p["dns"] == "true", Link: p["link"] == "true", Own: p["own"] == "true"})
 		return data(map[string]any{"started": err == nil}, err)
 	case "serverSetupInfo":
 		d := config.LoadDashboard().Host

@@ -33,6 +33,7 @@ export default function DomainsPage() {
       </PageHead>
       <Show when={data.error}><div class="note note-bad">{String(data.error!.message)}</div></Show>
       <Certificates />
+      <Show when={data()?.cloudflare}><OwnRecords /></Show>
       <Show when={data()}>{(d) => (<>
         <section class="section">
           <h2>What each app may use</h2>
@@ -198,6 +199,37 @@ function usedBy(f: string[] | null) {
 
 // Wildcard certificates: one *.domain certificate by DNS challenge instead of one per hostname, so apps and PR
 // previews don't use up Let's Encrypt's weekly limit.
+type OwnDNS = { on: boolean; names: { name: string; state: string; detail?: string; at: number }[] };
+const ownLabel: Record<string, string> = { here: "points here", added: "record added", elsewhere: "points elsewhere, left alone", nozone: "no token for its zone", error: "couldn't add" };
+
+// This server's own records: names it serves that don't point here get one through Cloudflare.
+function OwnRecords() {
+  const [own, { refetch }] = createResource(() => api<OwnDNS>("/api/dns/own"));
+  const set = async (on: boolean) => { await runCmd(on ? "Adding this server's records" : "No longer adding records", "/api/dns/own", { on: String(on) }); refetch(); };
+  const notHere = () => (own()?.names ?? []).filter((n) => n.state !== "here");
+  return (
+    <section class="section">
+      <h2>Records through Cloudflare</h2>
+      <Show when={own.error}><div class="note note-bad">{String(own.error!.message)}</div></Show>
+      <Show when={own()}>{(o) => (<div class="stack">
+        <label class="switch-row">
+          <input type="checkbox" role="switch" checked={o().on} onChange={(e) => set(e.currentTarget.checked)} />
+          <span><span>Add records for this server's names</span><small>Through Cloudflare, DNS only. Any name this server serves that doesn't point here gets an A record pointing here as soon as it's deployed. A record already there for somewhere else is never replaced.</small></span>
+        </label>
+        <Show when={o().on && o().names.length}>
+          <ul class="list">
+            <For each={notHere()} fallback={<li class="row"><span class="empty">All {o().names.length} names point here.</span></li>}>
+              {(n) => (
+                <li class="row"><span class="row-main"><span class="mono">{n.name}</span><small class={n.state === "error" ? "text-error" : ""}>{ownLabel[n.state] ?? n.state}{n.detail && n.state !== "nozone" ? `: ${n.detail}` : ""}</small></span></li>
+              )}
+            </For>
+          </ul>
+        </Show>
+      </div>)}</Show>
+    </section>
+  );
+}
+
 function Certificates() {
   const [certs, { refetch }] = createResource(() => api<Certs>("/api/certificates"));
   const [setting, setSetting] = createSignal<CertDomain | null>(null);

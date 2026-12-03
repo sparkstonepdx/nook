@@ -143,3 +143,38 @@ func TestLinkForward(t *testing.T) {
 		t.Fatalf("a bad signature ran: %s", w.Body)
 	}
 }
+
+// A server reached at its IP hands out its certificate authority (it's public: a joining server checks it
+// against the code); one with a domain has none to hand out. And address updates go to the helper, signed.
+func TestLinkCAAndUpdate(t *testing.T) {
+	ca := ""
+	var saw *rpc.Request
+	store, _ := OpenStore(t.TempDir())
+	s := &Server{Store: store}
+	s.Socket = fakeHelper(t, func(req *rpc.Request) rpc.Response {
+		saw = req
+		if req.Op == "linkCA" {
+			return rpc.Response{OK: true, Data: raw(map[string]string{"ca": ca})}
+		}
+		return rpc.Response{OK: true, Data: raw(map[string]string{})}
+	})
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	resp, _ := http.Get(srv.URL + "/api/v1/link/ca")
+	if resp.StatusCode != 404 {
+		t.Fatalf("no CA: %d", resp.StatusCode)
+	}
+	ca = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
+	resp, _ = http.Get(srv.URL + "/api/v1/link/ca")
+	b, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != 200 || string(b) != ca {
+		t.Fatalf("%d %q", resp.StatusCode, b)
+	}
+	req, _ := http.NewRequest("POST", srv.URL+"/api/v1/link/update", strings.NewReader(`{"id":"beta"}`))
+	req.Header.Set("Nook-Link", "beta")
+	req.Header.Set("Nook-Signature", "sig")
+	resp, _ = http.DefaultClient.Do(req)
+	if resp.StatusCode != 200 || saw.Op != "linkUpdate" || saw.Params["from"] != "beta" || saw.Params["signature"] != "sig" || saw.Set["body"] != `{"id":"beta"}` {
+		t.Fatalf("%d %+v", resp.StatusCode, saw)
+	}
+}

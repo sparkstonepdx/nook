@@ -13,7 +13,10 @@ package web
 import (
 	"bufio"
 	"bytes"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"net/url"
@@ -365,6 +368,7 @@ func (s *Server) remote(m liveMsg, me string, sub *liveSub, stop, pokes chan str
 	}
 	var signed struct {
 		URL     string            `json:"url"`
+		CA      string            `json:"ca"`
 		Headers map[string]string `json:"headers"`
 	}
 	json.Unmarshal(resp.Data, &signed)
@@ -372,7 +376,7 @@ func (s *Server) remote(m liveMsg, me string, sub *liveSub, stop, pokes chan str
 	for k, v := range signed.Headers {
 		h.Set(k, v)
 	}
-	c, err := linkDial(signed.URL, h)
+	c, err := linkDial(signed.URL, h, signed.CA)
 	if err != nil {
 		sub.send(liveMsg{T: "error", ID: sub.id, Error: "couldn't reach " + m.Server + ": " + err.Error(), Closed: true})
 		return
@@ -419,8 +423,18 @@ func (s *Server) remote(m liveMsg, me string, sub *liveSub, stop, pokes chan str
 	}
 }
 
-// linkDial opens a websocket to a linked server (a var for tests).
-var linkDial = func(u string, h http.Header) (*ws.Conn, error) { return ws.Dial(u, h, nil) }
+// linkDial opens a websocket to a linked server, trusting only its certificate authority when it's reached at its
+// IP (a var for tests).
+var linkDial = func(u string, h http.Header, ca string) (*ws.Conn, error) {
+	if ca == "" {
+		return ws.Dial(u, h, nil)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM([]byte(ca)) {
+		return nil, errors.New("its certificate authority isn't readable")
+	}
+	return ws.Dial(u, h, &tls.Config{RootCAs: pool})
+}
 
 // liveAPI is a tab's websocket: a logged-in admin's, from this dashboard's own pages.
 func (s *Server) liveAPI(w http.ResponseWriter, r *http.Request) {

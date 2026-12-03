@@ -2,7 +2,10 @@ package core
 
 import (
 	"encoding/json"
+	"encoding/pem"
 	"errors"
+	"fmt"
+	"github.com/sparkstonepdx/nook/internal/rpc"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +22,9 @@ type fakeServer struct {
 	line, fingerprint string
 	os, uid, sudo     string
 	sshdT             string
-	noNook            bool // the install leaves no nook-admin
+	noNook            bool   // the install leaves no nook-admin
+	code              string // its link code, if not the address's
+	codeFails         int    // link code fails this many times first
 	cmds              []string
 	auths             []sshAuth
 }
@@ -52,6 +57,11 @@ func newFakeServer(t *testing.T) *fakeServer {
 		switch {
 		case strings.Contains(cmd, "os-release"):
 			out = "os=" + f.os + "\nuid=" + f.uid + "\n" + f.sudo
+		case strings.Contains(cmd, "nook-admin link code") && f.codeFails > 0:
+			f.codeFails--
+			return "the certificate at 203.0.113.7:8443 isn't made yet", errors.New("exit status 1")
+		case strings.Contains(cmd, "nook-admin link code") && f.code != "":
+			out = "On the other server, within 24 hours: …\n\n  " + f.code + "\n"
 		case strings.Contains(cmd, "nook-admin link code"):
 			out = "On the other server, within 24 hours: …\n\n  nooklink_admin2.example.com/" + strings.Repeat("b", 43) + "\n\nor run …\n"
 		case strings.Contains(cmd, "nook-admin invite"):
@@ -372,6 +382,38 @@ func TestSetupAddressAndLink(t *testing.T) {
 	}
 }
 
+// No address: it links at its IP, trusting the certificate authority whose fingerprint came over SSH.
+func TestSetupLinkAtIP(t *testing.T) {
+	me := linkTest(t)
+	f := newFakeServer(t)
+	var ca string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/link/ca" {
+			io.WriteString(w, ca)
+			return
+		}
+		json.NewEncoder(w).Encode(LinkSelf{ID: "new-2", Name: "203.0.113.7:8443", URL: "https://203.0.113.7:8443", Pub: me.Pub, CA: ca, Kind: LinkSame})
+	}))
+	defer srv.Close()
+	ca = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
+	sum, _ := caSum(ca)
+	f.code, f.codeFails = "nooklink_203.0.113.7:8443/"+strings.Repeat("b", 43)+"/"+sum, 2
+	linkBase = func(string) string { return srv.URL }
+	linkInsecure = srv.Client()
+	oldReady, oldWait, oldEvery := linkReady, linkWait, linkEvery
+	linkReady = func(string) error { t.Error("waited for a certificate at an address it doesn't have"); return nil }
+	linkWait, linkEvery = time.Second, time.Millisecond
+	t.Cleanup(func() { linkReady, linkWait, linkEvery, linkInsecure = oldReady, oldWait, oldEvery, nil })
+
+	j := &SetupJob{SetupTarget: SetupTarget{Host: "203.0.113.7", Port: 22, User: "root"}, Fingerprint: f.fingerprint, Link: true}
+	if err := New(io.Discard).runSetup(j, SetupLogin{Password: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if l, ok := FindLink("new-2"); !ok || !j.Linked || l.CA != ca || l.Name != "203.0.113.7:8443" {
+		t.Fatalf("link %+v, linked %v", l, j.Linked)
+	}
+}
+
 func TestSetupLinkChecks(t *testing.T) {
 	f := newFakeServer(t)
 	old := pointsAt
@@ -382,8 +424,11 @@ func TestSetupLinkChecks(t *testing.T) {
 		t.Fatalf("dns: %v", err)
 	}
 	pointsAt = func(string, string) error { return nil }
-	if err := New(io.Discard).SetupServer(tg, f.fingerprint, SetupLogin{Password: "x"}, SetupSSH{}, SetupThen{Link: true}); err == nil || !strings.Contains(err.Error(), "needs the new server's dashboard address") {
-		t.Fatalf("no address: %v", err)
+	oldSelf := linkSelf
+	t.Cleanup(func() { linkSelf = oldSelf })
+	linkSelf = func() (LinkSelf, error) { return LinkSelf{}, errors.New("set the dashboard's address first") }
+	if err := New(io.Discard).SetupServer(tg, f.fingerprint, SetupLogin{Password: "x"}, SetupSSH{}, SetupThen{Link: true}); err == nil || !strings.Contains(err.Error(), "dashboard's address") {
+		t.Fatalf("this server unreachable: %v", err)
 	}
 }
 
@@ -425,5 +470,67 @@ func TestSetupAddsDNS(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(j.Log, "\n"), "added A server-2.admin.example.com 203.0.113.7") {
 		t.Fatalf("log %q", j.Log)
+	}
+}
+
+// Its own domain: both records first, then over the link its default domain, the Caddy plugin, the wildcard
+// certificate with this server's token, and its own records.
+func TestSetupOwnDomain(t *testing.T) {
+	me := linkTest(t)
+	f := newFakeServer(t)
+	oldCF, oldC, oldE, oldP, oldW, oldE2, oldR := cfDo, certsFile, dnsEnvFile, pointsAt, linkWait, linkEvery, linkReady
+	t.Cleanup(func() {
+		cfDo, certsFile, dnsEnvFile, pointsAt, linkWait, linkEvery, linkReady = oldCF, oldC, oldE, oldP, oldW, oldE2, oldR
+	})
+	dir := t.TempDir()
+	certsFile, dnsEnvFile = filepath.Join(dir, "certs.json"), filepath.Join(dir, "dns.env")
+	os.WriteFile(certsFile, []byte(`{"wildcards":[{"domain":"example.com","provider":"cloudflare","env":"NOOK_DNS_1"}]}`), 0o600)
+	os.WriteFile(dnsEnvFile, []byte("NOOK_DNS_1=cf-token\n"), 0o600)
+	var records []string
+	cfDo = func(token, method, path string, body any) (map[string]any, error) {
+		if strings.HasPrefix(path, "/zones?name=") {
+			return map[string]any{"result": []any{map[string]any{"id": "Z1"}}}, nil
+		}
+		if method == "POST" {
+			records = append(records, fmt.Sprint(body.(map[string]any)["name"]))
+		}
+		return map[string]any{"result": []any{}}, nil
+	}
+	pointsAt = func(string, string) error { return nil }
+	linkReady = func(string) error { return nil }
+	linkWait, linkEvery = time.Second, time.Millisecond
+	var ops []string
+	var token string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/link/rpc" {
+			var req rpc.Request
+			json.NewDecoder(r.Body).Decode(&req)
+			ops = append(ops, req.Op)
+			if req.Op == "certSet" {
+				token = req.Params["token"]
+			}
+			json.NewEncoder(w).Encode(rpc.Response{OK: true})
+			return
+		}
+		json.NewEncoder(w).Encode(LinkSelf{ID: "new-3", Name: "admin2.example.com", URL: "https://admin2.example.com", Pub: me.Pub, Kind: LinkSame})
+	}))
+	defer srv.Close()
+	linkBase = func(string) string { return srv.URL }
+	linkClient = srv.Client()
+
+	h := New(io.Discard)
+	tg := SetupTarget{Host: "203.0.113.7"}
+	if err := h.SetupServer(tg, f.fingerprint, SetupLogin{Password: "x"}, SetupSSH{}, SetupThen{Address: "admin2.example.com", DNS: true, Own: true}); err == nil || !strings.Contains(err.Error(), "needs") {
+		t.Fatalf("own without the link: %v", err)
+	}
+	j := &SetupJob{SetupTarget: SetupTarget{Host: "203.0.113.7", Port: 22, User: "root"}, Fingerprint: f.fingerprint, Address: "admin2.example.com", DNS: true, Link: true, Own: true}
+	if err := h.runSetup(j, SetupLogin{Password: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(records, " ") != "admin2.example.com *.admin2.example.com" {
+		t.Fatalf("records %v", records)
+	}
+	if strings.Join(ops, " ") != "setDefaultDomain caddyPlugin certSet ownDNSSet" || token != "cf-token" {
+		t.Fatalf("ops %v, token %q", ops, token)
 	}
 }
