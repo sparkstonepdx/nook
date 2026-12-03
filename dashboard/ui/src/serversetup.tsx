@@ -163,7 +163,7 @@ function SetupForm(props: { onStarted: () => void }) {
         <span><span>Move this server there</span><small>Every app, its data, users and settings, through a last backup. Off: only install nook there.</small></span>
       </label>
       <Show when={!move()}>
-        <Field label="Its dashboard address" hint={`Optional: a name whose DNS (an A record) already points at ${host().trim() || "it"}, like admin2.example.com. It gets a real certificate there, and can be linked.`}>
+        <Field label="Its dashboard address" hint={`Optional: a name whose DNS (an A record) already points at ${host().trim() || "it"}, like admin2.example.com. It gets a real certificate there.`}>
           <input class="input mono" autocomplete="off" spellcheck={false} placeholder="admin2.example.com" value={address()} onInput={(e) => setAddress(e.currentTarget.value)} />
         </Field>
         <label class="switch-row">
