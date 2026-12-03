@@ -45,7 +45,7 @@ var Ops = map[string]bool{
 	"directory": true, "directorySet": true, "dnsPlan": true, "dnsSet": true,
 	"links": true, "linkCode": true, "linkJoin": true, "linkRemove": true, "linkHello": true, "linkServe": true, "linkCheck": true, "linkSend": true, "linkAudit": true, "linkSign": true, "linkPolicy": true,
 	"appMoveOut": true, "appMoveIn": true, "appMoveBack": true,
-	"serverScan": true, "serverSetup": true, "serverSetupStatus": true,
+	"serverScan": true, "serverSetup": true, "serverSetupStatus": true, "serverSetupInfo": true,
 	"systemStatus": true, "systemCheck": true, "systemUpdate": true, "systemAuto": true, "systemRestart": true,
 }
 

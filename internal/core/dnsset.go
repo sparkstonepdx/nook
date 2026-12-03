@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -264,4 +265,52 @@ func (h *Host) SetDNS(app, domain string) error {
 		h.say("%s's records were already right", domain)
 	}
 	return nil
+}
+
+// PointAt makes name an A (or AAAA) record for ip through Cloudflare, DNS only (not proxied, so the server there
+// gets its own certificate): for a new server's dashboard address, as server-2.admin.example.com. A record already
+// there for ip is left as it is; one pointing somewhere else, or a CNAME, is never replaced.
+func (h *Host) PointAt(name, ip string) error {
+	addr := net.ParseIP(ip)
+	if addr == nil {
+		return fmt.Errorf("%s isn't an IP address: the record has to point at one", ip)
+	}
+	typ := "A"
+	if addr.To4() == nil {
+		typ = "AAAA"
+	}
+	tok, zoneID, _, err := cfZone(name)
+	if err != nil {
+		return err
+	}
+	b, err := cfDo(tok, "GET", "/zones/"+zoneID+"/dns_records?per_page=100&name="+url.QueryEscape(name), nil)
+	if err != nil {
+		return err
+	}
+	existing, _ := b["result"].([]any)
+	for _, e := range existing {
+		r, _ := e.(map[string]any)
+		switch t, c := fmt.Sprint(r["type"]), fmt.Sprint(r["content"]); {
+		case t == typ && net.ParseIP(c).Equal(addr):
+			h.say("%s already points at %s", name, ip)
+			return nil
+		case t == "A" || t == "AAAA" || t == "CNAME":
+			return fmt.Errorf("%s already has a %s record (%s): pick another name, or change it in Cloudflare", name, t, c)
+		}
+	}
+	rec := map[string]any{"type": typ, "name": name, "content": addr.String(), "ttl": 1, "proxied": false}
+	if _, err := cfDo(tok, "POST", "/zones/"+zoneID+"/dns_records", rec); err != nil {
+		return fmt.Errorf("adding %s %s: %v", typ, name, err)
+	}
+	h.say("added %s %s %s (Cloudflare, DNS only)", typ, name, ip)
+	return nil
+}
+
+// CloudflareSees says whether a saved Cloudflare token can set records for name.
+func CloudflareSees(name string) bool {
+	if name == "" || !HasCloudflareToken() {
+		return false
+	}
+	_, _, _, err := cfZone(name)
+	return err == nil
 }
