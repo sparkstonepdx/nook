@@ -209,7 +209,7 @@ function OwnRecords() {
   const notHere = () => (own()?.names ?? []).filter((n) => n.state !== "here");
   return (
     <section class="section">
-      <h2>DNS records</h2>
+      <h2>Records through Cloudflare</h2>
       <Show when={own.error}><div class="note note-bad">{String(own.error!.message)}</div></Show>
       <Show when={own()}>{(o) => (<div class="stack">
         <label class="switch-row">
