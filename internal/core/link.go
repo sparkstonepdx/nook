@@ -22,12 +22,17 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -58,10 +63,14 @@ const (
 var (
 	linkDir   = "/etc/nook/link" // key, codes (a var for tests)
 	linksFile = "/etc/nook/links.json"
-	linkRE    = regexp.MustCompile(`^nooklink_([A-Za-z0-9.-]+(?::[0-9]{1,5})?)/([A-Za-z0-9_-]{43})$`)
-	linkIDRE  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
-	linkHost  = regexp.MustCompile(`^[A-Za-z0-9.-]+(?::[0-9]{1,5})?$`)
-	linkMu    sync.Mutex
+	// nooklink_ADDRESS/SECRET, or for a server reached at its IP, nooklink_IP:PORT/SECRET/CA: its certificate
+	// authority's sha256, so the other server trusts that one and nothing else there
+	linkRE = regexp.MustCompile(`^nooklink_([A-Za-z0-9.-]+(?::[0-9]{1,5})?)/([A-Za-z0-9_-]{43})(?:/([A-Za-z0-9_-]{43}))?$`)
+	// caddyCA is the root of Caddy's own certificate authority, which signs the dashboard's certificate at the IP
+	caddyCA  = "/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt"
+	linkIDRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	linkHost = regexp.MustCompile(`^[A-Za-z0-9.-]+(?::[0-9]{1,5})?$`)
+	linkMu   sync.Mutex
 )
 
 // Link is a server this one is linked to.
@@ -70,6 +79,7 @@ type Link struct {
 	Name   string `json:"name"`             // its dashboard's address
 	URL    string `json:"url"`              // https://NAME
 	Pub    string `json:"pub"`              // its Ed25519 public key, base64
+	CA     string `json:"ca,omitempty"`     // reached at its IP: the certificate authority (PEM) trusted there, alone
 	Kind   string `json:"kind"`             // LinkSame, LinkManager or LinkClient
 	Role   string `json:"role,omitempty"`   // a managed link's: RoleOperator or RoleAdmin
 	Entity string `json:"entity,omitempty"` // on the managing side: which client the server belongs to
@@ -83,6 +93,7 @@ type LinkSelf struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
 	Pub  string `json:"pub"`
+	CA   string `json:"ca,omitempty"`   // reached at its IP: its certificate authority (PEM)
 	Kind string `json:"kind,omitempty"` // in a hello's answer: what the link is (LinkSame or LinkManaged)
 	Role string `json:"role,omitempty"` // and a managed link's role
 }
@@ -142,17 +153,51 @@ func linkKey() (ed25519.PrivateKey, error) {
 	return ed25519.NewKeyFromSeed(seed), nil
 }
 
-// linkSelf is this server: its id, address and public key. It needs the dashboard's address.
+// linkSelf is this server: its id, address and public key. Its address is the dashboard's, or without one, its IP
+// and port, with the certificate authority that signs the certificate there.
 var linkSelf = func() (LinkSelf, error) {
 	d := config.LoadDashboard()
-	if d.Host == "" {
-		return LinkSelf{}, errors.New("set the dashboard's address first (Domains page): linked servers reach each other there")
-	}
 	k, err := linkKey()
 	if err != nil {
 		return LinkSelf{}, err
 	}
-	return LinkSelf{ID: serverID(), Name: d.Host, URL: "https://" + d.Host, Pub: base64.StdEncoding.EncodeToString(k.Public().(ed25519.PublicKey))}, nil
+	pub := base64.StdEncoding.EncodeToString(k.Public().(ed25519.PublicKey))
+	if d.Host != "" {
+		return LinkSelf{ID: serverID(), Name: d.Host, URL: "https://" + d.Host, Pub: pub}, nil
+	}
+	host := config.Load().SSHHost
+	if !d.IPAccess || host == "" || net.ParseIP(host) == nil || net.ParseIP(host).To4() == nil {
+		return LinkSelf{}, errors.New("set the dashboard's address first (Domains page), or turn its IP address on: linked servers reach each other there")
+	}
+	ca, err := os.ReadFile(caddyCA)
+	if err != nil {
+		return LinkSelf{}, fmt.Errorf("the certificate at %s:%s isn't made yet: open https://%s:%s once, then try again", host, d.IPPort, host, d.IPPort)
+	}
+	name := host + ":" + d.IPPort
+	return LinkSelf{ID: serverID(), Name: name, URL: "https://" + name, Pub: pub, CA: string(ca)}, nil
+}
+
+// caSum is a certificate authority's fingerprint, as a link code carries it.
+func caSum(pemText string) (string, error) {
+	b, _ := pem.Decode([]byte(pemText))
+	if b == nil || b.Type != "CERTIFICATE" {
+		return "", errors.New("that isn't a certificate")
+	}
+	if _, err := x509.ParseCertificate(b.Bytes); err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(b.Bytes)
+	return base64.RawURLEncoding.EncodeToString(sum[:]), nil
+}
+
+// linkHTTP is the client for a server: one that trusts only its certificate authority when it has one.
+var linkHTTP = func(ca string) *http.Client {
+	if ca == "" {
+		return linkClient
+	}
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM([]byte(ca))
+	return &http.Client{Timeout: 15 * time.Minute, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}}
 }
 
 func (s LinkSelf) check() error {
@@ -164,6 +209,11 @@ func (s LinkSelf) check() error {
 		return fmt.Errorf("%q isn't a dashboard address", s.Name)
 	case err != nil || len(pub) != ed25519.PublicKeySize:
 		return errors.New("that isn't a public key")
+	}
+	if s.CA != "" {
+		if _, err := caSum(s.CA); err != nil {
+			return fmt.Errorf("its certificate authority: %v", err)
+		}
 	}
 	return nil
 }
@@ -219,7 +269,15 @@ func (h *Host) LinkCode(kind, role string) (string, error) {
 	if err := writeCodes(append(readCodes(), linkCode{Hash: pairHash(secret), Expires: time.Now().Add(linkTTL).Unix(), Kind: kind, Role: role})); err != nil {
 		return "", err
 	}
-	return "nooklink_" + me.Name + "/" + secret, nil
+	code := "nooklink_" + me.Name + "/" + secret
+	if me.CA != "" {
+		sum, err := caSum(me.CA)
+		if err != nil {
+			return "", err
+		}
+		code += "/" + sum
+	}
+	return code, nil
 }
 
 // takeCode spends secret's code and returns it.
@@ -257,7 +315,7 @@ func (h *Host) LinkHello(secret string, other LinkSelf) (LinkSelf, error) {
 	if kind == LinkManaged {
 		kind = LinkManager // here, the other server manages this one
 	}
-	if err := saveLink(Link{ID: other.ID, Name: other.Name, URL: other.URL, Pub: other.Pub, Kind: kind, Role: c.Role, Since: time.Now().Unix()}); err != nil {
+	if err := saveLink(Link{ID: other.ID, Name: other.Name, URL: other.URL, Pub: other.Pub, CA: other.CA, Kind: kind, Role: c.Role, Since: time.Now().Unix()}); err != nil {
 		return LinkSelf{}, err
 	}
 	if kind == LinkManager {
@@ -284,13 +342,23 @@ func (h *Host) LinkJoin(code, entity string) (Link, error) {
 	if m[1] == me.Name {
 		return Link{}, errors.New("that's this server's own code: take it to the other server")
 	}
+	// reached at its IP: fetch its certificate authority, and take it only if it's the one the code names
+	ca := ""
+	if m[3] != "" {
+		if ca, err = fetchCA(m[1], m[3]); err != nil {
+			return Link{}, err
+		}
+	}
 	body, _ := json.Marshal(me)
 	req, _ := http.NewRequest("POST", linkBase(m[1])+"/api/v1/link/hello", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+m[2])
 	req.Header.Set("Content-Type", "application/json")
 	var other LinkSelf
-	if err := linkDo(req, m[1], &other); err != nil {
+	if err := linkDo(linkHTTP(ca), req, m[1], &other); err != nil {
 		return Link{}, err
+	}
+	if other.CA != ca {
+		return Link{}, fmt.Errorf("%s gave a different certificate authority than its code names", m[1])
 	}
 	if err := other.check(); err != nil {
 		return Link{}, fmt.Errorf("%s answered oddly: %v", m[1], err)
@@ -298,7 +366,7 @@ func (h *Host) LinkJoin(code, entity string) (Link, error) {
 	if other.Name != m[1] {
 		return Link{}, fmt.Errorf("%s says it's %s", m[1], other.Name)
 	}
-	l := Link{ID: other.ID, Name: other.Name, URL: other.URL, Pub: other.Pub, Since: time.Now().Unix()}
+	l := Link{ID: other.ID, Name: other.Name, URL: other.URL, Pub: other.Pub, CA: other.CA, Since: time.Now().Unix()}
 	switch {
 	case other.Kind == LinkSame:
 		l.Kind = LinkSame
@@ -325,8 +393,43 @@ func (h *Host) LinkJoin(code, entity string) (Link, error) {
 // linkBase is a server's https address from its dashboard address (a var for tests).
 var linkBase = func(host string) string { return "https://" + host }
 
-func linkDo(req *http.Request, name string, out any) error {
-	resp, err := linkClient.Do(req)
+// fetchCA gets a server's certificate authority from its IP address, trusting nothing yet, and keeps it only if
+// its fingerprint is sum (from the link code, which came by hand or over SSH).
+func fetchCA(addr, sum string) (string, error) {
+	c := &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	if linkInsecure != nil {
+		c = linkInsecure
+	}
+	resp, err := c.Get(linkBase(addr) + "/api/v1/link/ca")
+	if err != nil {
+		return "", fmt.Errorf("couldn't reach %s: %v", addr, err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	got, err := caSum(string(b))
+	if resp.StatusCode != 200 || err != nil {
+		return "", fmt.Errorf("%s didn't give its certificate authority", addr)
+	}
+	if subtle.ConstantTimeCompare([]byte(got), []byte(sum)) != 1 {
+		return "", fmt.Errorf("%s's certificate authority isn't the one its code names: something else may be answering there", addr)
+	}
+	return string(b), nil
+}
+
+// linkInsecure replaces fetchCA's client in tests.
+var linkInsecure *http.Client
+
+// LinkCA is this server's certificate authority, when it's reached at its IP (empty otherwise).
+func LinkCA() string {
+	me, err := linkSelf()
+	if err != nil {
+		return ""
+	}
+	return me.CA
+}
+
+func linkDo(c *http.Client, req *http.Request, name string, out any) error {
+	resp, err := c.Do(req)
 	if err != nil {
 		return fmt.Errorf("couldn't reach %s: %v", name, err)
 	}
@@ -381,10 +484,62 @@ func LinkSend(id, method, path string, body []byte) (json.RawMessage, error) {
 	req.Header.Set("Nook-Time", ts)
 	req.Header.Set("Nook-Signature", base64.StdEncoding.EncodeToString(sig))
 	var out json.RawMessage
-	if err := linkDo(req, l.Name, &out); err != nil {
+	if err := linkDo(linkHTTP(l.CA), req, l.Name, &out); err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+// LinkUpdate takes a linked server's new address (and certificate authority, or none once it has a real
+// certificate), as it announces after its dashboard's address changes.
+func LinkUpdate(s LinkSigned) (Link, error) {
+	l, err := LinkCheck(s)
+	if err != nil {
+		return Link{}, err
+	}
+	var other LinkSelf
+	if err := json.Unmarshal(s.Body, &other); err != nil {
+		return Link{}, errors.New("bad request")
+	}
+	if err := other.check(); err != nil {
+		return Link{}, err
+	}
+	if other.ID != l.ID || other.Pub != l.Pub {
+		return Link{}, errors.New("a server can change its address, not who it is")
+	}
+	if other.Name != l.Name || other.CA != l.CA {
+		linkAudit(l, "", "address", fmt.Sprintf("%s is now at %s", l.Name, other.Name), true)
+		l.Name, l.URL, l.CA = other.Name, other.URL, other.CA
+		if err := saveLink(l); err != nil {
+			return Link{}, err
+		}
+	}
+	return l, nil
+}
+
+// LinkAnnounce tells every linked server where this one is now. A new address is announced once it answers with
+// its certificate, so they don't switch to it before it works.
+func LinkAnnounce() {
+	me, err := linkSelf()
+	if err != nil {
+		return
+	}
+	if !strings.Contains(me.Name, ":") { // a domain: wait for its certificate
+		deadline := time.Now().Add(linkWait)
+		for linkReady(me.Name) != nil {
+			if time.Now().After(deadline) {
+				log.Printf("links: %s didn't answer with a certificate within %s, so linked servers keep the old address", me.Name, linkWait)
+				return
+			}
+			time.Sleep(linkEvery)
+		}
+	}
+	b, _ := json.Marshal(me)
+	for _, l := range GetLinks().Links {
+		if _, err := LinkSend(l.ID, "POST", "/api/v1/link/update", b); err != nil {
+			log.Printf("links: telling %s this server's new address: %v", l.Name, err)
+		}
+	}
 }
 
 // LinkSigned is what a signed request carries, as the dashboard hands it to the helper to check.
@@ -543,6 +698,7 @@ func GetLinks() LinkInfo {
 // websocket to a linked server, which the dashboard dials itself.
 type LinkSignedHeaders struct {
 	URL     string            `json:"url"`
+	CA      string            `json:"ca,omitempty"` // trust only this there
 	Headers map[string]string `json:"headers"`
 }
 
@@ -558,7 +714,7 @@ func LinkSign(id, method, path string) (LinkSignedHeaders, error) {
 	}
 	ts := strconv.FormatInt(time.Now().Unix(), 10)
 	sig := ed25519.Sign(k, linkMessage(serverID(), l.ID, method, path, ts, nil))
-	return LinkSignedHeaders{URL: linkBase(l.Name) + path, Headers: map[string]string{
+	return LinkSignedHeaders{URL: linkBase(l.Name) + path, CA: l.CA, Headers: map[string]string{
 		"Nook-Link": serverID(), "Nook-Time": ts, "Nook-Signature": base64.StdEncoding.EncodeToString(sig),
 	}}, nil
 }

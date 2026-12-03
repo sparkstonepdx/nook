@@ -69,7 +69,23 @@ func (s *Server) forward(server, me string, req rpc.Request) (*rpc.Response, err
 func (s *Server) linkAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	what := strings.TrimPrefix(r.URL.Path, "/api/v1/link/")
-	if r.Method != "POST" || (what != "hello" && what != "rpc" && what != "users" && what != "bye") {
+	if what == "ca" && r.Method == "GET" { // the certificate authority at this IP, for a server joining with a code
+		resp, err := rpc.Call(s.Socket, rpc.Request{Op: "linkCA", By: "link"}, 10*time.Second)
+		var out struct {
+			CA string `json:"ca"`
+		}
+		if err == nil && resp.Error == "" {
+			json.Unmarshal(resp.Data, &out)
+		}
+		if out.CA == "" {
+			apiError(w, 404, "this server isn't reached at its IP address")
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-pem-file")
+		io.WriteString(w, out.CA)
+		return
+	}
+	if r.Method != "POST" || (what != "hello" && what != "rpc" && what != "users" && what != "bye" && what != "update") {
 		apiError(w, 404, "not found")
 		return
 	}
@@ -145,6 +161,10 @@ func (s *Server) linkAPI(w http.ResponseWriter, r *http.Request) {
 			s.Store.changed() // and on to this server's other links
 		}
 		writeJSON(w, 200, s.Store.Export())
+	case "update":
+		if _, ok := call("linkUpdate", signed); ok {
+			writeJSON(w, 200, map[string]any{})
+		}
 	case "bye":
 		resp, ok := call("linkCheck", signed)
 		if !ok {

@@ -305,6 +305,10 @@ func main() {
 		if args[0] != "" {
 			fmt.Printf("The dashboard is at https://%s once its certificate comes (its DNS has to point here).\n", strings.ToLower(strings.TrimSpace(args[0])))
 		}
+		if len(core.GetLinks().Links) > 0 {
+			fmt.Println("Telling linked servers the new address once it answers (up to 4 minutes)...")
+			core.LinkAnnounce()
+		}
 	case "link":
 		needRoot()
 		switch {

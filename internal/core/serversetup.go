@@ -255,11 +255,8 @@ func (h *Host) SetupServer(t SetupTarget, fingerprint string, login SetupLogin, 
 		}
 	}
 	if then.Link {
-		if then.Address == "" {
-			return errors.New("linking needs the new server's dashboard address: linked servers reach each other there")
-		}
-		if config.LoadDashboard().Host == "" {
-			return errors.New("set this server's dashboard address first (Domains page): linked servers reach each other there")
+		if _, err := linkSelf(); err != nil {
+			return err
 		}
 	}
 	if sshOpts.PublicKey != "" {
@@ -582,24 +579,37 @@ var (
 	}
 )
 
-// setupLink waits for the new server to answer at its address with a real certificate, then has it make a link
-// code and takes it here: the same as making one there and pasting it here.
+// setupLink has the new server make a link code and takes it here: the same as making one there and pasting it
+// here. With an address, it waits for the new server to answer there with a real certificate first; without one,
+// the code names its IP and the fingerprint of the certificate authority there, which came over SSH, so it's
+// trusted the way the SSH host key is.
 func (h *Host) setupLink(j *SetupJob, kh string, key sshAuth, sudo string) error {
-	j.line("waiting for " + j.Address + " to answer with its certificate")
 	deadline := time.Now().Add(linkWait)
+	if j.Address != "" {
+		j.line("waiting for " + j.Address + " to answer with its certificate")
+		for {
+			err := linkReady(j.Address)
+			if err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				return fmt.Errorf("%s didn't answer with a certificate within %s (%v): check its DNS, then link it from the Server page", j.Address, linkWait, err)
+			}
+			time.Sleep(linkEvery)
+		}
+	} else {
+		j.line("linking at its IP address, trusting the certificate it showed over SSH")
+	}
+	var out string
+	var err error
 	for {
-		err := linkReady(j.Address)
-		if err == nil {
+		if out, err = sshRun(j.SetupTarget, kh, key, sudo+"nook-admin link code", nil); err == nil {
 			break
 		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("%s didn't answer with a certificate within %s (%v): check its DNS, then link it from the Server page", j.Address, linkWait, err)
+		if time.Now().After(deadline) { // without an address, its certificate authority may take a moment to be made
+			return fmt.Errorf("making a link code there: %s", sshError(out, err))
 		}
 		time.Sleep(linkEvery)
-	}
-	out, err := sshRun(j.SetupTarget, kh, key, sudo+"nook-admin link code", nil)
-	if err != nil {
-		return fmt.Errorf("making a link code there: %s", sshError(out, err))
 	}
 	code := ""
 	for _, f := range strings.Fields(out) {
