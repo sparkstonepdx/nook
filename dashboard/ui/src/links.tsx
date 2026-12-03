@@ -201,7 +201,7 @@ function LinkSheet(props: { open: boolean; onClose: () => void }) {
             <input class="input mono" required autocomplete="off" spellcheck={false} placeholder="nooklink_admin.example.com/…" value={code()} onInput={(e) => setCode(e.currentTarget.value)} />
           </Field>
           <Field label="Client" hint="Only for a client's server you'll manage: its servers are grouped under this name, apart from yours.">
-            <input class="input" autocomplete="off" placeholder="Second Chance Records" value={entity()} onInput={(e) => setEntity(e.currentTarget.value)} />
+            <input class="input" autocomplete="off" placeholder="Acme Co" value={entity()} onInput={(e) => setEntity(e.currentTarget.value)} />
           </Field>
           <Show when={error()}><div class="note note-bad" role="alert"><span>{error()}</span></div></Show>
           <div class="actions-row"><button class="btn" disabled={busy() || !code().trim()}>{busy() ? "Linking…" : "Link"}</button></div>
