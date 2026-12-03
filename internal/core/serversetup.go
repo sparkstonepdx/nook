@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sparkstonepdx/nook/internal/rpc"
 	"io"
 	"net"
 	"net/http"
@@ -50,6 +51,7 @@ const (
 	SetupSecure  = "secure"
 	SetupAddress = "address"
 	SetupLink    = "link"
+	SetupOwn     = "own"
 	SetupMove    = "move"
 	SetupFinish  = "finish"
 )
@@ -113,11 +115,13 @@ type HostKey struct {
 // SetupJob is a setup's progress.
 type SetupJob struct {
 	SetupTarget
-	Move        bool      `json:"move"`
-	Address     string    `json:"address,omitempty"` // the new server's dashboard address, set there
-	DNS         bool      `json:"dns,omitempty"`     // its A record added through Cloudflare, at the start
-	Link        bool      `json:"link,omitempty"`    // and linked with this server, once it answers there
-	Linked      bool      `json:"linked,omitempty"`
+	Move        bool   `json:"move"`
+	Address     string `json:"address,omitempty"` // the new server's dashboard address, set there
+	DNS         bool   `json:"dns,omitempty"`     // its A record added through Cloudflare, at the start
+	Link        bool   `json:"link,omitempty"`    // and linked with this server, once it answers there
+	Own         bool   `json:"own,omitempty"`     // its own wildcard (*.address) and records, through Cloudflare
+	Linked      bool   `json:"linked,omitempty"`
+	linkID      string
 	SSH         SetupSSH  `json:"ssh"`
 	Fingerprint string    `json:"fingerprint"`
 	Step        string    `json:"step"`
@@ -236,6 +240,9 @@ type SetupThen struct {
 	Address string
 	DNS     bool // add Address's record through Cloudflare first
 	Link    bool
+	// Own gives it its own domain: *.Address's record too, then over the link, Address as its default domain, a
+	// wildcard certificate for it with this server's Cloudflare token, and its own records for names outside it.
+	Own bool
 }
 
 func (h *Host) SetupServer(t SetupTarget, fingerprint string, login SetupLogin, sshOpts SetupSSH, then SetupThen) error {
@@ -249,7 +256,10 @@ func (h *Host) SetupServer(t SetupTarget, fingerprint string, login SetupLogin, 
 		then.Address, then.Link = "", false
 	}
 	if then.Address == "" {
-		then.DNS = false
+		then.DNS, then.Own = false, false
+	}
+	if then.Own && (!then.DNS || !then.Link) {
+		return errors.New("its own domain needs its record added through Cloudflare and the link: it gets the token over the link")
 	}
 	if then.Address != "" {
 		if !names.Host(then.Address) {
@@ -301,7 +311,7 @@ func (h *Host) SetupServer(t SetupTarget, fingerprint string, login SetupLogin, 
 		return errors.New("a server is already being set up")
 	}
 	now := time.Now().UTC()
-	j := &SetupJob{SetupTarget: t, Move: move, Address: then.Address, DNS: then.DNS, Link: then.Link, SSH: sshOpts, Fingerprint: strings.TrimSpace(fingerprint), Step: SetupScan, Started: now, Updated: now, Log: []string{}}
+	j := &SetupJob{SetupTarget: t, Move: move, Address: then.Address, DNS: then.DNS, Link: then.Link, Own: then.Own, SSH: sshOpts, Fingerprint: strings.TrimSpace(fingerprint), Step: SetupScan, Started: now, Updated: now, Log: []string{}}
 	saveSetup(j)
 	go func() {
 		defer setupMu.Unlock()
@@ -419,6 +429,11 @@ func (h *Host) runSetup(j *SetupJob, login SetupLogin) (err error) {
 		var out strings.Builder
 		if err := New(&out).PointAt(j.Address, t.Host); err != nil {
 			return fmt.Errorf("adding %s's DNS record: %v", j.Address, err)
+		}
+		if j.Own {
+			if err := New(&out).PointAt("*."+j.Address, t.Host); err != nil {
+				return fmt.Errorf("adding *.%s's DNS record: %v", j.Address, err)
+			}
 		}
 		j.line(strings.TrimSpace(out.String()))
 	}
@@ -549,6 +564,12 @@ func (h *Host) runSetup(j *SetupJob, login SetupLogin) (err error) {
 			return err
 		}
 	}
+	if j.Own {
+		j.step(SetupOwn)
+		if err := setupOwn(j); err != nil {
+			return err
+		}
+	}
 	out, err = sshRun(t, kh, key, sudo+"nook-admin invite", nil)
 	if err != nil {
 		return fmt.Errorf("nook is installed, but making its first login failed: %s", sshError(out, err))
@@ -654,9 +675,48 @@ func (h *Host) setupLink(j *SetupJob, kh string, key sshAuth, sudo string) error
 		return fmt.Errorf("linking: %v", err)
 	}
 	setupJobMu.Lock()
-	j.Linked = true
+	j.Linked, j.linkID = true, l.ID
 	setupJobMu.Unlock()
 	j.line("linked with " + l.Name)
+	return nil
+}
+
+// setupOwn gives the new server its own domain, over the link: Address as its default domain, the Caddy plugin
+// and a wildcard certificate for it with this server's Cloudflare token, and its own records turned on.
+func setupOwn(j *SetupJob) error {
+	tok, _, _, err := cfZone(j.Address)
+	if err != nil {
+		return err
+	}
+	run := func(what string, req rpc.Request) error {
+		j.line(what)
+		req.By = "setup"
+		b, _ := json.Marshal(req)
+		out, err := LinkSend(j.linkID, "POST", "/api/v1/link/rpc", b)
+		if err != nil {
+			return fmt.Errorf("%s: %v", what, err)
+		}
+		var r rpc.Response
+		json.Unmarshal(out, &r)
+		if r.Error != "" {
+			return fmt.Errorf("%s: %s", what, r.Error)
+		}
+		return nil
+	}
+	steps := []struct {
+		what string
+		req  rpc.Request
+	}{
+		{"its apps get names under " + j.Address, rpc.Request{Op: "setDefaultDomain", Params: map[string]string{"domain": j.Address}}},
+		{"adding Cloudflare to its Caddy (a few minutes)", rpc.Request{Op: "caddyPlugin", Params: map[string]string{"provider": "cloudflare"}}},
+		{"asking for *." + j.Address + "'s certificate with this server's Cloudflare token", rpc.Request{Op: "certSet", Params: map[string]string{"domain": j.Address, "provider": "cloudflare", "token": tok}}},
+		{"it adds records for its other names itself", rpc.Request{Op: "ownDNSSet", Params: map[string]string{"on": "true"}}},
+	}
+	for _, s := range steps {
+		if err := run(s.what, s.req); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

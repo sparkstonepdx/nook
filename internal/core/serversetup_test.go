@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
+	"github.com/sparkstonepdx/nook/internal/rpc"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -468,5 +470,67 @@ func TestSetupAddsDNS(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(j.Log, "\n"), "added A server-2.admin.example.com 203.0.113.7") {
 		t.Fatalf("log %q", j.Log)
+	}
+}
+
+// Its own domain: both records first, then over the link its default domain, the Caddy plugin, the wildcard
+// certificate with this server's token, and its own records.
+func TestSetupOwnDomain(t *testing.T) {
+	me := linkTest(t)
+	f := newFakeServer(t)
+	oldCF, oldC, oldE, oldP, oldW, oldE2, oldR := cfDo, certsFile, dnsEnvFile, pointsAt, linkWait, linkEvery, linkReady
+	t.Cleanup(func() {
+		cfDo, certsFile, dnsEnvFile, pointsAt, linkWait, linkEvery, linkReady = oldCF, oldC, oldE, oldP, oldW, oldE2, oldR
+	})
+	dir := t.TempDir()
+	certsFile, dnsEnvFile = filepath.Join(dir, "certs.json"), filepath.Join(dir, "dns.env")
+	os.WriteFile(certsFile, []byte(`{"wildcards":[{"domain":"example.com","provider":"cloudflare","env":"NOOK_DNS_1"}]}`), 0o600)
+	os.WriteFile(dnsEnvFile, []byte("NOOK_DNS_1=cf-token\n"), 0o600)
+	var records []string
+	cfDo = func(token, method, path string, body any) (map[string]any, error) {
+		if strings.HasPrefix(path, "/zones?name=") {
+			return map[string]any{"result": []any{map[string]any{"id": "Z1"}}}, nil
+		}
+		if method == "POST" {
+			records = append(records, fmt.Sprint(body.(map[string]any)["name"]))
+		}
+		return map[string]any{"result": []any{}}, nil
+	}
+	pointsAt = func(string, string) error { return nil }
+	linkReady = func(string) error { return nil }
+	linkWait, linkEvery = time.Second, time.Millisecond
+	var ops []string
+	var token string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/link/rpc" {
+			var req rpc.Request
+			json.NewDecoder(r.Body).Decode(&req)
+			ops = append(ops, req.Op)
+			if req.Op == "certSet" {
+				token = req.Params["token"]
+			}
+			json.NewEncoder(w).Encode(rpc.Response{OK: true})
+			return
+		}
+		json.NewEncoder(w).Encode(LinkSelf{ID: "new-3", Name: "admin2.example.com", URL: "https://admin2.example.com", Pub: me.Pub, Kind: LinkSame})
+	}))
+	defer srv.Close()
+	linkBase = func(string) string { return srv.URL }
+	linkClient = srv.Client()
+
+	h := New(io.Discard)
+	tg := SetupTarget{Host: "203.0.113.7"}
+	if err := h.SetupServer(tg, f.fingerprint, SetupLogin{Password: "x"}, SetupSSH{}, SetupThen{Address: "admin2.example.com", DNS: true, Own: true}); err == nil || !strings.Contains(err.Error(), "needs") {
+		t.Fatalf("own without the link: %v", err)
+	}
+	j := &SetupJob{SetupTarget: SetupTarget{Host: "203.0.113.7", Port: 22, User: "root"}, Fingerprint: f.fingerprint, Address: "admin2.example.com", DNS: true, Link: true, Own: true}
+	if err := h.runSetup(j, SetupLogin{Password: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(records, " ") != "admin2.example.com *.admin2.example.com" {
+		t.Fatalf("records %v", records)
+	}
+	if strings.Join(ops, " ") != "setDefaultDomain caddyPlugin certSet ownDNSSet" || token != "cf-token" {
+		t.Fatalf("ops %v, token %q", ops, token)
 	}
 }

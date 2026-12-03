@@ -57,6 +57,7 @@ func ServeHelper() error {
 	}()
 	go WatchWildcards()
 	go WatchAppTLS()
+	go WatchOwnDNS()
 	go SweepStoreScratch()
 	os.Chown(config.HelperSocket, 0, webGID)
 	os.Chmod(config.HelperSocket, 0o660)
@@ -399,6 +400,10 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		r := LinkServe(linkSigned(req))
 		b, _ := json.Marshal(r)
 		return rpc.Response{OK: true, Data: b}
+	case "ownDNS":
+		return data(map[string]any{"on": OwnDNSOn(), "names": OwnDNSStatus()}, nil)
+	case "ownDNSSet":
+		return command("nook-admin own-dns "+map[bool]string{true: "on", false: "off"}[p["on"] == "true"], func(h *Host) error { return h.SetOwnDNS(p["on"] == "true") })
 	case "linkCA":
 		return data(map[string]any{"ca": LinkCA()}, nil)
 	case "linkUpdate":
@@ -452,7 +457,7 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		port, _ := strconv.Atoi(p["port"])
 		err := New(io.Discard).SetupServer(SetupTarget{Host: p["host"], Port: port, User: p["user"]}, p["fingerprint"],
 			SetupLogin{Password: req.Set["password"], Key: req.Set["key"]}, SetupSSH{PublicKey: p["publicKey"], NoPassword: p["noPassword"] == "true", KeepKey: p["keepKey"] == "true"},
-			SetupThen{Move: p["move"] == "true", Address: p["address"], DNS: p["dns"] == "true", Link: p["link"] == "true"})
+			SetupThen{Move: p["move"] == "true", Address: p["address"], DNS: p["dns"] == "true", Link: p["link"] == "true", Own: p["own"] == "true"})
 		return data(map[string]any{"started": err == nil}, err)
 	case "serverSetupInfo":
 		d := config.LoadDashboard().Host

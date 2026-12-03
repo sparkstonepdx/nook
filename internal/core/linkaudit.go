@@ -37,7 +37,7 @@ var (
 func auditDetail(p map[string]string) string {
 	var parts []string
 	for k, v := range p {
-		if k == "html" || k == "confirm" {
+		if k == "html" || k == "confirm" || k == "token" || k == "password" || k == "secret" {
 			continue
 		}
 		if len(v) > 60 {
