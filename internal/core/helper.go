@@ -245,7 +245,13 @@ func Dispatch(req *rpc.Request) rpc.Response {
 	case "setDefaultDomain":
 		return command("nook-admin default-domain "+p["domain"], func(h *Host) error { return h.SetDefaultDomain(p["domain"]) })
 	case "setDashboardHost":
-		return command("nook-admin dashboard-host "+p["host"], func(h *Host) error { return h.SetDashboardHost(p["host"]) })
+		return command("nook-admin dashboard-host "+p["host"], func(h *Host) error {
+			if err := h.SetDashboardHost(p["host"]); err != nil {
+				return err
+			}
+			go LinkAnnounce() // linked servers reach this one at its new address, once it answers there
+			return nil
+		})
 	case "notFoundGet":
 		html, custom, err := notfound.Read()
 		return data(map[string]any{"html": html, "custom": custom, "max": notfound.Max}, err)
@@ -262,7 +268,13 @@ func Dispatch(req *rpc.Request) rpc.Response {
 			return nil
 		})
 	case "setIPAccess":
-		return command("nook-admin ip-access "+p["on"], func(h *Host) error { return h.SetIPAccess(p["on"] == "true") })
+		return command("nook-admin ip-access "+p["on"], func(h *Host) error {
+			if err := h.SetIPAccess(p["on"] == "true"); err != nil {
+				return err
+			}
+			go LinkAnnounce()
+			return nil
+		})
 	case "updateCheck":
 		if UpdateHooks.Check == nil {
 			return data(nil, errors.New("updates aren't available"))
@@ -387,6 +399,14 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		r := LinkServe(linkSigned(req))
 		b, _ := json.Marshal(r)
 		return rpc.Response{OK: true, Data: b}
+	case "linkCA":
+		return data(map[string]any{"ca": LinkCA()}, nil)
+	case "linkUpdate":
+		l, err := LinkUpdate(linkSigned(req))
+		if err != nil {
+			return rpc.Response{Error: err.Error(), Status: 401}
+		}
+		return data(l, nil)
 	case "linkCheck":
 		l, err := LinkCheck(linkSigned(req))
 		if err != nil {

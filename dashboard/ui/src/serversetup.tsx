@@ -18,7 +18,7 @@ const steps = (move: boolean, ssh?: Job["ssh"], j?: Pick<Job, "address" | "link"
   ...(ssh?.publicKey || ssh?.noPassword ? [["secure", [ssh.publicKey && "Add your key", ssh.noPassword && "turn password logins off"].filter(Boolean).join(", ")]] : []),
   ...(move ? [["move", "Move every app there"]] : []),
   ...(j?.address ? [["address", `Set its address: ${j.address}${j.dns ? " (its record added first)" : ""}`]] : []),
-  ...(j?.link ? [["link", "Wait for its certificate, then link it with this server"]] : []),
+  ...(j?.link ? [["link", j.address ? "Wait for its certificate, then link it with this server" : "Link it with this server at its IP address"]] : []),
   ["finish", ssh?.keepKey ? "Keep this server's key there" : "Take this server's key back out"],
 ] as const;
 
@@ -112,7 +112,7 @@ function SetupForm(props: { onStarted: () => void }) {
   const start = async () => {
     setBusy(true); setError("");
     try {
-      await api("/api/servers/setup", { ...target(), fingerprint: key()!.fingerprint, move: move(), publicKey: pub().trim(), noPassword: noPw() && canNoPw(), keepKey: keep(), address: move() ? "" : address().trim(), dns: !move() && underDash() && dns(), link: !move() && !!address().trim() && link(), set: { [by()]: secret() } });
+      await api("/api/servers/setup", { ...target(), fingerprint: key()!.fingerprint, move: move(), publicKey: pub().trim(), noPassword: noPw() && canNoPw(), keepKey: keep(), address: move() ? "" : address().trim(), dns: !move() && underDash() && dns(), link: !move() && link(), set: { [by()]: secret() } });
       setSecret("");
       props.onStarted();
     } catch (err) { setError((err as Error).message); }
@@ -173,7 +173,7 @@ function SetupForm(props: { onStarted: () => void }) {
       <Show when={!move()}>
         <Field label="Its dashboard address" hint={underDash() && dns()
           ? `A name under this dashboard's. nook adds its record in Cloudflare (DNS only), pointing at ${host().trim() || "the server"}.`
-          : `Optional: a name whose DNS (an A record) already points at ${host().trim() || "it"}, like admin2.example.com. It gets a real certificate there, and can be linked.`}>
+          : `Optional: a name whose DNS (an A record) already points at ${host().trim() || "it"}, like admin2.example.com. It gets a real certificate there.`}>
           <input class="input mono" autocomplete="off" spellcheck={false} placeholder="admin2.example.com" value={address()} onInput={(e) => setAddress(e.currentTarget.value)} />
         </Field>
         <Show when={underDash()}>
@@ -183,8 +183,8 @@ function SetupForm(props: { onStarted: () => void }) {
           </label>
         </Show>
         <label class="switch-row">
-          <input type="checkbox" role="switch" checked={link() && !!address().trim()} disabled={!address().trim()} onChange={(e) => setLink(e.currentTarget.checked)} />
-          <span><span>Link it with this server</span><small>{address().trim() ? "Run both from either dashboard, with your logins working on both." : "Give it an address first: linked servers reach each other there."}</small></span>
+          <input type="checkbox" role="switch" checked={link()} onChange={(e) => setLink(e.currentTarget.checked)} />
+          <span><span>Link it with this server</span><small>{address().trim() ? "Run both from either dashboard, with your logins working on both." : "Run both from either dashboard, with your logins working on both. Without an address they link at its IP, trusting the certificate it shows over SSH; give it one any time and the link follows."}</small></span>
         </label>
       </Show>
 
@@ -296,7 +296,7 @@ function Progress(props: { job: Job; again: () => void }) {
           </div>
         }>
           <div class="note note-warn">
-            <span>nook is installed on {props.job.address} and linked: pick it in the server picker at the top, or log in there with your login from here (it gets there within a minute). The link below makes a separate login, if you want one.</span>
+            <span>nook is installed on {props.job.address || props.job.host} and linked: pick it in the server picker at the top, or log in there with your login from here (it gets there within a minute). The link below makes a separate login, if you want one.</span>
           </div>
         </Show>
         <div class="actions-row">
