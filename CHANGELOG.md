@@ -1,5 +1,11 @@
 # nook
 
+## 1.53.1
+
+### Patch Changes
+
+- f895d08: The Client field's example name and a test use a made-up client name.
+
 ## 1.53.0
 
 ### Minor Changes
