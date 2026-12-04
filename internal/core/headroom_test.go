@@ -67,7 +67,7 @@ func TestHeadroomCPUHeldByLimit(t *testing.T) {
 		s.Apps["blog"] = AppSample{}
 	}), now)
 	cpu := v.Resources[1]
-	if cpu.Status != "ok" || cpu.Figure != "25% used" || !strings.Contains(cpu.Detail, "held back by their own CPU limits") {
+	if cpu.Status != "ok" || cpu.Figure != "25% used, 89% waiting" || !strings.Contains(cpu.Detail, "held back by their own CPU limits") {
 		t.Fatalf("%+v", cpu)
 	}
 	if len(v.Advice) != 1 || v.Advice[0].App != "relay" || v.Advice[0].Title != "relay is held back by its CPU limit" ||
@@ -124,7 +124,7 @@ func TestHeadroomAppLimit(t *testing.T) {
 func TestHeadroomSeries(t *testing.T) {
 	now := time.Now()
 	sr, since := series(day(now, func(i int, s *Sample) { s.PSICPU = float64(i % 10) }), 24*time.Hour, now)
-	if len(sr) != 3 || len(sr[0].Points) == 0 || len(sr[0].Points) > 200 || since == 0 || sr[0].Points[0].V != 50 {
+	if len(sr) != 4 || len(sr[0].Points) == 0 || len(sr[0].Points) > 200 || since == 0 || sr[0].Points[0].V != 50 {
 		t.Fatalf("%d %d %v", len(sr), len(sr[0].Points), sr[0].Points[:1])
 	}
 }

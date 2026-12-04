@@ -454,7 +454,7 @@ func analyse(all []Sample, now time.Time) HeadroomView {
 	cpu := ResourceStatus{Name: "CPU", Status: "ok", Used: last.PSICPU / 100, Figure: fmt.Sprintf("%.0f%% waiting", last.PSICPU)}
 	if n := len(all); n > 1 {
 		if u, ok := cpuUsed(all[n-2], last); ok {
-			cpu.Used, cpu.Figure = u, fmt.Sprintf("%.0f%% used", u*100)
+			cpu.Used, cpu.Figure = u, fmt.Sprintf("%.0f%% used, %.0f%% waiting", u*100, last.PSICPU)
 		}
 	}
 	busy, veryBusy, held := 0, 0, 0
@@ -707,7 +707,8 @@ func daysUntilFull(week []Sample, path string) float64 {
 	return (total - ys[len(ys)-1]) / slope / 86400
 }
 
-// series is what the dashboard draws: memory used, CPU used (all cores) and disk used, as shares, averaged into at
+// series is what the dashboard draws: memory used, CPU used (all cores), CPU waiting (work that waited for a
+// core, apps held back by their own limits included) and disk used, as shares, averaged into at
 // most 200 points.
 func series(all []Sample, span time.Duration, now time.Time) ([]Series, int64) {
 	in := since(all, now, span)
@@ -717,7 +718,7 @@ func series(all []Sample, span time.Duration, now time.Time) ([]Series, int64) {
 	buckets := int(math.Min(200, float64(len(in))))
 	step := span.Seconds() / float64(buckets)
 	start := float64(now.Add(-span).Unix())
-	type acc struct{ n, mem, cpu, cpuN, disk float64 }
+	type acc struct{ n, mem, cpu, cpuN, wait, disk float64 }
 	acs := make([]acc, buckets)
 	for j, s := range in {
 		i := int((float64(s.T) - start) / step)
@@ -729,6 +730,7 @@ func series(all []Sample, span time.Duration, now time.Time) ([]Series, int64) {
 		if s.MemTotal > 0 {
 			a.mem += float64(s.MemTotal-s.MemAvail) / float64(s.MemTotal) * 100
 		}
+		a.wait += s.PSICPU
 		if j > 0 {
 			if u, ok := cpuUsed(in[j-1], s); ok {
 				a.cpu += u * 100
@@ -752,6 +754,7 @@ func series(all []Sample, span time.Duration, now time.Time) ([]Series, int64) {
 	return []Series{
 		mk("Memory used", func(a acc) float64 { return a.mem }, all1),
 		mk("CPU used", func(a acc) float64 { return a.cpu }, func(a acc) float64 { return a.cpuN }),
+		mk("CPU waiting", func(a acc) float64 { return a.wait }, all1),
 		mk("Disk used", func(a acc) float64 { return a.disk }, all1),
 	}, in[0].T
 }
