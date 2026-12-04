@@ -250,7 +250,11 @@ func StoreImage(catalog, sum string) (string, []byte, error) {
 	}
 	path := ""
 	for _, a := range c.Apps {
-		for _, i := range append(a.Screenshots, derefImage(a.Icon)...) {
+		images := a.Screenshots
+		if a.Icon != nil {
+			images = append(images, *a.Icon)
+		}
+		for _, i := range images {
 			if i.SHA256 == sum {
 				path = i.Path
 			}
@@ -274,13 +278,6 @@ func StoreImage(catalog, sum string) (string, []byte, error) {
 	os.MkdirAll(dir, 0o755)
 	config.WriteAtomic(cached, b, 0o644)
 	return ctype, b, nil
-}
-
-func derefImage(i *Image) []Image {
-	if i == nil {
-		return nil
-	}
-	return []Image{*i}
 }
 
 func imageType(b []byte) (string, []byte, error) {

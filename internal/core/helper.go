@@ -412,7 +412,7 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		KickOwnDNS()
 		return data(map[string]any{}, nil)
 	case "ownDNS":
-		return data(map[string]any{"on": OwnDNSOn(), "names": OwnDNSStatus()}, nil)
+		return data(OwnDNSView{On: OwnDNSOn(), Names: OwnDNSStatus()}, nil)
 	case "ownDNSSet":
 		return command("nook-admin own-dns "+map[bool]string{true: "on", false: "off"}[p["on"] == "true"], func(h *Host) error { return h.SetOwnDNS(p["on"] == "true") })
 	case "linkCA":

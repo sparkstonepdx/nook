@@ -2,6 +2,7 @@
 package token
 
 import (
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -67,4 +68,11 @@ func Decode(s string) (*Token, error) {
 		return nil, errors.New("the NOOK_TOKEN secret has a bad host, user or port; copy it again from nook-admin create")
 	}
 	return &t, nil
+}
+
+// Nonce is 16 random bytes, base64url: what makes each signed request between linked servers its own.
+func Nonce() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
 }

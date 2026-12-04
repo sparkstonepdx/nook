@@ -60,6 +60,17 @@ func caddyAtLeast(version string, major, minor int) bool {
 	return a > major || a == major && b >= minor
 }
 
+// hasLine says whether a command's output has a line that's just word (trailing space aside), as caddy
+// list-modules and apt-mark showhold print them.
+func hasLine(out []byte, word string) bool {
+	for _, l := range strings.Split(string(out), "\n") {
+		if strings.TrimRight(l, " \t\r") == word {
+			return true
+		}
+	}
+	return false
+}
+
 func caddyInfo() CaddyInfo {
 	info := CaddyInfo{Modules: map[string]bool{}}
 	if out, err := exec.Command("caddy", "version").Output(); err == nil {
@@ -68,10 +79,10 @@ func caddyInfo() CaddyInfo {
 	info.PreferWildcard = caddyAtLeast(info.Version, 2, 10)
 	mods, _ := exec.Command("caddy", "list-modules").Output()
 	for _, p := range dnsProviders {
-		info.Modules[p.ID] = regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(p.Module) + `\s*$`).Match(mods)
+		info.Modules[p.ID] = hasLine(mods, p.Module)
 	}
 	held, _ := exec.Command("apt-mark", "showhold").Output()
-	info.Held = regexp.MustCompile(`(?m)^caddy\s*$`).Match(held)
+	info.Held = hasLine(held, "caddy")
 	return info
 }
 
@@ -223,7 +234,7 @@ func (h *Host) installCaddyBuild(pkgs []string, module string) error {
 	}
 	if module != "" {
 		mods, _ := exec.Command(tmp.Name(), "list-modules").Output()
-		if !regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(module) + `\s*$`).Match(mods) {
+		if !hasLine(mods, module) {
 			return fmt.Errorf("the downloaded Caddy doesn't list %s", module)
 		}
 	}

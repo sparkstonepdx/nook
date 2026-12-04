@@ -118,6 +118,9 @@ type statusErr string
 
 func (e statusErr) Error() string { return string(e) }
 
+// A site's card comes from its page the way link previews do it (Slack, iMessage): the first 512 KB, read for
+// <title>, <meta> and <link> tags with patterns rather than parsed as HTML, so a page that's broken, cut off or
+// not HTML at all still gives what it can. Kept on purpose, not a parser to swap in.
 var (
 	metaRE   = regexp.MustCompile(`(?is)<meta\b[^>]*>`)
 	linkRE   = regexp.MustCompile(`(?is)<link\b[^>]*>`)
@@ -436,10 +439,7 @@ func saveIcon(u string) string {
 	os.MkdirAll(iconDir, 0o755)
 	p := filepath.Join(iconDir, name)
 	if _, err := os.Stat(p); err != nil {
-		tmp := p + ".tmp"
-		if os.WriteFile(tmp, b, 0o644) == nil {
-			os.Rename(tmp, p)
-		}
+		config.WriteAtomic(p, b, 0o644)
 	}
 	return name
 }
@@ -530,9 +530,7 @@ func (s *Server) storeIcon(ref string) string {
 	}
 	name := sum[:32] + "." + ext
 	os.MkdirAll(iconDir, 0o755)
-	if os.WriteFile(filepath.Join(iconDir, name+".tmp"), img.Data, 0o644) == nil {
-		os.Rename(filepath.Join(iconDir, name+".tmp"), filepath.Join(iconDir, name))
-	}
+	config.WriteAtomic(filepath.Join(iconDir, name), img.Data, 0o644)
 	return name
 }
 
