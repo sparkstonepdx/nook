@@ -451,8 +451,14 @@ func (s *Server) linkLive(w http.ResponseWriter, r *http.Request) {
 		"method": r.Method, "path": r.URL.Path, "nonce": r.Header.Get("Nook-Nonce"),
 	}, Set: map[string]string{"body": ""}}, 30*time.Second)
 	if err != nil || resp.Error != "" {
-		s.failed(ip)
-		apiError(w, 401, "%s", cmpErr(err, resp))
+		status := 502
+		if err == nil {
+			status = max(resp.Status, 400)
+		}
+		if status == 401 { // from no linked server; a known one that doesn't check out isn't throttled (core.LinkCheckStatus)
+			s.failed(ip)
+		}
+		apiError(w, status, "%s", cmpErr(err, resp))
 		return
 	}
 	var l struct {
