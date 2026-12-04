@@ -62,10 +62,10 @@ func Render(source string, sites []Site, redirects [][2]string, ownCert func(hos
 		} else if s.Login != "" {
 			login(&b, s, tlsLine(s.Host, ownCert))
 		} else if s.Port > 0 && s.TokenAuth && len(s.Open) > 0 {
-			fmt.Fprintf(&b, "%s {\n%s\t@nook_open path %s\n\thandle @nook_open {\n\t\troute {\n\t\t\trequest_header -X-Nook-App\n\t\t\treverse_proxy 127.0.0.1:%d {\n\t\t\t\theader_up -Authorization\n%s\t\t\t}\n\t\t}\n\t}\n\thandle {\n%s\t}\n}\n",
-				s.Host, tlsLine(s.Host, ownCert), strings.Join(s.Open, " "), s.Port, proxyOpts(4), indent(fmt.Sprintf(tokenAuth, TokenCheck, s.Port, proxyOpts(3))))
+			fmt.Fprintf(&b, "%s {\n%s\t@nook_open path %s\n\thandle @nook_open {\n\t\troute {\n\t\t\trequest_header -X-Nook-App\n\t\t\trequest_header -X-Nook-Reader\n\t\t\treverse_proxy 127.0.0.1:%d {\n\t\t\t\theader_up -Authorization\n%s\t\t\t}\n\t\t}\n\t}\n\thandle {\n%s\t}\n}\n",
+				s.Host, tlsLine(s.Host, ownCert), strings.Join(s.Open, " "), s.Port, proxyOpts(4), indent(fmt.Sprintf(tokenAuth, TokenCheck, s.App, s.Port, proxyOpts(3))))
 		} else if s.Port > 0 && s.TokenAuth {
-			fmt.Fprintf(&b, "%s {\n%s"+tokenAuth+"}\n", s.Host, tlsLine(s.Host, ownCert), TokenCheck, s.Port, proxyOpts(3))
+			fmt.Fprintf(&b, "%s {\n%s"+tokenAuth+"}\n", s.Host, tlsLine(s.Host, ownCert), TokenCheck, s.App, s.Port, proxyOpts(3))
 		} else if s.Port > 0 && StreamCloseDelay != "" {
 			fmt.Fprintf(&b, "%s {\n%s\treverse_proxy 127.0.0.1:%d {\n%s\t}\n}\n", s.Host, tlsLine(s.Host, ownCert), s.Port, proxyOpts(2))
 		} else if s.Port > 0 {
@@ -109,13 +109,15 @@ func withoutSiteLines(s string) string {
 // TokenCheck is where Caddy asks nook-web whether a request's token is good (a var so tests can see it).
 var TokenCheck = "unix/" + config.WebSocket
 
-// tokenAuth runs in order (a route): a client's own X-Nook-App is dropped, nook-web checks the Bearer or Basic
-// token and answers 204 with X-Nook-App or 401, and the app gets the request without the token.
+// tokenAuth runs in order (a route): a client's own X-Nook-App and X-Nook-Reader are dropped, nook-web checks the
+// Bearer or Basic token and answers 204 with X-Nook-App (a deploy token) or X-Nook-Reader (an install token for
+// this app, reading), or 401, and the app gets the request without the token.
 const tokenAuth = `	route {
 		request_header -X-Nook-App
+		request_header -X-Nook-Reader
 		forward_auth %s {
-			uri /api/v1/token-check
-			copy_headers X-Nook-App
+			uri /api/v1/token-check?app=%s
+			copy_headers X-Nook-App X-Nook-Reader
 		}
 		reverse_proxy 127.0.0.1:%d {
 			header_up -Authorization
@@ -206,12 +208,12 @@ func login(b *strings.Builder, s Site, tls string) {
 		}
 		body += proxyOpts(2) + "\t}\n"
 		if len(s.Open) > 0 {
-			fmt.Fprintf(b, "\t@nook_open path %s\n\thandle @nook_open {\n\t\troute {\n\t\t\trequest_header -X-Nook-App\n\t\t\trequest_header -X-Nook-User\n%s\t\t}\n\t}\n",
+			fmt.Fprintf(b, "\t@nook_open path %s\n\thandle @nook_open {\n\t\troute {\n\t\t\trequest_header -X-Nook-App\n\t\t\trequest_header -X-Nook-User\n\t\t\trequest_header -X-Nook-Reader\n%s\t\t}\n\t}\n",
 				strings.Join(s.Open, " "), indent(indent(body)))
 		}
 	}
-	fmt.Fprintf(b, "\thandle {\n\t\troute {\n\t\t\trequest_header -X-Nook-App\n\t\t\trequest_header -X-Nook-User\n"+
-		"\t\t\tforward_auth %s {\n\t\t\t\turi /api/v1/login-check?app=%s&host=%s&dash=%s\n\t\t\t\tcopy_headers X-Nook-App X-Nook-User\n\t\t\t}\n%s\t\t}\n\t}\n",
+	fmt.Fprintf(b, "\thandle {\n\t\troute {\n\t\t\trequest_header -X-Nook-App\n\t\t\trequest_header -X-Nook-User\n\t\t\trequest_header -X-Nook-Reader\n"+
+		"\t\t\tforward_auth %s {\n\t\t\t\turi /api/v1/login-check?app=%s&host=%s&dash=%s\n\t\t\t\tcopy_headers X-Nook-App X-Nook-User X-Nook-Reader\n\t\t\t}\n%s\t\t}\n\t}\n",
 		TokenCheck, s.Login, s.Host, s.Dashboard, indent(indent(body)))
 	if s.Port > 0 {
 		b.WriteString("}\n")

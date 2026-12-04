@@ -376,7 +376,7 @@ func (s *Server) routes() []route {
 	add("POST", "/api/services/unbind", false, helper("unbind", p("app", "interface"), true))
 	add("POST", "/api/services/migrate", false, helper("migrate", p("app", "interface", "provider"), false))
 	add("GET", "/api/apps/:app/tokens", false, helper("tokenList", p("app"), false))
-	add("POST", "/api/apps/:app/tokens", false, helper("tokenCreate", p("app", "label"), false))
+	add("POST", "/api/apps/:app/tokens", false, helper("tokenCreate", p("app", "label", "read"), false))
 	add("POST", "/api/apps/:app/tokens/:id/revoke", false, helper("tokenRevoke", p("app", "id"), false))
 	add("GET", "/api/apps/:app/env", false, helper("envGet", p("app", "scope"), false))
 	add("POST", "/api/apps/:app/env", false, helper("envApply", p("app", "scope"), true))

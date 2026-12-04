@@ -50,6 +50,23 @@ func requestToken(r *http.Request, basic bool) (string, bool) {
 	return tok, ok && bearerRE.MatchString(tok)
 }
 
+// readerCheck answers forward_auth for an install token: in, as X-Nook-Reader, only to read (GET or HEAD) a site
+// of the app it was made for. site is the app the site belongs to, as Caddy's config names it.
+func readerCheck(w http.ResponseWriter, r *http.Request, site, app, reader string) {
+	switch m := r.Header.Get("X-Forwarded-Method"); {
+	case site == "" || site != app:
+		w.Header().Set("WWW-Authenticate", `Basic realm="nook"`)
+		apiError(w, 401, "that install token is for %s's sites", app)
+	case m != "GET" && m != "HEAD":
+		apiError(w, 403, "an install token only reads (GET and HEAD): publishing needs a deploy token")
+	default:
+		w.Header()["X-Nook-App"] = []string{""}
+		w.Header()["X-Nook-User"] = []string{""}
+		w.Header().Set("X-Nook-Reader", reader)
+		w.WriteHeader(204)
+	}
+}
+
 func (s *Server) serveDeployAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	ip := clientIP(r)
@@ -88,13 +105,25 @@ func (s *Server) serveDeployAPI(w http.ResponseWriter, r *http.Request) {
 	var info struct {
 		App      string `json:"app"`
 		MaxBytes int64  `json:"maxBytes"`
+		Read     bool   `json:"read"`
+		Reader   string `json:"reader"`
 	}
 	json.Unmarshal(who.Data, &info)
 
 	if check {
-		// Caddy's forward_auth for a site with {"auth": "nook-token"}: it copies X-Nook-App to the app and drops the token.
+		// Caddy's forward_auth for a site with {"auth": "nook-token"}: it copies X-Nook-App (or X-Nook-Reader) to
+		// the app and drops the token.
+		if info.Read {
+			readerCheck(w, r, r.URL.Query().Get("app"), info.App, info.Reader)
+			return
+		}
+		w.Header()["X-Nook-Reader"] = []string{""}
 		w.Header().Set("X-Nook-App", info.App)
 		w.WriteHeader(204)
+		return
+	}
+	if info.Read {
+		apiError(w, 403, "that's an install token: it only reads %s's sites, and deploys nothing", info.App)
 		return
 	}
 	if r.URL.Path == "/api/v1/whoami" && r.Method == "GET" {

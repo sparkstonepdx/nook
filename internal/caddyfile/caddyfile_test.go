@@ -79,8 +79,8 @@ func TestRenderOwnCert(t *testing.T) {
 }
 
 func TestTokenAuth(t *testing.T) {
-	out := Render("x", []Site{{Host: "npm.example.com", Port: 20001, TokenAuth: true}}, nil, nil)
-	for _, want := range []string{"request_header -X-Nook-App", "forward_auth unix//run/nook-web.sock {", "uri /api/v1/token-check", "copy_headers X-Nook-App", "reverse_proxy 127.0.0.1:20001 {", "header_up -Authorization"} {
+	out := Render("x", []Site{{Host: "npm.example.com", Port: 20001, TokenAuth: true, App: "registry"}}, nil, nil)
+	for _, want := range []string{"request_header -X-Nook-App", "request_header -X-Nook-Reader", "forward_auth unix//run/nook-web.sock {", "uri /api/v1/token-check?app=registry", "copy_headers X-Nook-App X-Nook-Reader", "reverse_proxy 127.0.0.1:20001 {", "header_up -Authorization"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
@@ -92,7 +92,7 @@ func TestTokenAuth(t *testing.T) {
 
 func TestTokenAuthOpenPaths(t *testing.T) {
 	out := Render("x", []Site{{Host: "push.example.com", Port: 20002, TokenAuth: true, Open: []string{"/v1/health", "/v1/send/*"}}}, nil, nil)
-	for _, want := range []string{"@nook_open path /v1/health /v1/send/*", "handle @nook_open {", "\t\t\trequest_header -X-Nook-App\n\t\t\treverse_proxy 127.0.0.1:20002 {\n\t\t\t\theader_up -Authorization\n", "\thandle {\n\t\troute {", "\t\t\tforward_auth unix/"} {
+	for _, want := range []string{"@nook_open path /v1/health /v1/send/*", "handle @nook_open {", "\t\t\trequest_header -X-Nook-App\n\t\t\trequest_header -X-Nook-Reader\n\t\t\treverse_proxy 127.0.0.1:20002 {\n\t\t\t\theader_up -Authorization\n", "\thandle {\n\t\troute {", "\t\t\tforward_auth unix/"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
@@ -104,7 +104,8 @@ func TestLoginRunning(t *testing.T) {
 	for _, want := range []string{
 		"\thandle /.nook/* {\n\t\treverse_proxy unix//run/nook-web.sock {\n\t\t\theader_up X-Nook-Dash admin.example.com\n\t\t}\n\t}\n",
 		"uri /api/v1/login-check?app=notes&host=notes.example.com&dash=admin.example.com",
-		"copy_headers X-Nook-App X-Nook-User",
+		"copy_headers X-Nook-App X-Nook-User X-Nook-Reader",
+		"request_header -X-Nook-Reader",
 		"\t\t\treverse_proxy 127.0.0.1:20003 {\n\t\t\t\theader_up -X-Nook-Card\n\t\t\t}\n",
 	} {
 		if !strings.Contains(out, want) {

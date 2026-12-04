@@ -118,15 +118,19 @@ func isTTY() bool {
 }
 
 func tokenCmd(args []string) {
-	usage := fmt.Errorf("usage: nook-admin token create APP [--label L] | list [APP] | rm APP ID")
+	usage := fmt.Errorf("usage: nook-admin token create APP [--label L] [--read] | list [APP] | rm APP ID")
 	if len(args) == 0 {
 		die(usage)
 	}
 	switch args[0] {
 	case "create":
-		label := ""
+		label, read := "", false
 		var pos []string
 		for i := 1; i < len(args); i++ {
+			if args[i] == "--read" {
+				read = true
+				continue
+			}
 			if args[i] == "--label" && i+1 < len(args) {
 				label = args[i+1]
 				i++
@@ -137,6 +141,12 @@ func tokenCmd(args []string) {
 		if len(pos) != 1 {
 			die(usage)
 		}
+		if read {
+			tok, info, err := core.TokenCreateRead(pos[0], label)
+			die(err)
+			fmt.Printf("%s\n\nInstall token %s for %s's sites: it reads (GET and HEAD) and does nothing else. Shown once.\n", tok, info.ID, pos[0])
+			return
+		}
 		tok, info, err := core.TokenCreate(pos[0], label)
 		die(err)
 		fmt.Printf("%s\n\nDeploy token %s for %s. Shown once; store it as the NOOK_TOKEN secret.\nDeploy URL: %s<site>\n", tok, info.ID, pos[0], core.DeployBase(config.Load()))
@@ -146,7 +156,11 @@ func tokenCmd(args []string) {
 			app = args[1]
 		}
 		for _, t := range core.TokenList(app) {
-			fmt.Printf("%s  %-16s %s  %s\n", t.ID, t.App, time.Unix(t.Created, 0).Format("2006-01-02"), t.Label)
+			kind := "deploy"
+			if t.Read {
+				kind = "install"
+			}
+			fmt.Printf("%s  %-16s %-7s %s  %s\n", t.ID, t.App, kind, time.Unix(t.Created, 0).Format("2006-01-02"), t.Label)
 		}
 	case "rm", "revoke":
 		if len(args) != 3 {

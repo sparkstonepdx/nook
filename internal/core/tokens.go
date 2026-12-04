@@ -20,8 +20,18 @@ import (
 // Deploy tokens: "nook:" + the dashboard's address + "/" + 43 base64url characters (32 random bytes); see
 // internal/token/api.go. /etc/nook/tokens (root-only) keeps only their SHA-256, one per line:
 // "hash app created_unix label".
+//
+// Install tokens look the same and live in the same file as "hash read:app created_unix label". They deploy
+// nothing: they only read (GET and HEAD) one app's token or login sites, like installing from a registry. The
+// site gets X-Nook-Reader (the token's label, or its id) instead of X-Nook-App.
 
 var tokenRE = token.APIRE
+
+// tokensFile and appExists are vars for tests.
+var (
+	tokensFile = config.TokensFile
+	appExists  = func(app string) bool { _, err := LookupApp(app); return err == nil }
+)
 
 var labelRE = regexp.MustCompile(`^[A-Za-z0-9 ._@/:-]{0,40}$`)
 
@@ -30,7 +40,10 @@ type TokenInfo struct {
 	App     string `json:"app"`
 	Label   string `json:"label"`
 	Created int64  `json:"created"`
+	Read    bool   `json:"read,omitempty"` // an install token: reads App's sites, deploys nothing
 }
+
+const readPrefix = "read:"
 
 type tokenLine struct {
 	hash string
@@ -38,7 +51,7 @@ type tokenLine struct {
 }
 
 func readTokens() []tokenLine {
-	b, _ := os.ReadFile(config.TokensFile)
+	b, _ := os.ReadFile(tokensFile)
 	var out []tokenLine
 	for _, l := range strings.Split(string(b), "\n") {
 		f := strings.SplitN(l, " ", 4)
@@ -50,7 +63,8 @@ func readTokens() []tokenLine {
 		if len(f) == 4 {
 			label = f[3]
 		}
-		out = append(out, tokenLine{f[0], TokenInfo{ID: f[0][:12], App: f[1], Label: label, Created: created}})
+		app, read := strings.CutPrefix(f[1], readPrefix)
+		out = append(out, tokenLine{f[0], TokenInfo{ID: f[0][:12], App: app, Label: label, Created: created, Read: read}})
 	}
 	return out
 }
@@ -58,9 +72,13 @@ func readTokens() []tokenLine {
 func writeTokens(ts []tokenLine) error {
 	var b strings.Builder
 	for _, t := range ts {
-		fmt.Fprintf(&b, "%s %s %d %s\n", t.hash, t.App, t.Created, t.Label)
+		app := t.App
+		if t.Read {
+			app = readPrefix + app
+		}
+		fmt.Fprintf(&b, "%s %s %d %s\n", t.hash, app, t.Created, t.Label)
 	}
-	return config.WriteAtomic(config.TokensFile, []byte(b.String()), 0o600)
+	return config.WriteAtomic(tokensFile, []byte(b.String()), 0o600)
 }
 
 func hashToken(tok string) string {
@@ -69,9 +87,16 @@ func hashToken(tok string) string {
 }
 
 // TokenCreate makes a deploy token for app. The token itself is only ever returned here.
-func TokenCreate(app, label string) (string, TokenInfo, error) {
-	if _, err := LookupApp(app); err != nil {
-		return "", TokenInfo{}, err
+func TokenCreate(app, label string) (string, TokenInfo, error) { return tokenCreate(app, label, false) }
+
+// TokenCreateRead makes an install token for app's sites.
+func TokenCreateRead(app, label string) (string, TokenInfo, error) {
+	return tokenCreate(app, label, true)
+}
+
+func tokenCreate(app, label string, read bool) (string, TokenInfo, error) {
+	if !appExists(app) {
+		return "", TokenInfo{}, fmt.Errorf("no app named %s", app)
 	}
 	label = strings.TrimSpace(label)
 	if !labelRE.MatchString(label) {
@@ -86,8 +111,9 @@ func TokenCreate(app, label string) (string, TokenInfo, error) {
 		return "", TokenInfo{}, err
 	}
 	defer unlock()
-	info, err := addTokenLocked(app, label, tok)
-	return tok, info, err
+	t := tokenLine{hashToken(tok), TokenInfo{App: app, Label: label, Created: time.Now().Unix(), Read: read}}
+	t.ID = t.hash[:12]
+	return tok, t.TokenInfo, writeTokens(append(readTokens(), t))
 }
 
 func addTokenLocked(app, label, tok string) (TokenInfo, error) {
@@ -155,20 +181,39 @@ func tokensDropApp(app string) {
 	writeTokens(keep)
 }
 
-// TokenApp returns the app a deploy token belongs to.
+// TokenApp returns the app a deploy token belongs to. Install tokens aren't deploy tokens.
 func TokenApp(tok string) (string, bool) {
 	if !tokenRE.MatchString(tok) {
 		return "", false
 	}
 	h := hashToken(tok)
 	for _, t := range readTokens() {
-		if t.hash == h {
-			if _, err := LookupApp(t.App); err == nil {
-				return t.App, true
-			}
+		if t.hash == h && !t.Read && appExists(t.App) {
+			return t.App, true
 		}
 	}
 	return "", false
+}
+
+// TokenReader returns the install token's app and the name it reads as: its label, or its id.
+func TokenReader(tok string) (app, reader string, ok bool) {
+	if !tokenRE.MatchString(tok) {
+		return "", "", false
+	}
+	h := hashToken(tok)
+	for _, t := range readTokens() {
+		if t.hash == h && t.Read {
+			if !appExists(t.App) {
+				return "", "", false
+			}
+			reader = t.Label
+			if reader == "" {
+				reader = t.ID
+			}
+			return t.App, reader, true
+		}
+	}
+	return "", "", false
 }
 
 // LooksLikeToken is a cheap format check, for refusing junk before any work.

@@ -158,6 +158,9 @@ func undeploy(req *rpc.Request) rpc.Response {
 func tokenApp(req *rpc.Request) rpc.Response {
 	app, ok := TokenApp(req.Secret)
 	if !ok {
+		if app, reader, ok := TokenReader(req.Secret); ok { // an install token: the web side lets it read app's sites only
+			return data(map[string]any{"app": app, "read": true, "reader": reader}, nil)
+		}
 		return deployFail(401, "unknown deploy token")
 	}
 	s := config.Load()

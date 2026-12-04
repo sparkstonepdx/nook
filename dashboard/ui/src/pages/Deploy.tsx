@@ -3,13 +3,16 @@ import { A, useParams } from "@solidjs/router";
 import { api, attempt, say } from "../api";
 import { Field, PageHead, TokenBox, Confirm } from "../components";
 
-type Token = { id: string; app: string; label: string; created: number };
+type Token = { id: string; app: string; label: string; created: number; read?: boolean };
 type Tokens = { tokens: Token[]; base: string };
 
 export default function DeployPage() {
   const params = useParams();
   const [data, { refetch }] = createResource(() => params.app, (app) => api<Tokens>(`/api/apps/${app}/tokens`));
   const [fresh, setFresh] = createSignal<{ token: string; info: Token } | null>(null);
+  const [freshRead, setFreshRead] = createSignal<{ token: string; info: Token } | null>(null);
+  const deployTokens = () => data()?.tokens.filter((t) => !t.read);
+  const readTokens = () => data()?.tokens.filter((t) => t.read);
   const [site, setSite] = createSignal("");
   const [howto, { refetch: refetchHowto }] = createResource(() => [params.app, site()] as const, ([app, s]) =>
     api<{ text: string; repo: string; sites: string[] }>(`/api/apps/${app}/instructions?site=${encodeURIComponent(s)}`));
@@ -37,7 +40,7 @@ export default function DeployPage() {
             </div>
           </Show>
           <ul class="list">
-            <For each={data()?.tokens} fallback={<li class="row"><span class="empty">No tokens. Make one below.</span></li>}>
+            <For each={deployTokens()} fallback={<li class="row"><span class="empty">No tokens. Make one below.</span></li>}>
               {(t) => (
                 <li class="row">
                   <span class="row-main"><span>{t.label || "no label"}</span><small><span class="mono">{t.id}</span> · made {new Date(t.created * 1000).toLocaleDateString()}</small></span>
@@ -63,6 +66,54 @@ export default function DeployPage() {
             <div class="field-row">
               <Field label="Label"><input class="input" name="label" maxLength={40} placeholder="github: owner/repo" /></Field>
               <button class="btn">New token</button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <section class="section">
+        <h2>Install tokens</h2>
+        <div class="stack">
+          <p class="hint">For reading {params.app}'s sites that need a token or a login, like installing from a registry on a laptop or in another project's CI. GET and HEAD only, on {params.app}'s sites: they deploy and publish nothing. The site sees the label.</p>
+          <Show when={freshRead()}>
+            <div class="card stack">
+              <p class="cmd-line"><strong>New install token</strong> <span class="mono text-secondary">{freshRead()!.info.id}</span></p>
+              <div class="note note-warn"><span>Shown once: the server keeps only its hash.</span></div>
+              <div class="field-row">
+                <input class="input mono" readonly value={freshRead()!.token} onFocus={(e) => e.currentTarget.setSelectionRange(0, e.currentTarget.value.length)} />
+                <button type="button" class="btn btn-secondary" onClick={() => { navigator.clipboard?.writeText(freshRead()!.token); say("Token copied"); }}>Copy</button>
+              </div>
+            </div>
+          </Show>
+          <Show when={readTokens()?.length}>
+            <ul class="list">
+              <For each={readTokens()}>
+                {(t) => (
+                  <li class="row">
+                    <span class="row-main"><span>{t.label || "no label"}</span><small><span class="mono">{t.id}</span> · made {new Date(t.created * 1000).toLocaleDateString()}</small></span>
+                    <span class="row-end">
+                      <Confirm label="Revoke" yes="Revoke" ask={`Revoke install token ${t.id}? Installs using it stop working right away.`} onYes={async () => {
+                        await attempt("Couldn't revoke it", async () => { await api(`/api/apps/${params.app}/tokens/${t.id}/revoke`, {}); say(`Revoked ${t.id}`, { kind: "success" }); });
+                        refetch();
+                      }} />
+                    </span>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </Show>
+          <form class="card" onSubmit={async (e) => {
+            e.preventDefault();
+            const form = e.currentTarget;
+            await attempt("Couldn't make a token", async () => {
+              setFreshRead(await api(`/api/apps/${params.app}/tokens`, { label: String(new FormData(form).get("label")), read: "true" }));
+              form.reset();
+              refetch();
+            });
+          }}>
+            <div class="field-row">
+              <Field label="Label"><input class="input" name="label" maxLength={40} placeholder="laptop" /></Field>
+              <button class="btn btn-secondary">New install token</button>
             </div>
           </form>
         </div>

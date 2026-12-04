@@ -5,9 +5,10 @@ package web
 //	GET /api/v1/login-check?app=A&host=H&dash=D   (forward_auth; Caddy writes the query, not the client)
 //	    204 + X-Nook-User   a logged-in dashboard user allowed on the app (site cookie, below)
 //	    204 + X-Nook-App    a deploy token, as with {"auth": "nook-token"}
+//	    204 + X-Nook-Reader an install token for this app, reading (GET or HEAD)
 //	    302 to https://D/sso  a browser opening a page: log in at the dashboard
 //	    401 / 403           anything else
-//	Every 204 carries both headers, the one that doesn't apply empty: Caddy 2.6's copy_headers passes the
+//	Every 204 carries all three headers, the ones that don't apply empty: Caddy 2.6's copy_headers passes the
 //	placeholder's own text ("{http.reverse_proxy.header.X-Nook-User}") for a header the answer lacks.
 //	GET https://D/sso?...   on the dashboard: with a session that may use the app, a one-time ticket back to
 //	                        the site; without one, the login page first
@@ -155,9 +156,10 @@ func (srv *Server) loginCheck(w http.ResponseWriter, r *http.Request) {
 		apiError(w, 400, "bad login check")
 		return
 	}
-	// both headers on every answer (see above); tokenCheck fills in X-Nook-App
+	// every header on every answer (see above); tokenCheck fills in X-Nook-App or X-Nook-Reader
 	w.Header()["X-Nook-App"] = []string{""}
 	w.Header()["X-Nook-User"] = []string{""}
+	w.Header()["X-Nook-Reader"] = []string{""}
 	if k := r.Header.Get("X-Nook-Card"); k != "" && subtle.ConstantTimeCompare([]byte(k), []byte(srv.Store.cardKey())) == 1 {
 		w.WriteHeader(204)
 		return
@@ -211,9 +213,15 @@ func (srv *Server) tokenCheck(w http.ResponseWriter, r *http.Request, tok string
 		return
 	}
 	var info struct {
-		App string `json:"app"`
+		App    string `json:"app"`
+		Read   bool   `json:"read"`
+		Reader string `json:"reader"`
 	}
 	json.Unmarshal(who.Data, &info)
+	if info.Read {
+		readerCheck(w, r, r.URL.Query().Get("app"), info.App, info.Reader)
+		return
+	}
 	w.Header().Set("X-Nook-App", info.App)
 	w.WriteHeader(204)
 }

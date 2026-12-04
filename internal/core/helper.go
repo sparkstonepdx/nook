@@ -529,17 +529,21 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		}
 		return data(map[string]any{"tokens": TokenList(p["app"]), "base": DeployBase(config.Load())}, nil)
 	case "tokenCreate":
-		tok, info, err := TokenCreate(p["app"], p["label"])
+		create, kind := TokenCreate, "deploy"
+		if p["read"] == "true" {
+			create, kind = TokenCreateRead, "install"
+		}
+		tok, info, err := create(p["app"], p["label"])
 		if err != nil {
 			return data(nil, err)
 		}
-		log.Printf("%s: created deploy token %s for %s", req.By, info.ID, p["app"])
+		log.Printf("%s: created %s token %s for %s", req.By, kind, info.ID, p["app"])
 		return data(map[string]any{"token": tok, "info": info}, nil)
 	case "tokenRevoke":
 		if err := TokenRevoke(p["app"], p["id"]); err != nil {
 			return data(nil, err)
 		}
-		log.Printf("%s: revoked deploy token %s of %s", req.By, p["id"], p["app"])
+		log.Printf("%s: revoked token %s of %s", req.By, p["id"], p["app"])
 		return data(map[string]any{}, nil)
 	case "systemStatus":
 		return data(ReadSystemStatus(), nil)
