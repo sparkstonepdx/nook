@@ -56,7 +56,10 @@ type AppSample struct {
 	CPUNs  uint64 `json:"cpuNs"`
 	OOM    uint64 `json:"oom"`            // kills by its own memory limit, a running count
 	High   uint64 `json:"high,omitempty"` // times it went over its soft line (MemoryHigh), a running count
-	Disk   uint64 `json:"disk,omitempty"` // bytes on disk, measured hourly (appdisk.go); 0 until the first
+	// microseconds its CPU limit held it back (cpu.stat throttled_usec), a running count: work held back by an
+	// app's own limit counts in the server's CPU waiting too, so this says whose waiting it was
+	Throttled uint64 `json:"throttledUs,omitempty"`
+	Disk      uint64 `json:"disk,omitempty"` // bytes on disk, measured hourly (appdisk.go); 0 until the first
 }
 
 type Sample struct {
@@ -69,6 +72,8 @@ type Sample struct {
 	PSICPU    float64              `json:"psiCpu"`
 	PSIIO     float64              `json:"psiIo"`
 	Load1     float64              `json:"load1"`
+	CPUTicks  uint64               `json:"cpuTicks,omitempty"` // all cores' time since boot (/proc/stat), a running count
+	CPUIdle   uint64               `json:"cpuIdle,omitempty"`  // the idle part of it (idle and iowait)
 	CPUs      int                  `json:"cpus"`
 	Disks     []DiskSample         `json:"disks"`
 	Apps      map[string]AppSample `json:"apps"`
@@ -150,6 +155,13 @@ func appSample(app string) AppSample {
 		a.Disk = d.Total
 	}
 	if cg := p["ControlGroup"]; cg != "" {
+		if b, err := os.ReadFile(filepath.Join("/sys/fs/cgroup", cg, "cpu.stat")); err == nil {
+			for _, l := range strings.Split(string(b), "\n") {
+				if v, ok := strings.CutPrefix(l, "throttled_usec "); ok {
+					a.Throttled, _ = strconv.ParseUint(strings.TrimSpace(v), 10, 64)
+				}
+			}
+		}
 		if b, err := os.ReadFile(filepath.Join("/sys/fs/cgroup", cg, "memory.events")); err == nil {
 			for _, l := range strings.Split(string(b), "\n") {
 				if v, ok := strings.CutPrefix(l, "oom_kill "); ok {
@@ -168,6 +180,7 @@ func sampleNow() Sample {
 	mi := readMeminfo()
 	s := Sample{T: time.Now().Unix(), MemTotal: mi["MemTotal"], MemAvail: mi["MemAvailable"], SwapTotal: mi["SwapTotal"], SwapFree: mi["SwapFree"],
 		PSIMem: psi("memory"), PSICPU: psi("cpu"), PSIIO: psi("io"), CPUs: numCPU(), Apps: map[string]AppSample{}}
+	s.CPUTicks, s.CPUIdle = readCPUTicks()
 	if b, err := os.ReadFile("/proc/loadavg"); err == nil {
 		if f := strings.Fields(string(b)); len(f) > 0 {
 			s.Load1, _ = strconv.ParseFloat(f[0], 64)
@@ -185,6 +198,65 @@ func sampleNow() Sample {
 }
 
 func numCPU() int { return runtime.NumCPU() }
+
+// readCPUTicks is all cores' time since boot and the idle part of it, from /proc/stat's first line.
+func readCPUTicks() (total, idle uint64) {
+	b, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return 0, 0
+	}
+	line, _, _ := strings.Cut(string(b), "\n")
+	f := strings.Fields(line)
+	if len(f) < 5 || f[0] != "cpu" {
+		return 0, 0
+	}
+	for i, v := range f[1:] {
+		n, _ := strconv.ParseUint(v, 10, 64)
+		if i == 7 { // steal and after: guest time is already counted in user
+			break
+		}
+		total += n
+		if i == 3 || i == 4 { // idle, iowait
+			idle += n
+		}
+	}
+	return total, idle
+}
+
+// cpuUsed is the share of all cores busy between two samples, if both have the counts.
+func cpuUsed(a, b Sample) (float64, bool) {
+	if a.CPUTicks == 0 || b.CPUTicks <= a.CPUTicks || b.CPUIdle < a.CPUIdle {
+		return 0, false
+	}
+	d := float64(b.CPUTicks - a.CPUTicks)
+	return math.Max(0, 1-float64(b.CPUIdle-a.CPUIdle)/d), true
+}
+
+// heldBack is, for each app, the share of the time between two samples its own CPU limit held it back.
+func heldBack(a, b Sample) map[string]float64 {
+	dt := float64(b.T - a.T)
+	out := map[string]float64{}
+	if dt < 60 {
+		return out
+	}
+	for app, y := range b.Apps {
+		if x, ok := a.Apps[app]; ok && y.Throttled > x.Throttled && x.Throttled > 0 {
+			out[app] = float64(y.Throttled-x.Throttled) / 1e6 / dt
+		}
+	}
+	return out
+}
+
+// capped says whether some app's own CPU limit held it back at least a tenth of the time between two samples:
+// the server's CPU waiting then is that app's, not a server short of cores.
+func capped(a, b Sample) bool {
+	for _, f := range heldBack(a, b) {
+		if f >= 0.1 {
+			return true
+		}
+	}
+	return false
+}
 
 // RunSampler takes a sample now and every 5 minutes, keeps 30 days of them, and tells you when the
 // headroom advice changes. Run inside the helper.
@@ -246,7 +318,7 @@ type ResourceStatus struct {
 	Name   string  `json:"name"`   // Memory, CPU, Disk
 	Status string  `json:"status"` // ok, watch, tight
 	Used   float64 `json:"used"`   // 0-1, now
-	Figure string  `json:"figure"` // "2.1 of 4 GB", "12% waiting", "31 of 80 GB"
+	Figure string  `json:"figure"` // "2.1 of 4 GB", "12% used", "31 of 80 GB"
 	Detail string  `json:"detail"`
 }
 
@@ -377,10 +449,22 @@ func analyse(all []Sample, now time.Time) HeadroomView {
 	}
 	v.Resources = append(v.Resources, mem)
 
-	// CPU
+	// CPU: the bar is how busy the cores are; the status is how often work waited for one. Waiting while an app
+	// was held back by its own CPU limit is that app's (its advice below), not a server short of cores.
 	cpu := ResourceStatus{Name: "CPU", Status: "ok", Used: last.PSICPU / 100, Figure: fmt.Sprintf("%.0f%% waiting", last.PSICPU)}
-	busy, veryBusy := 0, 0
-	for _, s := range day {
+	if n := len(all); n > 1 {
+		if u, ok := cpuUsed(all[n-2], last); ok {
+			cpu.Used, cpu.Figure = u, fmt.Sprintf("%.0f%% used, %.0f%% waiting", u*100, last.PSICPU)
+		}
+	}
+	busy, veryBusy, held := 0, 0, 0
+	for i, s := range day {
+		if i > 0 && capped(day[i-1], s) {
+			if s.PSICPU >= 10 {
+				held++
+			}
+			continue
+		}
 		if s.PSICPU >= 10 {
 			busy++
 		}
@@ -395,10 +479,14 @@ func analyse(all []Sample, now time.Time) HeadroomView {
 		case float64(busy)/float64(n) > 0.10:
 			cpu.Status = "watch"
 		}
+		cores := fmt.Sprintf("%d %s", last.CPUs, map[bool]string{true: "core", false: "cores"}[last.CPUs == 1])
 		hours := float64(busy) * sampleEvery.Hours()
-		cpu.Detail = fmt.Sprintf("Work waited for a core at least a tenth of the time for %s today, on %d %s.", plural(int(math.Round(hours)), "hour"), last.CPUs, map[bool]string{true: "core", false: "cores"}[last.CPUs == 1])
+		cpu.Detail = fmt.Sprintf("Work waited for a core at least a tenth of the time for %s today, on %s.", plural(int(math.Round(hours)), "hour"), cores)
 		if busy == 0 {
-			cpu.Detail = fmt.Sprintf("Work rarely waited for a core today, on %d %s.", last.CPUs, map[bool]string{true: "core", false: "cores"}[last.CPUs == 1])
+			cpu.Detail = fmt.Sprintf("Work rarely waited for a core today, on %s.", cores)
+		}
+		if held > 0 {
+			cpu.Detail += " Apps held back by their own CPU limits don't count here; they're listed below."
 		}
 		switch cpu.Status {
 		case "tight":
@@ -479,6 +567,34 @@ func analyse(all []Sample, now time.Time) HeadroomView {
 		} else if x.MemMax > 0 && float64(x.Mem)/float64(x.MemMax) > 0.9 {
 			v.Advice = append(v.Advice, Advice{Level: "watch", App: a, Title: a + " is near its memory limit",
 				Detail: fmt.Sprintf("Using %s of its %s. If it grows, it'll be stopped; raise the limit before then.", mib(x.Mem), mib(x.MemMax))})
+		}
+	}
+
+	// each app: held back by its own CPU limit, today or in the last hour (a runaway that just started)
+	if len(day) > 1 {
+		hour := since(day, now, time.Hour)
+		over := func(in []Sample, a string) float64 {
+			if len(in) < 2 {
+				return 0
+			}
+			x, y := in[0].Apps[a], in[len(in)-1].Apps[a]
+			dt := float64(in[len(in)-1].T - in[0].T)
+			if dt < 600 || y.Throttled <= x.Throttled || x.Throttled == 0 {
+				return 0
+			}
+			return float64(y.Throttled-x.Throttled) / 1e6 / dt
+		}
+		for _, a := range apps {
+			today, recent := over(day, a), over(hour, a)
+			if today < 0.1 && recent < 0.1 {
+				continue
+			}
+			detail := fmt.Sprintf("Its CPU limit held it back %.0f%% of the time today", today*100)
+			if recent >= 0.1 {
+				detail += fmt.Sprintf(", and %.0f%% in the last hour", recent*100)
+			}
+			v.Advice = append(v.Advice, Advice{Level: "watch", App: a, Title: a + " is held back by its CPU limit",
+				Detail: detail + ". That's its own limit, not the server: raise it if it should get more, or look at why it's that busy."})
 		}
 	}
 
@@ -591,7 +707,8 @@ func daysUntilFull(week []Sample, path string) float64 {
 	return (total - ys[len(ys)-1]) / slope / 86400
 }
 
-// series is what the dashboard draws: memory used, CPU waiting and disk used, as shares, averaged into at
+// series is what the dashboard draws: memory used, CPU used (all cores), CPU waiting (work that waited for a
+// core, apps held back by their own limits included) and disk used, as shares, averaged into at
 // most 200 points.
 func series(all []Sample, span time.Duration, now time.Time) ([]Series, int64) {
 	in := since(all, now, span)
@@ -601,9 +718,9 @@ func series(all []Sample, span time.Duration, now time.Time) ([]Series, int64) {
 	buckets := int(math.Min(200, float64(len(in))))
 	step := span.Seconds() / float64(buckets)
 	start := float64(now.Add(-span).Unix())
-	type acc struct{ n, mem, cpu, disk float64 }
+	type acc struct{ n, mem, cpu, cpuN, wait, disk float64 }
 	acs := make([]acc, buckets)
-	for _, s := range in {
+	for j, s := range in {
 		i := int((float64(s.T) - start) / step)
 		if i < 0 || i >= buckets {
 			continue
@@ -613,24 +730,32 @@ func series(all []Sample, span time.Duration, now time.Time) ([]Series, int64) {
 		if s.MemTotal > 0 {
 			a.mem += float64(s.MemTotal-s.MemAvail) / float64(s.MemTotal) * 100
 		}
-		a.cpu += s.PSICPU
+		a.wait += s.PSICPU
+		if j > 0 {
+			if u, ok := cpuUsed(in[j-1], s); ok {
+				a.cpu += u * 100
+				a.cpuN++
+			}
+		}
 		if len(s.Disks) > 0 && s.Disks[0].Total > 0 {
 			a.disk += float64(s.Disks[0].Total-s.Disks[0].Free) / float64(s.Disks[0].Total) * 100
 		}
 	}
-	mk := func(name string, pick func(acc) float64) Series {
+	mk := func(name string, pick func(acc) float64, count func(acc) float64) Series {
 		sr := Series{Name: name, Unit: "%", Max: 100, Points: []Point{}}
 		for i, a := range acs {
-			if a.n > 0 {
-				sr.Points = append(sr.Points, Point{T: int64(start + (float64(i)+0.5)*step), V: math.Round(pick(a)/a.n*10) / 10})
+			if n := count(a); n > 0 {
+				sr.Points = append(sr.Points, Point{T: int64(start + (float64(i)+0.5)*step), V: math.Round(pick(a)/n*10) / 10})
 			}
 		}
 		return sr
 	}
+	all1 := func(a acc) float64 { return a.n }
 	return []Series{
-		mk("Memory used", func(a acc) float64 { return a.mem }),
-		mk("CPU waiting", func(a acc) float64 { return a.cpu }),
-		mk("Disk used", func(a acc) float64 { return a.disk }),
+		mk("Memory used", func(a acc) float64 { return a.mem }, all1),
+		mk("CPU used", func(a acc) float64 { return a.cpu }, func(a acc) float64 { return a.cpuN }),
+		mk("CPU waiting", func(a acc) float64 { return a.wait }, all1),
+		mk("Disk used", func(a acc) float64 { return a.disk }, all1),
 	}, in[0].T
 }
 

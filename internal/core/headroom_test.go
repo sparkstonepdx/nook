@@ -56,6 +56,37 @@ func TestHeadroomCPU(t *testing.T) {
 	}
 }
 
+// An app pinned at its own 50% CPU limit on a 2-core server: the server's CPU waiting reads high, but the
+// cores are a quarter used. That's the app's limit (its own advice), not "Add CPU".
+func TestHeadroomCPUHeldByLimit(t *testing.T) {
+	now := time.Now()
+	v := analyse(day(now, func(i int, s *Sample) {
+		s.PSICPU = 89
+		s.CPUTicks, s.CPUIdle = uint64(1000+i*60000), uint64(1000+i*45000) // 25% of all cores busy
+		s.Apps["relay"] = AppSample{Throttled: uint64(1 + i*150_000_000)}  // held back half of each 5 minutes
+		s.Apps["blog"] = AppSample{}
+	}), now)
+	cpu := v.Resources[1]
+	if cpu.Status != "ok" || cpu.Figure != "25% used, 89% waiting" || !strings.Contains(cpu.Detail, "held back by their own CPU limits") {
+		t.Fatalf("%+v", cpu)
+	}
+	if len(v.Advice) != 1 || v.Advice[0].App != "relay" || v.Advice[0].Title != "relay is held back by its CPU limit" ||
+		!strings.Contains(v.Advice[0].Detail, "50% of the time today, and 50% in the last hour") {
+		t.Fatalf("%+v", v.Advice)
+	}
+	// one that started running away half an hour ago is named already
+	v = analyse(day(now, func(i int, s *Sample) {
+		s.Apps["relay"] = AppSample{Throttled: uint64(1 + max(0, i-281)*270_000_000)}
+	}), now)
+	if len(v.Advice) != 1 || !strings.Contains(v.Advice[0].Detail, "in the last hour") {
+		t.Fatalf("recent: %+v", v.Advice)
+	}
+	sr, _ := series(day(now, func(i int, s *Sample) { s.CPUTicks, s.CPUIdle = uint64(1000+i*60000), uint64(1000+i*45000) }), 24*time.Hour, now)
+	if sr[1].Name != "CPU used" || len(sr[1].Points) == 0 || sr[1].Points[len(sr[1].Points)-1].V != 25 {
+		t.Fatalf("%+v", sr[1])
+	}
+}
+
 func TestHeadroomDiskFilling(t *testing.T) {
 	now := time.Now()
 	// 7 days, losing 2 GB a day from 20 GB free: full in about 10 days
@@ -93,7 +124,7 @@ func TestHeadroomAppLimit(t *testing.T) {
 func TestHeadroomSeries(t *testing.T) {
 	now := time.Now()
 	sr, since := series(day(now, func(i int, s *Sample) { s.PSICPU = float64(i % 10) }), 24*time.Hour, now)
-	if len(sr) != 3 || len(sr[0].Points) == 0 || len(sr[0].Points) > 200 || since == 0 || sr[0].Points[0].V != 50 {
+	if len(sr) != 4 || len(sr[0].Points) == 0 || len(sr[0].Points) > 200 || since == 0 || sr[0].Points[0].V != 50 {
 		t.Fatalf("%d %d %v", len(sr), len(sr[0].Points), sr[0].Points[:1])
 	}
 }
