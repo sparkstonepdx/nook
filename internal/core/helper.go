@@ -212,20 +212,18 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		if err != nil {
 			return data(nil, err)
 		}
-		vars := []map[string]string{}
+		view := EnvView{Vars: []EnvVar{}, Running: RunningSites(p["app"]), Affected: sitesUsing(p["app"], scope), Scope: scope.String(), Scopes: EnvScopes(p["app"]), Sites: SiteNames(p["app"])}
 		for _, k := range v.Keys() {
 			val, _ := v.Get(k)
-			vars = append(vars, map[string]string{"key": k, "value": val})
+			view.Vars = append(view.Vars, EnvVar{Key: k, Value: val})
 		}
-		running := []string{}
-		for _, s := range RunningSites(p["app"]) {
-			running = append(running, s)
+		if view.Running == nil {
+			view.Running = []string{}
 		}
-		affected := sitesUsing(p["app"], scope)
-		if affected == nil {
-			affected = []string{}
+		if view.Affected == nil {
+			view.Affected = []string{}
 		}
-		return data(map[string]any{"vars": vars, "running": running, "affected": affected, "scope": scope.String(), "scopes": EnvScopes(p["app"]), "sites": SiteNames(p["app"])}, nil)
+		return data(view, nil)
 	case "envApply":
 		scope, err := ParseScope(p["scope"])
 		if err != nil {
@@ -263,7 +261,7 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		})
 	case "notFoundGet":
 		html, custom, err := notfound.Read()
-		return data(map[string]any{"html": html, "custom": custom, "max": notfound.Max}, err)
+		return data(NotFoundPage{HTML: html, Custom: custom, Max: notfound.Max}, err)
 	case "notFoundSet":
 		what := "write " + filepath.Join(notfound.Dir, "404.html")
 		if strings.TrimSpace(p["html"]) == "" {
@@ -298,7 +296,7 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		if _, err := LookupApp(p["app"]); err != nil {
 			return data(nil, err)
 		}
-		return data(map[string]any{"text": InstructionsNoToken(p["app"], p["site"]), "repo": AppRepo(p["app"]), "sites": SiteNames(p["app"])}, nil)
+		return data(InstructionsView{Text: InstructionsNoToken(p["app"], p["site"]), Repo: AppRepo(p["app"]), Sites: SiteNames(p["app"])}, nil)
 	case "setLogin":
 		on := p["on"] == "true"
 		return command("nook-admin login "+p["app"]+" "+map[bool]string{true: "on", false: "off"}[on], func(h *Host) error { return h.SetLogin(p["app"], on) })
@@ -317,12 +315,12 @@ func Dispatch(req *rpc.Request) rpc.Response {
 			return data(nil, fmt.Errorf("repo must look like owner/name"))
 		}
 		setAppRepo(p["app"], p["repo"])
-		return data(map[string]any{}, nil)
+		return data(struct{}{}, nil)
 	case "store":
 		return data(StoreOverview(p["refresh"] == "1"), nil)
 	case "storeImage":
 		t, b, err := StoreImage(p["catalog"], p["sha"])
-		return data(map[string]any{"type": t, "data": b}, err)
+		return data(StoreImageData{Type: t, Data: b}, err)
 	case "certs":
 		return data(Certs(), nil)
 	case "directory":
@@ -351,7 +349,7 @@ func Dispatch(req *rpc.Request) rpc.Response {
 	case "backupSetup":
 		var out bytes.Buffer
 		pw, err := New(&out).SetBackup(BackupSetup{Repo: p["repo"], KeyID: p["key"], Secret: req.Set["secret"], Time: p["time"], Keep: p["keep"], Password: req.Set["password"]})
-		return data(map[string]any{"password": pw, "out": out.String()}, err)
+		return data(BackupSetupDone{Password: pw, Out: out.String()}, err)
 	case "backupRun":
 		if !LoadBackupConfig().Configured() {
 			return data(nil, errors.New("backups aren't set up yet"))
@@ -365,10 +363,10 @@ func Dispatch(req *rpc.Request) rpc.Response {
 				log.Printf("backup: %v", err)
 			}
 		}()
-		return data(map[string]any{"started": true}, nil)
+		return data(Started{Started: true}, nil)
 	case "backupSnapshots":
 		s, err := BackupSnapshots(p["app"], p["from"])
-		return data(map[string]any{"snapshots": s}, err)
+		return data(Snapshots{Snapshots: s}, err)
 	case "backupRestore":
 		return command("nook-admin backup restore "+p["app"]+" "+cmp.Or(p["snapshot"], "latest"), func(h *Host) error { return h.BackupRestoreApp(p["app"], p["snapshot"]) })
 	case "backupSkip":
@@ -378,7 +376,7 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		return data(GetLinks(), nil)
 	case "linkCode":
 		code, err := h.LinkCode(cmp.Or(p["kind"], LinkSame), p["role"])
-		return data(map[string]any{"code": code}, err)
+		return data(LinkCodeMade{Code: code}, err)
 	case "linkJoin":
 		return command("nook-admin link join CODE", func(h *Host) error { _, err := h.LinkJoin(req.Secret, p["entity"]); return err })
 	case "linkSign":
@@ -391,7 +389,7 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		}
 		return data(l, nil)
 	case "linkAudit":
-		return data(map[string]any{"entries": LinkAudit(50, p["all"] == "true")}, nil)
+		return data(AuditEntries{Entries: LinkAudit(50, p["all"] == "true")}, nil)
 	case "linkRemove":
 		return command("nook-admin link remove "+p["id"], func(h *Host) error { return h.LinkRemove(p["id"], p["tell"] != "false") })
 	case "linkHello":
@@ -410,13 +408,13 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		return rpc.Response{OK: true, Data: b}
 	case "ownDNSKick":
 		KickOwnDNS()
-		return data(map[string]any{}, nil)
+		return data(struct{}{}, nil)
 	case "ownDNS":
 		return data(map[string]any{"on": OwnDNSOn(), "names": OwnDNSStatus()}, nil)
 	case "ownDNSSet":
 		return command("nook-admin own-dns "+map[bool]string{true: "on", false: "off"}[p["on"] == "true"], func(h *Host) error { return h.SetOwnDNS(p["on"] == "true") })
 	case "linkCA":
-		return data(map[string]any{"ca": LinkCA()}, nil)
+		return data(LinkCAView{CA: LinkCA()}, nil)
 	case "linkUpdate":
 		l, err := LinkUpdate(linkSigned(req))
 		if err != nil {
@@ -442,7 +440,7 @@ func Dispatch(req *rpc.Request) rpc.Response {
 	case "appMoveOut":
 		var out bytes.Buffer
 		b, err := New(&out).AppMoveOut(p["app"])
-		return data(map[string]any{"bundle": b, "out": out.String()}, err)
+		return data(AppMovedOut{Bundle: b, Out: out.String()}, err)
 	case "appMoveIn":
 		var b AppBundle
 		if err := json.Unmarshal([]byte(req.Set["bundle"]), &b); err != nil {
@@ -453,9 +451,9 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		if err != nil && tok == "" {
 			return data(nil, fmt.Errorf("%v\n%s", err, out.String()))
 		}
-		r := map[string]any{"token": tok, "out": out.String()}
+		r := AppMovedIn{Token: tok, Out: out.String()}
 		if err != nil {
-			r["warning"] = err.Error()
+			r.Warning = err.Error()
 		}
 		return data(r, nil)
 	case "appMoveBack":
@@ -463,20 +461,20 @@ func Dispatch(req *rpc.Request) rpc.Response {
 	case "serverScan":
 		port, _ := strconv.Atoi(p["port"])
 		keys, err := ScanHostKeys(SetupTarget{Host: p["host"], Port: port, User: p["user"]})
-		return data(map[string]any{"keys": keys}, err)
+		return data(HostKeys{Keys: keys}, err)
 	case "serverSetup":
 		port, _ := strconv.Atoi(p["port"])
 		err := New(io.Discard).SetupServer(SetupTarget{Host: p["host"], Port: port, User: p["user"]}, p["fingerprint"],
 			SetupLogin{Password: req.Set["password"], Key: req.Set["key"]}, SetupSSH{PublicKey: p["publicKey"], NoPassword: p["noPassword"] == "true", KeepKey: p["keepKey"] == "true"},
 			SetupThen{Move: p["move"] == "true", Address: p["address"], DNS: p["dns"] == "true", Link: p["link"] == "true", Own: p["own"] == "true"})
-		return data(map[string]any{"started": err == nil}, err)
+		return data(Started{Started: err == nil}, err)
 	case "serverSetupInfo":
 		d := config.LoadDashboard().Host
-		return data(map[string]any{"dashboard": d, "cloudflare": CloudflareSees(d)}, nil)
+		return data(SetupInfo{Dashboard: d, Cloudflare: CloudflareSees(d)}, nil)
 	case "serverSetupStatus":
-		return data(map[string]any{"job": ServerSetupStatus()}, nil)
+		return data(SetupStatus{Job: ServerSetupStatus()}, nil)
 	case "storeJobs":
-		return data(map[string]any{"jobs": StoreJobs()}, nil)
+		return data(StoreJobList{Jobs: StoreJobs()}, nil)
 	case "storeInstall":
 		from := ""
 		if p["catalog"] != "" && p["catalog"] != OfficialCatalog {
@@ -490,19 +488,19 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		if err != nil {
 			return data(nil, err)
 		}
-		return data(map[string]any{"id": s.ID, "name": s.Name, "fingerprint": update.KeyFingerprint(s.Key)}, nil)
+		return data(CatalogAdded{ID: s.ID, Name: s.Name, Fingerprint: update.KeyFingerprint(s.Key)}, nil)
 	case "catalogRemove":
 		if err := RemoveCatalog(p["id"]); err != nil {
 			return data(nil, err)
 		}
-		return data(map[string]any{}, nil)
+		return data(struct{}{}, nil)
 	case "storeUpdate":
 		return command("nook-admin store update "+p["app"], func(h *Host) error { return h.StoreUpdate(p["app"], p["force"] == "true") })
 	case "storePolicy":
 		if err := StoreSetPolicy(p["app"], p["policy"]); err != nil {
 			return data(nil, err)
 		}
-		return data(map[string]any{}, nil)
+		return data(struct{}{}, nil)
 	case "services":
 		return data(ServicesOverview(), nil)
 	case "bind":
@@ -513,7 +511,7 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		if err := StartMigrate(p["app"], p["interface"], p["provider"]); err != nil {
 			return data(nil, err)
 		}
-		return data(map[string]any{"started": true}, nil)
+		return data(Started{Started: true}, nil)
 	case "unbind":
 		return command("nook-admin unbind "+p["app"]+" "+p["interface"], func(h *Host) error { return h.Unbind(p["app"], p["interface"]) })
 	case "tokenApp":
@@ -533,20 +531,20 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		if _, err := LookupApp(p["app"]); err != nil {
 			return data(nil, err)
 		}
-		return data(map[string]any{"tokens": TokenList(p["app"]), "base": DeployBase(config.Load())}, nil)
+		return data(TokenListView{Tokens: TokenList(p["app"]), Base: DeployBase(config.Load())}, nil)
 	case "tokenCreate":
 		tok, info, err := TokenCreate(p["app"], p["label"])
 		if err != nil {
 			return data(nil, err)
 		}
 		log.Printf("%s: created deploy token %s for %s", req.By, info.ID, p["app"])
-		return data(map[string]any{"token": tok, "info": info}, nil)
+		return data(TokenMade{Token: tok, Info: info}, nil)
 	case "tokenRevoke":
 		if err := TokenRevoke(p["app"], p["id"]); err != nil {
 			return data(nil, err)
 		}
 		log.Printf("%s: revoked deploy token %s of %s", req.By, p["id"], p["app"])
-		return data(map[string]any{}, nil)
+		return data(struct{}{}, nil)
 	case "systemStatus":
 		return data(ReadSystemStatus(), nil)
 	case "systemCheck":
