@@ -1,5 +1,16 @@
 # nook
 
+## 1.57.0
+
+### Minor Changes
+
+- 61f6052: Allow a domain sets it up through Cloudflare when a token saved on the server can see the domain's zone: a wildcard certificate for a domain or its subdomains, and A records pointing at the server (DNS only, never replacing a record already there). On by default; `nook-admin grant add --no-cloudflare` or the switch in the sheet leaves it to you.
+
+### Patch Changes
+
+- 61f6052: The limits sheet no longer puts the current memory and CPU limits back over what's being typed every few seconds.
+- 61f6052: A linked server whose signature doesn't check out (usually the two servers on different nook versions) is no longer throttled by the other one, and the error says to update the older one. Updating another server from this dashboard now says when the update was refused instead of "Installed. Waiting…".
+
 ## 1.56.3
 
 ### Patch Changes
