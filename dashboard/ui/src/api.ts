@@ -18,6 +18,15 @@ export async function loadSession() {
   } catch { setUser(null); }
 }
 
+// When a login worked but the browser didn't keep its cookie, why, and the way in that does work. Safari keeps no
+// Secure cookie from a page whose certificate it doesn't trust, which is this dashboard at its IP address.
+export function unkeptLogin(): string {
+  const ip = /^[0-9.]+$/.test(location.hostname) || location.hostname.includes(":");
+  return ip
+    ? "Your login works, but this browser won't keep a login on a certificate it doesn't trust, and this dashboard at its IP address has a self-signed one. If it's linked, run it from your other server's dashboard (the server picker at the top). Or give it an address on its Domains page from there: its dashboard gets a real certificate and logins stick."
+    : `Your login works, but this browser didn't keep it. Check that it allows cookies for ${location.hostname}.`;
+}
+
 // Which server the dashboard is acting on: "" for this one, or a linked server's id. Every request carries it
 // (X-Nook-Server) and this server passes it on. It lasts for the tab; switching reloads, so nothing cached for
 // one server shows for another.

@@ -1,6 +1,6 @@
 import { Show, createResource, createSignal } from "solid-js";
 import { useNavigate, useSearchParams } from "@solidjs/router";
-import { api, loadSession } from "../api";
+import { api, loadSession, unkeptLogin, user } from "../api";
 import { ErrorAlert, Field, Logo } from "../components";
 
 export default function Invite() {
@@ -10,13 +10,16 @@ export default function Invite() {
   const [check] = createResource(token, (t) => api<{ valid: boolean }>(`/api/invite?t=${encodeURIComponent(t)}`));
   const [error, setError] = createSignal("");
   const [busy, setBusy] = createSignal(false);
+  const [made, setMade] = createSignal("");
   const submit = async (e: SubmitEvent) => {
     e.preventDefault();
     const f = new FormData(e.currentTarget as HTMLFormElement);
     setBusy(true); setError("");
     try {
-      await api<{ user: string }>("/api/invite", { token: token(), user: f.get("user"), password: f.get("password"), password2: f.get("password2") });
-      await loadSession(); navigate("/", { replace: true });
+      const r = await api<{ user: string }>("/api/invite", { token: token(), user: f.get("user"), password: f.get("password"), password2: f.get("password2") });
+      await loadSession();
+      if (!user()) { setMade(r.user); return; } // the invite is used: don't leave its form up, or bounce to a login that won't stick
+      navigate("/", { replace: true });
     } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
   };
   return (
@@ -24,7 +27,12 @@ export default function Invite() {
       <p class="brand"><Logo /></p>
       <div class="card">
       <h1>Create your login</h1>
-      <Show when={!check.loading}>
+      <Show when={made()}>
+        <p><strong>{made()}</strong> is made.</p>
+        <p class="hint">{unkeptLogin()}</p>
+        <a class="btn btn-secondary" href="/login">Log in anyway</a>
+      </Show>
+      <Show when={!check.loading && !made()}>
         <Show when={check()?.valid} fallback={<p>This invite was already used or has expired. Ask an admin for a new one, or run <code>app invite</code> on the server.</p>}>
           <form onSubmit={submit}>
             <ErrorAlert error={error()} />
