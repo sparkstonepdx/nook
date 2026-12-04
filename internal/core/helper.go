@@ -247,7 +247,16 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		if p["op"] == "remove" {
 			verb = "rm"
 		}
-		return command("nook-admin grant "+verb+" "+g.String(), func(h *Host) error { return h.Grant(verb == "add", g) })
+		cf := verb == "add" && p["cloudflare"] != "false" && HasCloudflareToken()
+		return command("nook-admin grant "+verb+" "+g.String()+map[bool]string{true: " --no-cloudflare"}[verb == "add" && p["cloudflare"] == "false"], func(h *Host) error {
+			if err := h.Grant(verb == "add", g); err != nil {
+				return err
+			}
+			if cf {
+				h.GrantThroughCloudflare(g)
+			}
+			return nil
+		})
 	case "setDefaultDomain":
 		return command("nook-admin default-domain "+p["domain"], func(h *Host) error { return h.SetDefaultDomain(p["domain"]) })
 	case "setDashboardHost":
