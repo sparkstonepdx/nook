@@ -13,6 +13,14 @@ type Domains = {
 type DNSChange = { type: string; name: string; value: string; action: "ok" | "add" | "replace"; old?: string[] };
 type DNSPlan = { domain: string; app: string; zone: string; changes: DNSChange[] };
 
+// what allowing a domain sets up through Cloudflare, by kind (core.GrantThroughCloudflare)
+const cloudflareSetup: Record<string, string> = {
+  domain: "A wildcard certificate, and the domain and its subdomains pointing here.",
+  sub: "A wildcard certificate, and its subdomains pointing here.",
+  host: "The hostname pointing here.",
+  "port-host": "The hostname pointing here.",
+};
+
 const kindLabel: Record<string, string> = { domain: "the domain and its subdomains", sub: "subdomains only", host: "this hostname", "port-domain": "public ports for the domain, no website", "port-host": "public ports at this hostname, no website" };
 
 export default function DomainsPage() {
@@ -147,6 +155,7 @@ export default function DomainsPage() {
             const f = Object.fromEntries(new FormData(e.currentTarget));
             setAllowing(false);
             if (f.ports) f.ports = String(f.ports).replace(/[\s,]+/g, ",").replace(/^,|,$/g, "");
+            if (d().cloudflare) f.cloudflare = f.cloudflare ? "true" : "false";
             after(runCmd(`Allowed ${grantLabel(String(f.kind), String(f.name))} for ${f.app}`, "/api/grants", { ...f, op: "add" }));
           }}>
             <Field label="App"><select class="select" name="app" required><For each={d().apps}>{(a) => <option>{a}</option>}</For></select></Field>
@@ -160,6 +169,12 @@ export default function DomainsPage() {
               </select>
             </Field>
             <Field label={kind() === "host" || kind() === "port-host" ? "Hostname" : "Domain"}><input class="input" name="name" required placeholder={kind() === "host" ? "blog.client.com" : kind() === "port-host" ? "mail.client.com" : "client.com"} /></Field>
+            <Show when={d().cloudflare && kind() !== "port-domain"}>
+              <label class="switch-row">
+                <input type="checkbox" role="switch" name="cloudflare" checked />
+                <span><span>Set it up through Cloudflare</span><small>{cloudflareSetup[kind()]} DNS only, with the token saved here, if it can see the domain's zone. A record already there is never replaced.</small></span>
+              </label>
+            </Show>
             <Show when={kind() === "port-domain" || kind() === "port-host"}>
               <Field label="Ports" hint="The ports it listens on itself, not through Caddy. A port belongs to one app."><input class="input mono" name="ports" required inputmode="numeric" placeholder="25, 465, 587, 993" /></Field>
               <p class="hint">{kind() === "port-domain"
