@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sparkstonepdx/nook/internal/rpc"
+	"github.com/sparkstonepdx/nook/internal/token"
 	"io"
 	"net"
 	"net/http"
@@ -690,7 +691,7 @@ func setupOwn(j *SetupJob) error {
 	}
 	// call asks the new server over the link; lost is a connection lost on the way (not an answer)
 	call := func(req rpc.Request) (r rpc.Response, lost error) {
-		req.By, req.Nonce = "setup", newNonce()
+		req.By, req.Nonce = "setup", token.Nonce()
 		b, _ := json.Marshal(req)
 		out, err := LinkSend(j.linkID, "POST", "/api/v1/link/rpc", b)
 		if err != nil {
@@ -745,8 +746,11 @@ func setupOwn(j *SetupJob) error {
 				if has {
 					break
 				}
-				if err == nil || time.Now().After(deadline) { // it answers without the plugin, or not at all
-					return fmt.Errorf("%s: its Caddy doesn't have Cloudflare after the restart (%v); add it on its Domains page, then the wildcard there", what, orNil(err))
+				if err == nil { // it answers, without the plugin
+					return fmt.Errorf("%s: its Caddy came back without Cloudflare; add it on its Domains page, then the wildcard there", what)
+				}
+				if time.Now().After(deadline) {
+					return fmt.Errorf("%s: it didn't answer again within %s (%v)", what, ownPluginWait, err)
 				}
 				time.Sleep(linkEvery)
 			}
@@ -760,13 +764,6 @@ func setupOwn(j *SetupJob) error {
 
 // ownPluginWait is how long setup waits for the new server's Caddy to come back with the Cloudflare plugin.
 var ownPluginWait = 10 * time.Minute
-
-func orNil(err error) any {
-	if err == nil {
-		return "it answered"
-	}
-	return err
-}
 
 // ---- ssh ----
 

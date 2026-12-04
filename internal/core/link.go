@@ -30,6 +30,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"github.com/sparkstonepdx/nook/internal/token"
 	"github.com/sparkstonepdx/nook/internal/ws"
 	"io"
 	"log"
@@ -474,13 +475,6 @@ func linkMessage(from, to, method, path, ts string, body []byte, nonce string) [
 	return []byte(strings.Join(parts, "\n"))
 }
 
-// newNonce is 16 random bytes, base64url.
-func newNonce() string {
-	b := make([]byte, 16)
-	rand.Read(b)
-	return base64.RawURLEncoding.EncodeToString(b)
-}
-
 // LinkSend sends a signed request to a linked server and returns its answer's body.
 func LinkSend(id, method, path string, body []byte) (json.RawMessage, error) {
 	l, ok := FindLink(id)
@@ -727,7 +721,7 @@ func LinkSign(id, method, path string) (LinkSignedHeaders, error) {
 	if err != nil {
 		return LinkSignedHeaders{}, err
 	}
-	ts, nonce := strconv.FormatInt(time.Now().Unix(), 10), newNonce()
+	ts, nonce := strconv.FormatInt(time.Now().Unix(), 10), token.Nonce()
 	sig := ed25519.Sign(k, linkMessage(serverID(), l.ID, method, path, ts, nil, nonce))
 	return LinkSignedHeaders{URL: linkBase(l.Name) + path, CA: l.CA, Headers: map[string]string{
 		"Nook-Link": serverID(), "Nook-Time": ts, "Nook-Nonce": nonce, "Nook-Signature": base64.StdEncoding.EncodeToString(sig),

@@ -23,6 +23,12 @@ import (
 	"github.com/sparkstonepdx/nook/internal/rpc"
 )
 
+// OwnDNSView is what the Domains page shows: whether it's on, and each name's state.
+type OwnDNSView struct {
+	On    bool         `json:"on"`
+	Names []OwnDNSName `json:"names"`
+}
+
 // OwnDNSName is one name's state: added, already here, or why not.
 type OwnDNSName struct {
 	Name   string `json:"name"`
