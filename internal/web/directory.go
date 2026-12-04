@@ -436,10 +436,7 @@ func saveIcon(u string) string {
 	os.MkdirAll(iconDir, 0o755)
 	p := filepath.Join(iconDir, name)
 	if _, err := os.Stat(p); err != nil {
-		tmp := p + ".tmp"
-		if os.WriteFile(tmp, b, 0o644) == nil {
-			os.Rename(tmp, p)
-		}
+		config.WriteAtomic(p, b, 0o644)
 	}
 	return name
 }
@@ -530,9 +527,7 @@ func (s *Server) storeIcon(ref string) string {
 	}
 	name := sum[:32] + "." + ext
 	os.MkdirAll(iconDir, 0o755)
-	if os.WriteFile(filepath.Join(iconDir, name+".tmp"), img.Data, 0o644) == nil {
-		os.Rename(filepath.Join(iconDir, name+".tmp"), filepath.Join(iconDir, name))
-	}
+	config.WriteAtomic(filepath.Join(iconDir, name), img.Data, 0o644)
 	return name
 }
 

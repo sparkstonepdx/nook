@@ -149,7 +149,8 @@ func (h *Host) OwnDNS() {
 		}
 	}
 	if changed {
-		saveOwnDNS(st)
+		b, _ := json.MarshalIndent(st, "", "  ")
+		config.WriteAtomic(ownDNSFile(), b, 0o600)
 	}
 }
 
@@ -212,9 +213,4 @@ func loadOwnDNS() ownDNSState {
 		st.Names = map[string]OwnDNSName{}
 	}
 	return st
-}
-
-func saveOwnDNS(st ownDNSState) {
-	b, _ := json.MarshalIndent(st, "", "  ")
-	config.WriteAtomic(ownDNSFile(), b, 0o600)
 }
