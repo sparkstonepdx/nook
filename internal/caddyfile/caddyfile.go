@@ -29,6 +29,10 @@ type Site struct {
 	// Open (nook.json "open") are paths that skip the token check, for callers that can't hold a token, like
 	// browsers. Checked when nook.json is read: /, letters, digits, . _ ~ - and a trailing *.
 	Open []string
+	// OwnTokens (nook.json "ownTokens") lets a request whose Authorization isn't one of nook's tokens through to
+	// the app with it, for the app to check: nook's answer carries it back as X-Nook-Pass, which Caddy puts in
+	// Authorization (empty when it was nook's own token, which never reaches the app).
+	OwnTokens bool
 	// Rules are the static site's _redirects, in order.
 	Rules []redirects.Rule
 	// Login, the app's name, puts the site behind nook's own login (the app's login switch on the dashboard):
@@ -63,9 +67,9 @@ func Render(source string, sites []Site, redirects [][2]string, ownCert func(hos
 			login(&b, s, tlsLine(s.Host, ownCert))
 		} else if s.Port > 0 && s.TokenAuth && len(s.Open) > 0 {
 			fmt.Fprintf(&b, "%s {\n%s\t@nook_open path %s\n\thandle @nook_open {\n\t\troute {\n\t\t\trequest_header -X-Nook-App\n\t\t\treverse_proxy 127.0.0.1:%d {\n\t\t\t\theader_up -Authorization\n%s\t\t\t}\n\t\t}\n\t}\n\thandle {\n%s\t}\n}\n",
-				s.Host, tlsLine(s.Host, ownCert), strings.Join(s.Open, " "), s.Port, proxyOpts(4), indent(fmt.Sprintf(tokenAuth, TokenCheck, s.Port, proxyOpts(3))))
+				s.Host, tlsLine(s.Host, ownCert), strings.Join(s.Open, " "), s.Port, proxyOpts(4), indent(tokenAuth(s, proxyOpts(3))))
 		} else if s.Port > 0 && s.TokenAuth {
-			fmt.Fprintf(&b, "%s {\n%s"+tokenAuth+"}\n", s.Host, tlsLine(s.Host, ownCert), TokenCheck, s.Port, proxyOpts(3))
+			fmt.Fprintf(&b, "%s {\n%s%s}\n", s.Host, tlsLine(s.Host, ownCert), tokenAuth(s, proxyOpts(3)))
 		} else if s.Port > 0 && StreamCloseDelay != "" {
 			fmt.Fprintf(&b, "%s {\n%s\treverse_proxy 127.0.0.1:%d {\n%s\t}\n}\n", s.Host, tlsLine(s.Host, ownCert), s.Port, proxyOpts(2))
 		} else if s.Port > 0 {
@@ -110,18 +114,16 @@ func withoutSiteLines(s string) string {
 var TokenCheck = "unix/" + config.WebSocket
 
 // tokenAuth runs in order (a route): a client's own X-Nook-App is dropped, nook-web checks the Bearer or Basic
-// token and answers 204 with X-Nook-App or 401, and the app gets the request without the token.
-const tokenAuth = `	route {
-		request_header -X-Nook-App
-		forward_auth %s {
-			uri /api/v1/token-check
-			copy_headers X-Nook-App
-		}
-		reverse_proxy 127.0.0.1:%d {
-			header_up -Authorization
-%s		}
+// token and answers 204 with X-Nook-App or 401, and the app gets the request without the token. With OwnTokens,
+// a token that isn't nook's comes back in X-Nook-Pass and goes on as Authorization.
+func tokenAuth(s Site, opts string) string {
+	uri, copy, strip := "/api/v1/token-check", "X-Nook-App", "\t\t\theader_up -Authorization\n"
+	if s.OwnTokens {
+		uri, copy, strip = uri+"?own=1", copy+" X-Nook-Pass>Authorization", ""
 	}
-`
+	return fmt.Sprintf("\troute {\n\t\trequest_header -X-Nook-App\n\t\tforward_auth %s {\n\t\t\turi %s\n\t\t\tcopy_headers %s\n\t\t}\n\t\treverse_proxy 127.0.0.1:%d {\n%s%s\t\t}\n\t}\n",
+		TokenCheck, uri, copy, s.Port, strip, opts)
+}
 
 func indent(s string) string {
 	return "\t" + strings.ReplaceAll(strings.TrimSuffix(s, "\n"), "\n", "\n\t") + "\n"
@@ -200,19 +202,28 @@ func login(b *strings.Builder, s Site, tls string) {
 	fmt.Fprintf(b, "\thandle /.nook/* {\n\t\treverse_proxy %s {\n\t\t\theader_up X-Nook-Dash %s\n\t\t}\n\t}\n", TokenCheck, s.Dashboard)
 	body := staticBody(s)
 	if s.Port > 0 {
-		body = fmt.Sprintf("\treverse_proxy 127.0.0.1:%d {\n\t\theader_up -X-Nook-Card\n", s.Port)
-		if s.TokenAuth {
-			body += "\t\theader_up -Authorization\n"
+		proxy := func(strip bool) string {
+			p := fmt.Sprintf("\treverse_proxy 127.0.0.1:%d {\n\t\theader_up -X-Nook-Card\n", s.Port)
+			if strip {
+				p += "\t\theader_up -Authorization\n"
+			}
+			return p + proxyOpts(2) + "\t}\n"
 		}
-		body += proxyOpts(2) + "\t}\n"
+		// past the check, a token the app checks itself is in Authorization already (from X-Nook-Pass, empty
+		// when it was nook's); open paths skip the check, so a token there never goes on
+		body = proxy(s.TokenAuth && !s.OwnTokens)
 		if len(s.Open) > 0 {
 			fmt.Fprintf(b, "\t@nook_open path %s\n\thandle @nook_open {\n\t\troute {\n\t\t\trequest_header -X-Nook-App\n\t\t\trequest_header -X-Nook-User\n%s\t\t}\n\t}\n",
-				strings.Join(s.Open, " "), indent(indent(body)))
+				strings.Join(s.Open, " "), indent(indent(proxy(s.TokenAuth))))
 		}
 	}
+	own, pass := "", ""
+	if s.OwnTokens {
+		own, pass = "&own=1", " X-Nook-Pass>Authorization"
+	}
 	fmt.Fprintf(b, "\thandle {\n\t\troute {\n\t\t\trequest_header -X-Nook-App\n\t\t\trequest_header -X-Nook-User\n"+
-		"\t\t\tforward_auth %s {\n\t\t\t\turi /api/v1/login-check?app=%s&host=%s&dash=%s\n\t\t\t\tcopy_headers X-Nook-App X-Nook-User\n\t\t\t}\n%s\t\t}\n\t}\n",
-		TokenCheck, s.Login, s.Host, s.Dashboard, indent(indent(body)))
+		"\t\t\tforward_auth %s {\n\t\t\t\turi /api/v1/login-check?app=%s&host=%s&dash=%s%s\n\t\t\t\tcopy_headers X-Nook-App X-Nook-User%s\n\t\t\t}\n%s\t\t}\n\t}\n",
+		TokenCheck, s.Login, s.Host, s.Dashboard, own, pass, indent(indent(body)))
 	if s.Port > 0 {
 		b.WriteString("}\n")
 	} else {

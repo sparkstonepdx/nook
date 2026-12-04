@@ -275,7 +275,7 @@ func (h *Host) syncLocked(app string) error {
 			if man.Auth == "nook-login" && dash.Host != "" {
 				siteLogin = app
 			}
-			published = append(published, caddyfile.Site{Host: host, Port: port, Folder: s, Version: id, TokenAuth: man.Auth != "", Open: man.Open, Login: siteLogin, Dashboard: dash.Host})
+			published = append(published, caddyfile.Site{Host: host, Port: port, Folder: s, Version: id, TokenAuth: man.Auth != "", Open: man.Open, OwnTokens: man.OwnTokens && man.Auth != "", Login: siteLogin, Dashboard: dash.Host})
 		} else {
 			if _, err := os.Stat(filepath.Join("/etc/systemd/system", UnitName(app, s))); err == nil {
 				h.stopUnit(app, s)

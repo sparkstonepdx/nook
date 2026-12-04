@@ -55,7 +55,17 @@ func (s *Server) serveDeployAPI(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
 	check := r.URL.Path == "/api/v1/token-check"
 	tok, ok := requestToken(r, check)
+	if check {
+		w.Header()["X-Nook-Pass"] = []string{""} // a token the app checks itself (below); never nook's own
+	}
 	if !ok {
+		if check && r.URL.Query().Get("own") == "1" && r.Header.Get("Authorization") != "" {
+			// a site that checks its own tokens ("ownTokens"): this one isn't nook's, so it goes on for the app
+			w.Header()["X-Nook-App"] = []string{""}
+			w.Header().Set("X-Nook-Pass", r.Header.Get("Authorization"))
+			w.WriteHeader(204)
+			return
+		}
 		if check {
 			// Docker sends credentials only after a 401 that asks for them.
 			w.Header().Set("WWW-Authenticate", `Basic realm="nook"`)
