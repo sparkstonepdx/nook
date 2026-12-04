@@ -501,13 +501,32 @@ func TestSetupOwnDomain(t *testing.T) {
 	linkWait, linkEvery = time.Second, time.Millisecond
 	var ops []string
 	var token string
+	plugin, restarting := false, 0 // the new server's Caddy: has the plugin; requests still lost to its restart
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/link/rpc" {
 			var req rpc.Request
 			json.NewDecoder(r.Body).Decode(&req)
 			ops = append(ops, req.Op)
-			if req.Op == "certSet" {
+			if restarting > 0 { // Caddy restarting: the connection goes, as with a GOAWAY
+				restarting--
+				hj, _ := w.(http.Hijacker)
+				c, _, _ := hj.Hijack()
+				c.Close()
+				return
+			}
+			switch req.Op {
+			case "certSet":
 				token = req.Params["token"]
+			case "certs":
+				v, _ := json.Marshal(CertsView{Caddy: CaddyInfo{Modules: map[string]bool{"cloudflare": plugin}}})
+				json.NewEncoder(w).Encode(rpc.Response{OK: true, Data: v})
+				return
+			case "caddyPlugin": // the binary swaps and Caddy restarts under this very request
+				plugin, restarting = true, 3
+				hj, _ := w.(http.Hijacker)
+				c, _, _ := hj.Hijack()
+				c.Close()
+				return
 			}
 			json.NewEncoder(w).Encode(rpc.Response{OK: true})
 			return
@@ -530,7 +549,17 @@ func TestSetupOwnDomain(t *testing.T) {
 	if strings.Join(records, " ") != "admin2.example.com *.admin2.example.com" {
 		t.Fatalf("records %v", records)
 	}
-	if strings.Join(ops, " ") != "setDefaultDomain caddyPlugin certSet ownDNSSet" || token != "cf-token" {
+	// the plugin's restart lost its answer and 3 more requests: it waited, saw the plugin, and went on
+	if strings.Join(ops, " ") != "setDefaultDomain certs caddyPlugin certs certs certs certs certSet ownDNSSet" || token != "cf-token" {
 		t.Fatalf("ops %v, token %q", ops, token)
+	}
+	// with the plugin there already, it's left alone
+	ops = nil
+	j = &SetupJob{Address: "admin2.example.com", Own: true, linkID: "new-3"}
+	if err := setupOwn(j); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(ops, " ") != "setDefaultDomain certs certSet ownDNSSet" {
+		t.Fatalf("plugin already there: %v", ops)
 	}
 }
