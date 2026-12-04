@@ -118,6 +118,9 @@ type statusErr string
 
 func (e statusErr) Error() string { return string(e) }
 
+// A site's card comes from its page the way link previews do it (Slack, iMessage): the first 512 KB, read for
+// <title>, <meta> and <link> tags with patterns rather than parsed as HTML, so a page that's broken, cut off or
+// not HTML at all still gives what it can. Kept on purpose, not a parser to swap in.
 var (
 	metaRE   = regexp.MustCompile(`(?is)<meta\b[^>]*>`)
 	linkRE   = regexp.MustCompile(`(?is)<link\b[^>]*>`)
