@@ -56,6 +56,37 @@ func TestHeadroomCPU(t *testing.T) {
 	}
 }
 
+// An app pinned at its own 50% CPU limit on a 2-core server: the server's CPU waiting reads high, but the
+// cores are a quarter used. That's the app's limit (its own advice), not "Add CPU".
+func TestHeadroomCPUHeldByLimit(t *testing.T) {
+	now := time.Now()
+	v := analyse(day(now, func(i int, s *Sample) {
+		s.PSICPU = 89
+		s.CPUTicks, s.CPUIdle = uint64(1000+i*60000), uint64(1000+i*45000) // 25% of all cores busy
+		s.Apps["relay"] = AppSample{Throttled: uint64(1 + i*150_000_000)}  // held back half of each 5 minutes
+		s.Apps["blog"] = AppSample{}
+	}), now)
+	cpu := v.Resources[1]
+	if cpu.Status != "ok" || cpu.Figure != "25% used" || !strings.Contains(cpu.Detail, "held back by their own CPU limits") {
+		t.Fatalf("%+v", cpu)
+	}
+	if len(v.Advice) != 1 || v.Advice[0].App != "relay" || v.Advice[0].Title != "relay is held back by its CPU limit" ||
+		!strings.Contains(v.Advice[0].Detail, "50% of the time today, and 50% in the last hour") {
+		t.Fatalf("%+v", v.Advice)
+	}
+	// one that started running away half an hour ago is named already
+	v = analyse(day(now, func(i int, s *Sample) {
+		s.Apps["relay"] = AppSample{Throttled: uint64(1 + max(0, i-281)*270_000_000)}
+	}), now)
+	if len(v.Advice) != 1 || !strings.Contains(v.Advice[0].Detail, "in the last hour") {
+		t.Fatalf("recent: %+v", v.Advice)
+	}
+	sr, _ := series(day(now, func(i int, s *Sample) { s.CPUTicks, s.CPUIdle = uint64(1000+i*60000), uint64(1000+i*45000) }), 24*time.Hour, now)
+	if sr[1].Name != "CPU used" || len(sr[1].Points) == 0 || sr[1].Points[len(sr[1].Points)-1].V != 25 {
+		t.Fatalf("%+v", sr[1])
+	}
+}
+
 func TestHeadroomDiskFilling(t *testing.T) {
 	now := time.Now()
 	// 7 days, losing 2 GB a day from 20 GB free: full in about 10 days
