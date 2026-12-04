@@ -1,4 +1,4 @@
-import { For, Show, createResource, createSignal, onCleanup } from "solid-js";
+import { For, Show, createResource, createSignal, onCleanup, untrack } from "solid-js";
 import { MoveRow, OtherServersApps, current, sameEntity } from "../links";
 import { live } from "../live";
 import { A } from "@solidjs/router";
@@ -365,7 +365,12 @@ function LimitsSheet(props: { app?: App; onClose: () => void; after: (p?: Promis
     <Sheet open={!!props.app} title={props.app ? `${props.app.name}'s limits` : ""} onClose={props.onClose}
       footer={<><button class="btn btn-secondary" onClick={props.onClose}>Cancel</button><button class="btn" type="submit" form="limits">Save</button></>}>
       <Show when={props.app}>
-        {(a) => (
+        {(a) => {
+          // the fields start at what's set when the sheet opens; the app's live numbers refresh every few seconds and
+          // would otherwise put them back over what's being typed
+          const memoryMax = untrack(() => /^\d+[KMG]$/.test(a().memoryMax || "") ? a().memoryMax : "");
+          const cpu = untrack(() => /^\d+%$/.test(cpuPct(a().cpu)) ? cpuPct(a().cpu) : "");
+          return (
           <form id="limits" onSubmit={(e) => {
             e.preventDefault();
             const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
@@ -375,12 +380,13 @@ function LimitsSheet(props: { app?: App; onClose: () => void; after: (p?: Promis
           }}>
             <p class="hint">{mb(a().memory) ? `Using ${mb(a().memory)} now. ` : ""}Changes apply at once, without restarting it.</p>
             <div class="field-row">
-              <Field label="Memory" hint="512M, 2G"><input class="input" name="memory" value={/^\d+[KMG]$/.test(a().memoryMax || "") ? a().memoryMax : ""} placeholder="keep" pattern="\s*\d+(\.\d)?\s*[KkMmGg]([Ii]?[Bb])?\s*" title="A number and K, M or G, like 512M or 2g" /></Field>
-              <Field label="CPU" hint="100% is one core"><input class="input" name="cpu" value={/^\d+%$/.test(cpuPct(a().cpu)) ? cpuPct(a().cpu) : ""} placeholder="keep" pattern="\s*\d+\s*%?\s*" title="A percent, like 50% (100% is one core)" /></Field>
+              <Field label="Memory" hint="512M, 2G"><input class="input" name="memory" value={memoryMax} placeholder="keep" pattern="\s*\d+(\.\d)?\s*[KkMmGg]([Ii]?[Bb])?\s*" title="A number and K, M or G, like 512M or 2g" /></Field>
+              <Field label="CPU" hint="100% is one core"><input class="input" name="cpu" value={cpu} placeholder="keep" pattern="\s*\d+\s*%?\s*" title="A percent, like 50% (100% is one core)" /></Field>
             </div>
             <Field label="Processes and threads" hint="Empty fields keep what's set now."><input class="input" name="tasks" placeholder="keep" pattern="\d+" /></Field>
           </form>
-        )}
+          );
+        }}
       </Show>
     </Sheet>
   );
