@@ -690,7 +690,7 @@ func setupOwn(j *SetupJob) error {
 	}
 	// call asks the new server over the link; lost is a connection lost on the way (not an answer)
 	call := func(req rpc.Request) (r rpc.Response, lost error) {
-		req.By = "setup"
+		req.By, req.Nonce = "setup", newNonce()
 		b, _ := json.Marshal(req)
 		out, err := LinkSend(j.linkID, "POST", "/api/v1/link/rpc", b)
 		if err != nil {

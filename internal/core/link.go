@@ -30,6 +30,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"github.com/sparkstonepdx/nook/internal/ws"
 	"io"
 	"log"
 	"net"
@@ -461,9 +462,23 @@ func (e linkError) Error() string { return e.msg }
 
 // ---- signing and checking ----
 
-func linkMessage(from, to, method, path, ts string, body []byte) []byte {
+// linkMessage is what a signature covers. A nonce (Nook-Nonce), when sent, goes on the end: without one, two
+// requests alike in the same second sign the same, and the second is taken for a replay. Requests that carry a
+// body make it differ there instead (an rpc's nonce field), which servers before nonces still check.
+func linkMessage(from, to, method, path, ts string, body []byte, nonce string) []byte {
 	sum := sha256.Sum256(body)
-	return []byte(strings.Join([]string{"nook-link/1", from, to, method, path, ts, hex.EncodeToString(sum[:])}, "\n"))
+	parts := []string{"nook-link/1", from, to, method, path, ts, hex.EncodeToString(sum[:])}
+	if nonce != "" {
+		parts = append(parts, nonce)
+	}
+	return []byte(strings.Join(parts, "\n"))
+}
+
+// newNonce is 16 random bytes, base64url.
+func newNonce() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
 }
 
 // LinkSend sends a signed request to a linked server and returns its answer's body.
@@ -477,7 +492,7 @@ func LinkSend(id, method, path string, body []byte) (json.RawMessage, error) {
 		return nil, err
 	}
 	ts := strconv.FormatInt(time.Now().Unix(), 10)
-	sig := ed25519.Sign(k, linkMessage(serverID(), l.ID, method, path, ts, body))
+	sig := ed25519.Sign(k, linkMessage(serverID(), l.ID, method, path, ts, body, ""))
 	req, _ := http.NewRequest(method, linkBase(l.Name)+path, bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Nook-Link", serverID())
@@ -544,8 +559,8 @@ func LinkAnnounce() {
 
 // LinkSigned is what a signed request carries, as the dashboard hands it to the helper to check.
 type LinkSigned struct {
-	From, Time, Signature, Method, Path string
-	Body                                []byte
+	From, Time, Signature, Method, Path, Nonce string
+	Body                                       []byte
 }
 
 var (
@@ -565,7 +580,7 @@ func LinkCheck(s LinkSigned) (Link, error) {
 	}
 	pub, _ := base64.StdEncoding.DecodeString(l.Pub)
 	sig, err := base64.StdEncoding.DecodeString(s.Signature)
-	if err != nil || len(pub) != ed25519.PublicKeySize || !ed25519.Verify(pub, linkMessage(s.From, serverID(), s.Method, s.Path, s.Time, s.Body), sig) {
+	if err != nil || len(pub) != ed25519.PublicKeySize || !ed25519.Verify(pub, linkMessage(s.From, serverID(), s.Method, s.Path, s.Time, s.Body, s.Nonce), sig) {
 		return Link{}, errors.New("the request's signature doesn't check out")
 	}
 	seenMu.Lock()
@@ -712,10 +727,10 @@ func LinkSign(id, method, path string) (LinkSignedHeaders, error) {
 	if err != nil {
 		return LinkSignedHeaders{}, err
 	}
-	ts := strconv.FormatInt(time.Now().Unix(), 10)
-	sig := ed25519.Sign(k, linkMessage(serverID(), l.ID, method, path, ts, nil))
+	ts, nonce := strconv.FormatInt(time.Now().Unix(), 10), newNonce()
+	sig := ed25519.Sign(k, linkMessage(serverID(), l.ID, method, path, ts, nil, nonce))
 	return LinkSignedHeaders{URL: linkBase(l.Name) + path, CA: l.CA, Headers: map[string]string{
-		"Nook-Link": serverID(), "Nook-Time": ts, "Nook-Signature": base64.StdEncoding.EncodeToString(sig),
+		"Nook-Link": serverID(), "Nook-Time": ts, "Nook-Nonce": nonce, "Nook-Signature": base64.StdEncoding.EncodeToString(sig),
 	}}, nil
 }
 
@@ -731,4 +746,72 @@ func LinkPolicy(id, by, op, detail string) (Link, error) {
 		linkAudit(l, by, op, detail, err == nil)
 	}
 	return l, err
+}
+
+// LinkLive relays a live topic from linked server id (live.go in web): the dashboard's own process can't reach the
+// network (its unit has IPAddressDeny=any), so the helper holds the websocket, sends the subscription (sub, as
+// the dashboard wrote it) and passes each message on with send. Every 25 seconds it pings the other server and
+// sends an empty line on, so a dashboard that's hung up ends it.
+func LinkLive(id string, sub []byte, send func(any) error) error {
+	h, err := LinkSign(id, "GET", "/api/v1/link/ws")
+	if err != nil {
+		return err
+	}
+	hdr := http.Header{}
+	for k, v := range h.Headers {
+		hdr.Set(k, v)
+	}
+	c, err := linkWS(h.URL, hdr, h.CA)
+	if err != nil {
+		return fmt.Errorf("couldn't reach %s: %v", id, err)
+	}
+	defer c.Close()
+	if err := c.WriteText(sub); err != nil {
+		return err
+	}
+	done := make(chan struct{})
+	defer close(done)
+	gone := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-done:
+				return
+			case <-time.After(25 * time.Second):
+				c.Ping()
+				if send(struct{}{}) != nil { // the dashboard hung up
+					close(gone)
+					c.Close()
+					return
+				}
+			}
+		}
+	}()
+	for {
+		b, err := c.ReadText()
+		if err != nil {
+			select {
+			case <-gone:
+				return nil
+			default:
+			}
+			return fmt.Errorf("lost the connection to %s", id)
+		}
+		if send(json.RawMessage(b)) != nil {
+			return nil
+		}
+	}
+}
+
+// linkWS opens a websocket to a linked server, trusting only its certificate authority when it's reached at its
+// IP (a var for tests).
+var linkWS = func(u string, h http.Header, ca string) (*ws.Conn, error) {
+	if ca == "" {
+		return ws.Dial(u, h, nil)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM([]byte(ca)) {
+		return nil, errors.New("its certificate authority isn't readable")
+	}
+	return ws.Dial(u, h, &tls.Config{RootCAs: pool})
 }

@@ -234,7 +234,7 @@ func TestManagedLinking(t *testing.T) {
 		ts := strconvItoa(time.Now().Unix())
 		body := []byte(req)
 		return LinkSigned{From: me.ID, Time: ts, Method: "POST", Path: "/api/v1/link/rpc", Body: body,
-			Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(k, linkMessage(me.ID, me.ID, "POST", "/api/v1/link/rpc", ts, body)))}
+			Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(k, linkMessage(me.ID, me.ID, "POST", "/api/v1/link/rpc", ts, body, "")))}
 	}
 	r := LinkServe(sign(`{"op":"deleteApp","by":"sam","params":{"app":"shop","confirm":"shop"}}`))
 	if r.Status != 403 {
@@ -259,5 +259,34 @@ func TestJoinManaged(t *testing.T) {
 	l, err := New(io.Discard).LinkJoin("nooklink_admin.shop.example/"+strings.Repeat("a", 43), "Example Client")
 	if err != nil || l.Kind != LinkClient || l.Role != RoleAdmin || l.Entity != "Example Client" {
 		t.Fatalf("%+v %v", l, err)
+	}
+}
+
+// Two websocket opens in the same second sign differently (their nonces), so the second isn't taken for a replay;
+// the same one twice still is.
+func TestLinkSignNonce(t *testing.T) {
+	me := linkTest(t)
+	saveLink(Link{ID: me.ID, Name: "admin.alpha.example", Pub: me.Pub, Kind: LinkSame})
+	check := func(h LinkSignedHeaders) error {
+		_, err := LinkCheck(LinkSigned{From: h.Headers["Nook-Link"], Time: h.Headers["Nook-Time"], Signature: h.Headers["Nook-Signature"], Nonce: h.Headers["Nook-Nonce"], Method: "GET", Path: "/api/v1/link/ws"})
+		return err
+	}
+	a, _ := LinkSign(me.ID, "GET", "/api/v1/link/ws")
+	b, _ := LinkSign(me.ID, "GET", "/api/v1/link/ws")
+	if a.Headers["Nook-Time"] != b.Headers["Nook-Time"] {
+		t.Skip("signed in two different seconds")
+	}
+	if err := check(a); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(b); err != nil {
+		t.Fatalf("the second open in the same second: %v", err)
+	}
+	if err := check(a); err == nil {
+		t.Fatal("a replay was taken")
+	}
+	a.Headers["Nook-Nonce"] = "other"
+	if err := check(a); err == nil {
+		t.Fatal("a changed nonce was taken")
 	}
 }

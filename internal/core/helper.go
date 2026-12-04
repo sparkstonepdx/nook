@@ -125,7 +125,13 @@ func handleHelper(c *net.UnixConn, webUID int) {
 		c.SetDeadline(time.Time{}) // until the dashboard hangs up
 		enc := json.NewEncoder(c)
 		send := func(v any) error { c.SetWriteDeadline(time.Now().Add(30 * time.Second)); return enc.Encode(v) }
-		if err := FollowSiteLog(req.Params["app"], req.Params["site"], send); err != nil {
+		var err error
+		if req.Op == "linkLive" {
+			err = LinkLive(req.Params["server"], []byte(req.Params["sub"]), send)
+		} else {
+			err = FollowSiteLog(req.Params["app"], req.Params["site"], send)
+		}
+		if err != nil {
 			send(map[string]string{"error": err.Error()})
 		}
 		return
@@ -580,5 +586,5 @@ func Dispatch(req *rpc.Request) rpc.Response {
 // the log, since a forwarded request can carry secrets).
 func linkSigned(req *rpc.Request) LinkSigned {
 	p := req.Params
-	return LinkSigned{From: p["from"], Time: p["time"], Signature: p["signature"], Method: p["method"], Path: p["path"], Body: []byte(req.Set["body"])}
+	return LinkSigned{From: p["from"], Time: p["time"], Signature: p["signature"], Method: p["method"], Path: p["path"], Nonce: p["nonce"], Body: []byte(req.Set["body"])}
 }

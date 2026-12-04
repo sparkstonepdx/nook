@@ -1,7 +1,7 @@
 import { ago } from "./format";
 import { Show, createEffect, createResource, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { applyUpdate, updateReady } from "./update";
-import { api, say } from "./api";
+import { api, say, server } from "./api";
 import { Sheet } from "./components";
 import { Ansi } from "./ansi";
 
@@ -24,6 +24,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // The running dashboard's version, straight from the server (not the update state), or "" while it's restarting.
 async function runningVersion(): Promise<string> {
   try {
+    // another server: its helper's version, through this dashboard
+    if (server) return (await api<UpdateStatus>("/api/update")).current;
     const r = await fetch("/api/version", { cache: "no-store", credentials: "same-origin" });
     return r.ok ? ((await r.json()) as { version: string }).version : "";
   } catch { return ""; }
@@ -123,7 +125,8 @@ export function UpdateFooter(props: { s: () => UpdateStatus | null | undefined; 
     setChecking(false);
   };
   // the version serving this page, not just the one the update installed: if they differ, the restart didn't take
-  const [running] = createResource(() => api<{ version: string }>("/api/version").then((r) => r.version).catch(() => ""));
+  // (this dashboard's own: on another server, the status's current is that server's helper, so there's nothing to compare)
+  const [running] = createResource(() => server ? Promise.resolve("") : api<{ version: string }>("/api/version").then((r) => r.version).catch(() => ""));
   return (
     <footer class="update-footer">
       <UpdateSheet s={props.s} />

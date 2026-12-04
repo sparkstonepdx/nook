@@ -1,8 +1,8 @@
 import { For, Show, createResource, createSignal, onCleanup } from "solid-js";
-import { MoveRow, OtherServersApps } from "../links";
+import { MoveRow, OtherServersApps, current, sameEntity } from "../links";
 import { live } from "../live";
 import { A } from "@solidjs/router";
-import { api, runCmd, setResult, type CmdResult } from "../api";
+import { api, onServer, runCmd, server, setResult, type CmdResult } from "../api";
 import { StatusBadge, Field, PageHead, Sheet, TokenBox, Confirm } from "../components";
 import Server from "./Server";
 import Launcher from "./Launcher";
@@ -194,21 +194,28 @@ export default function Apps() {
 }
 
 function NewApp(props: { open: boolean; defaults: Overview["defaults"]; onClose: () => void; onDone: () => void }) {
-  const [created, setCreated] = createSignal<{ app: string; token: string; repo: string } | null>(null);
+  const [created, setCreated] = createSignal<{ app: string; token: string; repo: string; on: string } | null>(null);
+  // which server it goes on: the one being acted on, or another of yours
+  const targets = () => sameEntity();
   const submit = async (e: SubmitEvent) => {
     e.preventDefault();
     const form = e.currentTarget as HTMLFormElement;
-    const f = Object.fromEntries(new FormData(form)) as Record<string, string>;
+    const { on, ...f } = Object.fromEntries(new FormData(form)) as Record<string, string>;
+    const target = targets().find((t) => t.id === on);
+    const id = !target || target.here ? "" : target.id;
     props.onClose();
     let r: CmdResult & { data?: { token: string; repo: string } };
-    try { r = await api("/api/apps", f); } catch (x) { r = { ok: false, code: -1, cmd: "", out: (x as Error).message }; }
-    if (r.ok && r.data?.token) { form.reset(); setCreated({ app: f.name, token: r.data.token, repo: r.data.repo }); }
+    try { r = await api("/api/apps", f, id); } catch (x) { r = { ok: false, code: -1, cmd: "", out: (x as Error).message }; }
+    if (r.ok && r.data?.token) { form.reset(); setCreated({ app: f.name, token: r.data.token, repo: r.data.repo, on: id }); }
     else setResult({ ...r, title: r.ok ? `Created ${f.name}` : `Couldn't create ${f.name}` });
     props.onDone();
   };
   return (<>
     <Sheet open={!!created()} title={`Created ${created()?.app ?? ""}`} onClose={() => setCreated(null)}
-      footer={<><button class="btn btn-secondary" onClick={() => setCreated(null)}>Done</button><A class="btn" href={`/apps/${created()?.app}/deploy`}>Setup instructions</A></>}>
+      footer={<><button class="btn btn-secondary" onClick={() => setCreated(null)}>Done</button><Show when={created()?.on !== server} fallback={<A class="btn" href={`/apps/${created()?.app}/deploy`}>Setup instructions</A>}>
+        {/* another server: a full load, since the page acts on one server per load */}
+        <a class="btn" href={onServer(`/apps/${created()?.app}/deploy`, created()?.on)}>Setup instructions</a>
+      </Show></>}>
       <Show when={created()}>{(c) => (
         <div class="stack">
           <TokenBox token={c().token} repo={c().repo} />
@@ -220,6 +227,13 @@ function NewApp(props: { open: boolean; defaults: Overview["defaults"]; onClose:
       footer={<><button class="btn btn-secondary" onClick={props.onClose}>Cancel</button><button class="btn" type="submit" form="new-app">Create</button></>}>
       <form id="new-app" onSubmit={submit}>
         <Field label="Name"><input class="input" name="name" required pattern="[a-z][a-z0-9\-]{1,23}" placeholder="myapp" autocomplete="off" /></Field>
+        <Show when={targets().length > 1}>
+          <Field label="Server">
+            <select class="select" name="on" value={current()?.id ?? ""}>
+              <For each={targets()}>{(t) => <option value={t.id}>{t.name}</option>}</For>
+            </select>
+          </Field>
+        </Show>
         <div class="field-row">
           <Field label="Memory" hint="for all its processes"><input class="input" name="memory" value={props.defaults.memory} required /></Field>
           <Field label="CPU" hint="100% is one core"><input class="input" name="cpu" value={props.defaults.cpu} required /></Field>

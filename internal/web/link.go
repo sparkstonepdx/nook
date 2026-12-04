@@ -6,6 +6,8 @@ package web
 // X-Nook-Server header set to a linked server's id goes to that server instead of this one's helper.
 
 import (
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log"
@@ -53,6 +55,7 @@ func (s *Server) linkSend(server, path string, body []byte, timeout time.Duratio
 // forward sends a helper request to a linked server's helper, for the dashboard user me.
 func (s *Server) forward(server, me string, req rpc.Request) (*rpc.Response, error) {
 	req.By = me
+	req.Nonce = nonce() // two alike in one second would otherwise sign the same, and the second look like a replay
 	b, _ := json.Marshal(req)
 	out, err := s.linkSend(server, "/api/v1/link/rpc", b, 10*time.Minute)
 	if err != nil {
@@ -63,6 +66,13 @@ func (s *Server) forward(server, me string, req rpc.Request) (*rpc.Response, err
 		return nil, fail(502, "the other server's answer didn't make sense")
 	}
 	return &r, nil
+}
+
+// nonce is 16 random bytes, base64url.
+func nonce() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
 }
 
 // linkAPI is what linked servers call here.
@@ -131,7 +141,7 @@ func (s *Server) linkAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	signed := rpc.Request{Params: map[string]string{
 		"from": r.Header.Get("Nook-Link"), "time": r.Header.Get("Nook-Time"), "signature": r.Header.Get("Nook-Signature"),
-		"method": r.Method, "path": r.URL.Path,
+		"method": r.Method, "path": r.URL.Path, "nonce": r.Header.Get("Nook-Nonce"),
 	}, Set: map[string]string{"body": string(body)}}
 	switch what {
 	case "rpc":
