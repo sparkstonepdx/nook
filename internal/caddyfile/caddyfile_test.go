@@ -242,3 +242,20 @@ func TestCertOnly(t *testing.T) {
 		t.Fatalf("a certificate-only host still claims its name: %v", live)
 	}
 }
+
+func TestOwnTokensRender(t *testing.T) {
+	tok := Render("x", []Site{{Host: "npm.example.com", Port: 20001, TokenAuth: true, OwnTokens: true}}, nil, nil)
+	login := Render("x", []Site{{Host: "npm.example.com", Port: 20001, TokenAuth: true, OwnTokens: true, Open: []string{"/-/ping"}, Login: "registry", Dashboard: "admin.example.com"}}, nil, nil)
+	for _, c := range []struct{ out, uri string }{{tok, "uri /api/v1/token-check?own=1"}, {login, "&own=1\n"}} {
+		if !strings.Contains(c.out, c.uri) || !strings.Contains(c.out, "X-Nook-Pass>Authorization") {
+			t.Errorf("missing the own check in:\n%s", c.out)
+		}
+	}
+	if strings.Contains(tok, "header_up -Authorization") {
+		t.Errorf("an own token would be dropped:\n%s", tok)
+	}
+	// open paths skip the check, so a token there still never goes on
+	if strings.Count(login, "header_up -Authorization") != 1 || !strings.Contains(login, "handle @nook_open {\n\t\troute {\n\t\t\trequest_header -X-Nook-App\n\t\t\trequest_header -X-Nook-User\n\t\t\treverse_proxy 127.0.0.1:20001 {\n\t\t\t\theader_up -X-Nook-Card\n\t\t\t\theader_up -Authorization") {
+		t.Errorf("open path:\n%s", login)
+	}
+}

@@ -177,6 +177,9 @@ func buildSitePackage(a CatalogApp, bin *os.File, w io.Writer) error {
 	if len(a.Open) > 0 {
 		man["open"] = a.Open
 	}
+	if a.OwnTokens {
+		man["ownTokens"] = true
+	}
 	if a.Listen != "" {
 		man["listen"] = a.Listen
 	}

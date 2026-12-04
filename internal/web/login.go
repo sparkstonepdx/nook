@@ -5,6 +5,8 @@ package web
 //	GET /api/v1/login-check?app=A&host=H&dash=D   (forward_auth; Caddy writes the query, not the client)
 //	    204 + X-Nook-User   a logged-in dashboard user allowed on the app (site cookie, below)
 //	    204 + X-Nook-App    a deploy token, as with {"auth": "nook-token"}
+//	    204 + X-Nook-Pass   with &own=1 ("ownTokens"): a token that isn't nook's, for the app to check; Caddy
+//	                        puts it back in Authorization (empty for nook's own tokens, which never go on)
 //	    302 to https://D/sso  a browser opening a page: log in at the dashboard
 //	    401 / 403           anything else
 //	Every 204 carries both headers, the one that doesn't apply empty: Caddy 2.6's copy_headers passes the
@@ -158,6 +160,7 @@ func (srv *Server) loginCheck(w http.ResponseWriter, r *http.Request) {
 	// both headers on every answer (see above); tokenCheck fills in X-Nook-App
 	w.Header()["X-Nook-App"] = []string{""}
 	w.Header()["X-Nook-User"] = []string{""}
+	w.Header()["X-Nook-Pass"] = []string{""}
 	if k := r.Header.Get("X-Nook-Card"); k != "" && subtle.ConstantTimeCompare([]byte(k), []byte(srv.Store.cardKey())) == 1 {
 		w.WriteHeader(204)
 		return
@@ -166,12 +169,22 @@ func (srv *Server) loginCheck(w http.ResponseWriter, r *http.Request) {
 		srv.tokenCheck(w, r, tok)
 		return
 	}
+	// a site that checks its own tokens ("ownTokens"): one that isn't nook's goes on for the app, with the
+	// login too if there is one
+	own := q.Get("own") == "1" && r.Header.Get("Authorization") != ""
+	if own {
+		w.Header().Set("X-Nook-Pass", r.Header.Get("Authorization"))
+	}
 	if user, u := srv.Store.siteUser(r, host); user != "" {
 		if !u.CanUse(app) {
 			page(w, 403, "No access", fmt.Sprintf("Your nook login, %s, can't open %s. Ask an admin to add the app to your account.", user, host), "/.nook/logout", "Log in as someone else")
 			return
 		}
 		w.Header().Set("X-Nook-User", user)
+		w.WriteHeader(204)
+		return
+	}
+	if own {
 		w.WriteHeader(204)
 		return
 	}
