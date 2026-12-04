@@ -562,11 +562,24 @@ var (
 	seenSigs = map[string]int64{} // signatures already taken, until they'd be too old anyway
 )
 
+var errNotLinked = errors.New("this server isn't linked with yours (any more)")
+
+// LinkCheckStatus is the HTTP status for a LinkCheck error. Only a request from no linked server is 401, which
+// the dashboard counts toward throttling its address. A known link whose signature, time or nonce doesn't check out
+// is 403: guessing an Ed25519 signature isn't something throttling slows, and the usual cause is two servers on
+// nook versions that sign differently, which shouldn't lock the newer one out of the older one.
+func LinkCheckStatus(err error) int {
+	if errors.Is(err, errNotLinked) {
+		return 401
+	}
+	return 403
+}
+
 // LinkCheck says whether a signed request really comes from a linked server, and returns that link.
 func LinkCheck(s LinkSigned) (Link, error) {
 	l, ok := FindLink(s.From)
 	if !ok {
-		return Link{}, errors.New("this server isn't linked with yours (any more)")
+		return Link{}, errNotLinked
 	}
 	ts, err := strconv.ParseInt(s.Time, 10, 64)
 	if err != nil || time.Since(time.Unix(ts, 0)).Abs() > linkSkew {
@@ -575,7 +588,7 @@ func LinkCheck(s LinkSigned) (Link, error) {
 	pub, _ := base64.StdEncoding.DecodeString(l.Pub)
 	sig, err := base64.StdEncoding.DecodeString(s.Signature)
 	if err != nil || len(pub) != ed25519.PublicKeySize || !ed25519.Verify(pub, linkMessage(s.From, serverID(), s.Method, s.Path, s.Time, s.Body, s.Nonce), sig) {
-		return Link{}, errors.New("the request's signature doesn't check out")
+		return Link{}, fmt.Errorf("the request from %s has a signature that doesn't check out; if the two servers run different nook versions, update the older one", l.Name)
 	}
 	seenMu.Lock()
 	now := time.Now().Unix()
@@ -645,7 +658,7 @@ func LinkAllowed(l Link, op string) error {
 func LinkServe(s LinkSigned) rpc.Response {
 	l, err := LinkCheck(s)
 	if err != nil {
-		return rpc.Response{Error: err.Error(), Status: 401}
+		return rpc.Response{Error: err.Error(), Status: LinkCheckStatus(err)}
 	}
 	var req rpc.Request
 	if err := json.Unmarshal(s.Body, &req); err != nil {
