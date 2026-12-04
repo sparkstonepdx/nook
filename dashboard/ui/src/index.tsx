@@ -1,10 +1,10 @@
 import { render } from "solid-js/web";
-import { Router, Route, Navigate } from "@solidjs/router";
-import { Show, onMount, type ParentProps } from "solid-js";
+import { Router, Route, Navigate, useLocation, useNavigate } from "@solidjs/router";
+import { Show, createEffect, onMount, type ParentProps } from "solid-js";
 import "@sparkstone/css";
 import "./tokens.css";
 import "./app.css";
-import { admin, loadSession, user } from "./api";
+import { admin, loadSession, onServer, server, user } from "./api";
 import { Nav, Notices, ReloadBanner, ResultSheet, UpdateBanner, UpdateFooter, sayIfUpdated, useUpdate } from "./components";
 import { setupInstall } from "./install";
 import { watchForUpdates } from "./update";
@@ -23,6 +23,12 @@ import MemberHome from "./pages/MemberHome";
 
 function Shell(props: ParentProps) {
   onMount(loadSession);
+  // links inside the dashboard are plain paths: keep the server being acted on in the address after each one
+  const loc = useLocation();
+  const navigate = useNavigate();
+  createEffect(() => {
+    if (server && new URLSearchParams(loc.search).get("server") !== server) navigate(onServer(loc.pathname + loc.search + loc.hash), { replace: true });
+  });
   return <>{props.children}<ResultSheet /><Notices /></>;
 }
 

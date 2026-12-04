@@ -14,6 +14,7 @@ import (
 )
 
 type Request struct {
+	Nonce  string            `json:"nonce,omitempty"` // over a link: makes each request's signed body its own
 	Op     string            `json:"op"`
 	By     string            `json:"by"` // dashboard user, for the log
 	Params map[string]string `json:"params,omitempty"`
@@ -36,7 +37,7 @@ type Response struct {
 // Ops the helper accepts. Anything else is refused.
 var Ops = map[string]bool{
 	"overview": true, "domains": true, "createApp": true, "deleteApp": true, "syncApp": true, "syncAll": true,
-	"reloadCaddy": true, "siteOp": true, "siteLogs": true, "syncLog": true, "envGet": true, "envApply": true,
+	"reloadCaddy": true, "siteOp": true, "siteLogs": true, "siteLogsFollow": true, "linkLive": true, "syncLog": true, "envGet": true, "envApply": true,
 	"grant": true, "setDefaultDomain": true, "setDashboardHost": true, "setIPAccess": true, "notFoundGet": true, "notFoundSet": true,
 	"updateStatus": true, "updateNow": true, "updateCheck": true,
 	"tokenApp": true, "deploy": true, "undeploy": true, "tokenList": true, "tokenCreate": true, "tokenRevoke": true,
@@ -144,8 +145,9 @@ func ReadRequest(r io.Reader) (*Request, error) {
 	return &req, nil
 }
 
-// Streams the helper sends as JSON lines until the caller hangs up: what's appended to a site's log.
-var Streams = map[string]bool{"siteLogsFollow": true}
+// Streams the helper sends as JSON lines until the caller hangs up: what's appended to a site's log, and a linked
+// server's live topic.
+var Streams = map[string]bool{"siteLogsFollow": true, "linkLive": true}
 
 // Stream asks the helper for a stream and returns it: one JSON value a line. Close it to stop.
 func Stream(socket string, req Request) (io.ReadCloser, error) {

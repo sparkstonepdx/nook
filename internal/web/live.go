@@ -13,10 +13,8 @@ package web
 import (
 	"bufio"
 	"bytes"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
-	"errors"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -361,79 +359,65 @@ func (lc *liveConn) keep(id string, stop, poke func()) {
 
 // remote serves a subscription from a linked server: a signed websocket of its own there, its messages relayed.
 func (s *Server) remote(m liveMsg, me string, sub *liveSub, stop, pokes chan struct{}) {
-	resp, err := rpc.Call(s.Socket, rpc.Request{Op: "linkSign", By: me, Params: map[string]string{"server": m.Server, "method": "GET", "path": "/api/v1/link/ws"}}, 30*time.Second)
-	if err != nil || resp.Error != "" {
-		sub.send(liveMsg{T: "error", ID: sub.id, Error: cmpErr(err, resp), Closed: true})
-		return
-	}
-	var signed struct {
-		URL     string            `json:"url"`
-		CA      string            `json:"ca"`
-		Headers map[string]string `json:"headers"`
-	}
-	json.Unmarshal(resp.Data, &signed)
-	h := http.Header{}
-	for k, v := range signed.Headers {
-		h.Set(k, v)
-	}
-	c, err := linkDial(signed.URL, h, signed.CA)
-	if err != nil {
-		sub.send(liveMsg{T: "error", ID: sub.id, Error: "couldn't reach " + m.Server + ": " + err.Error(), Closed: true})
-		return
-	}
-	defer c.Close()
-	go func() {
-		for {
-			select {
-			case <-stop:
-				c.Close()
-				return
-			case <-pokes:
-				b, _ := json.Marshal(liveMsg{T: "poke", ID: "r"})
-				c.WriteText(b)
-			case <-time.After(25 * time.Second):
-				c.Ping()
-			}
-		}
-	}()
+	// This process can't reach the network (its unit has IPAddressDeny=any), so the helper holds the websocket to
+	// the other server and relays it (core.LinkLive). A poke asks for the value again: subscribing again sends it.
 	b, _ := json.Marshal(liveMsg{T: "sub", ID: "r", Topic: m.Topic, Params: m.Params, By: me})
-	if err := c.WriteText(b); err != nil {
-		sub.send(liveMsg{T: "error", ID: sub.id, Error: err.Error(), Closed: true})
-		return
-	}
 	for {
-		b, err := c.ReadText()
+		r, err := rpc.Stream(s.Socket, rpc.Request{Op: "linkLive", By: me, Params: map[string]string{"server": m.Server, "sub": string(b)}})
 		if err != nil {
-			select {
-			case <-stop:
-			default:
-				sub.send(liveMsg{T: "error", ID: sub.id, Error: "lost the connection to " + m.Server, Closed: true})
-			}
+			sub.send(liveMsg{T: "error", ID: sub.id, Error: err.Error(), Closed: true})
 			return
 		}
-		var in liveMsg
-		if json.Unmarshal(b, &in) != nil {
-			continue
+		poked := false
+		ended := make(chan struct{})
+		go func() {
+			select {
+			case <-stop:
+			case <-pokes:
+				poked = true
+			case <-ended:
+			}
+			r.Close()
+		}()
+		closed := s.relay(r, sub, m.Server)
+		close(ended)
+		select {
+		case <-stop:
+			return
+		default:
 		}
-		in.ID = sub.id
-		sub.send(in)
-		if in.Closed {
+		if !poked || closed {
+			if !poked {
+				sub.send(liveMsg{T: "error", ID: sub.id, Error: "lost the connection to " + m.Server, Closed: true})
+			}
 			return
 		}
 	}
 }
 
-// linkDial opens a websocket to a linked server, trusting only its certificate authority when it's reached at its
-// IP (a var for tests).
-var linkDial = func(u string, h http.Header, ca string) (*ws.Conn, error) {
-	if ca == "" {
-		return ws.Dial(u, h, nil)
+// relay passes the other server's messages on until the stream ends; true when one of them ended the subscription.
+func (s *Server) relay(r io.Reader, sub *liveSub, server string) bool {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 128<<10), 4<<20)
+	for sc.Scan() {
+		var in liveMsg
+		var helperErr struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(sc.Bytes(), &in) != nil || in.T == "" {
+			if json.Unmarshal(sc.Bytes(), &helperErr) == nil && helperErr.Error != "" {
+				sub.send(liveMsg{T: "error", ID: sub.id, Error: helperErr.Error, Closed: true})
+				return true
+			}
+			continue // the helper's keepalive
+		}
+		in.ID = sub.id
+		sub.send(in)
+		if in.Closed {
+			return true
+		}
 	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM([]byte(ca)) {
-		return nil, errors.New("its certificate authority isn't readable")
-	}
-	return ws.Dial(u, h, &tls.Config{RootCAs: pool})
+	return false
 }
 
 // liveAPI is a tab's websocket: a logged-in admin's, from this dashboard's own pages.
@@ -464,7 +448,7 @@ func (s *Server) linkLive(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := rpc.Call(s.Socket, rpc.Request{Op: "linkCheck", By: "link", Params: map[string]string{
 		"from": r.Header.Get("Nook-Link"), "time": r.Header.Get("Nook-Time"), "signature": r.Header.Get("Nook-Signature"),
-		"method": r.Method, "path": r.URL.Path,
+		"method": r.Method, "path": r.URL.Path, "nonce": r.Header.Get("Nook-Nonce"),
 	}, Set: map[string]string{"body": ""}}, 30*time.Second)
 	if err != nil || resp.Error != "" {
 		s.failed(ip)

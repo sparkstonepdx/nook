@@ -27,14 +27,21 @@ export function unkeptLogin(): string {
     : `Your login works, but this browser didn't keep it. Check that it allows cookies for ${location.hostname}.`;
 }
 
-// Which server the dashboard is acting on: "" for this one, or a linked server's id. Every request carries it
-// (X-Nook-Server) and this server passes it on. It lasts for the tab; switching reloads, so nothing cached for
-// one server shows for another.
-const SERVER_KEY = "nook.server";
-export const server: string = (() => { try { return sessionStorage.getItem(SERVER_KEY) ?? ""; } catch { return ""; } })();
+// Which server the dashboard is acting on: "" for this one, or a linked server's id. It's in the address
+// (?server=ID), so back, forward, a reload and a shared link all keep it; every request carries it (X-Nook-Server)
+// and this server passes it on. Switching loads the page again, so nothing cached for one server shows for another.
+export const server: string = new URLSearchParams(location.search).get("server") ?? "";
+
+/** path with the server being acted on in its address (or without one, for this server). */
+export function onServer(path: string, id = server): string {
+  const u = new URL(path, location.origin);
+  if (id) u.searchParams.set("server", id);
+  else u.searchParams.delete("server");
+  return u.pathname + u.search + u.hash;
+}
+
 export function switchServer(id: string, to = location.pathname) {
-  try { if (id) sessionStorage.setItem(SERVER_KEY, id); else sessionStorage.removeItem(SERVER_KEY); } catch { /* private mode */ }
-  location.assign(to);
+  location.assign(onServer(to, id));
 }
 
 // on: the server to ask, when it isn't the one being acted on ("" is still that one; use the id for this server)

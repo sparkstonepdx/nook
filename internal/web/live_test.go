@@ -143,6 +143,21 @@ func TestLive(t *testing.T) {
 		}
 		return rpc.Response{Error: "unexpected " + req.Op, Status: 500}
 	}, func(req *rpc.Request, send func(any) error) {
+		if req.Op == "linkLive" { // as core.LinkLive: the helper holds the signed websocket and relays it
+			c, err := ws.Dial(betaHTTP.URL+"/api/v1/link/ws", http.Header{"Nook-Link": {"alpha"}, "Nook-Time": {"1"}, "Nook-Signature": {"s"}}, nil)
+			if err != nil {
+				send(map[string]string{"error": err.Error()})
+				return
+			}
+			defer c.Close()
+			c.WriteText([]byte(req.Params["sub"]))
+			for {
+				b, err := c.ReadText()
+				if err != nil || send(json.RawMessage(b)) != nil {
+					return
+				}
+			}
+		}
 		send(map[string]string{"append": "new line\n"})
 		time.Sleep(time.Second)
 	})
