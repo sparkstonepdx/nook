@@ -1,7 +1,7 @@
 import { ago } from "./format";
 import { Show, createEffect, createResource, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { applyUpdate, updateReady } from "./update";
-import { api, say, server } from "./api";
+import { ApiError, api, say, server } from "./api";
 import { Sheet } from "./components";
 import { Ansi } from "./ansi";
 
@@ -41,12 +41,16 @@ function UpdateSheet(props: { s: () => UpdateStatus | null | undefined }) {
   const run = async () => {
     const target = props.s()!.latest;
     setPhase("installing");
-    // The update restarts this dashboard's own process, which usually cuts this request off: that's expected, not a
-    // failure. A response that does come back with an error is a real one (download, signature, disk).
+    // The update restarts the updated server's dashboard, which usually cuts this request off (or, for another
+    // server, the request relayed to it, which comes back as a 502): that's expected, not a failure. Any other error
+    // is a real one: a refusal (another server that won't take this one's requests, throttling), or a download,
+    // signature or disk failure.
     try {
       const r = await api<{ ok: boolean; out: string }>("/api/update", {});
       if (!r.ok) { setOut(r.out); setPhase("failed"); return; }
-    } catch { /* cut off by the restart */ }
+    } catch (e) {
+      if (e instanceof ApiError && e.status < 500) { setOut(e.message); setPhase("failed"); return; }
+    }
     setPhase("restarting");
     const until = Date.now() + 120_000;
     while (Date.now() < until) {

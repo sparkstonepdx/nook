@@ -103,17 +103,26 @@ func TestLinkSignCheck(t *testing.T) {
 	if _, err := LinkCheck(last); err == nil || !strings.Contains(err.Error(), "already taken") {
 		t.Fatalf("replay: %v", err)
 	}
-	// a changed body, path or time doesn't check out
-	for _, bad := range []func(s *LinkSigned){
-		func(s *LinkSigned) { s.Body = []byte(`{"op":"deleteApp"}`) },
-		func(s *LinkSigned) { s.Path = "/api/v1/link/users" },
-		func(s *LinkSigned) { s.Time = "1" },
-		func(s *LinkSigned) { s.From = "someone-else" },
+	// a changed body, path, time or nonce doesn't check out; only one from no linked server is a 401, the status
+	// the dashboard throttles (a known server on another nook version mustn't lock itself out)
+	for _, c := range []struct {
+		bad    func(s *LinkSigned)
+		status int
+	}{
+		{func(s *LinkSigned) { s.Body = []byte(`{"op":"deleteApp"}`) }, 403},
+		{func(s *LinkSigned) { s.Path = "/api/v1/link/users" }, 403},
+		{func(s *LinkSigned) { s.Time = "1" }, 403},
+		{func(s *LinkSigned) { s.Nonce = "added" }, 403},
+		{func(s *LinkSigned) { s.From = "someone-else" }, 401},
 	} {
 		s := last
-		bad(&s)
-		if _, err := LinkCheck(s); err == nil {
+		c.bad(&s)
+		_, err := LinkCheck(s)
+		if err == nil {
 			t.Fatalf("a changed request checked out: %+v", s)
+		}
+		if st := LinkCheckStatus(err); st != c.status {
+			t.Fatalf("%+v: status %d, want %d (%v)", s, st, c.status, err)
 		}
 	}
 	l, _ := FindLink(me.ID)

@@ -427,13 +427,13 @@ func Dispatch(req *rpc.Request) rpc.Response {
 	case "linkUpdate":
 		l, err := LinkUpdate(linkSigned(req))
 		if err != nil {
-			return rpc.Response{Error: err.Error(), Status: 401}
+			return rpc.Response{Error: err.Error(), Status: LinkCheckStatus(err)}
 		}
 		return data(l, nil)
 	case "linkCheck":
 		l, err := LinkCheck(linkSigned(req))
 		if err != nil {
-			return rpc.Response{Error: err.Error(), Status: 401}
+			return rpc.Response{Error: err.Error(), Status: LinkCheckStatus(err)}
 		}
 		return data(l, nil)
 	case "linkSend":
