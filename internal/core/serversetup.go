@@ -688,36 +688,84 @@ func setupOwn(j *SetupJob) error {
 	if err != nil {
 		return err
 	}
-	run := func(what string, req rpc.Request) error {
-		j.line(what)
+	// call asks the new server over the link; lost is a connection lost on the way (not an answer)
+	call := func(req rpc.Request) (r rpc.Response, lost error) {
 		req.By = "setup"
 		b, _ := json.Marshal(req)
 		out, err := LinkSend(j.linkID, "POST", "/api/v1/link/rpc", b)
 		if err != nil {
-			return fmt.Errorf("%s: %v", what, err)
+			return r, err
 		}
-		var r rpc.Response
 		json.Unmarshal(out, &r)
+		return r, nil
+	}
+	run := func(what string, req rpc.Request) error {
+		j.line(what)
+		r, lost := call(req)
+		if lost != nil {
+			return fmt.Errorf("%s: %v", what, lost)
+		}
 		if r.Error != "" {
 			return fmt.Errorf("%s: %s", what, r.Error)
 		}
 		return nil
 	}
-	steps := []struct {
-		what string
-		req  rpc.Request
-	}{
-		{"its apps get names under " + j.Address, rpc.Request{Op: "setDefaultDomain", Params: map[string]string{"domain": j.Address}}},
-		{"adding Cloudflare to its Caddy (a few minutes)", rpc.Request{Op: "caddyPlugin", Params: map[string]string{"provider": "cloudflare"}}},
-		{"asking for *." + j.Address + "'s certificate with this server's Cloudflare token", rpc.Request{Op: "certSet", Params: map[string]string{"domain": j.Address, "provider": "cloudflare", "token": tok}}},
-		{"it adds records for its other names itself", rpc.Request{Op: "ownDNSSet", Params: map[string]string{"on": "true"}}},
+	// hasPlugin says whether its Caddy has the Cloudflare module
+	hasPlugin := func() (bool, error) {
+		r, lost := call(rpc.Request{Op: "certs"})
+		if lost != nil {
+			return false, lost
+		}
+		if r.Error != "" {
+			return false, errors.New(r.Error)
+		}
+		var v CertsView
+		json.Unmarshal(r.Data, &v)
+		return v.Caddy.Modules["cloudflare"], nil
 	}
-	for _, s := range steps {
-		if err := run(s.what, s.req); err != nil {
-			return err
+	if err := run("its apps get names under "+j.Address, rpc.Request{Op: "setDefaultDomain", Params: map[string]string{"domain": j.Address}}); err != nil {
+		return err
+	}
+	// Adding the plugin swaps Caddy's binary and restarts it, and Caddy is what the link reaches it through, so the
+	// answer is usually lost: then wait for it to answer again, with the plugin.
+	if has, _ := hasPlugin(); has {
+		j.line("its Caddy has Cloudflare already")
+	} else {
+		const what = "adding Cloudflare to its Caddy (a few minutes)"
+		j.line(what)
+		r, lost := call(rpc.Request{Op: "caddyPlugin", Params: map[string]string{"provider": "cloudflare"}})
+		if lost == nil && r.Error != "" {
+			return fmt.Errorf("%s: %s", what, r.Error)
+		}
+		if lost != nil {
+			j.line("its Caddy restarted with the plugin, so the answer was lost: waiting for it to answer again")
+			deadline := time.Now().Add(ownPluginWait)
+			for {
+				has, err := hasPlugin()
+				if has {
+					break
+				}
+				if err == nil || time.Now().After(deadline) { // it answers without the plugin, or not at all
+					return fmt.Errorf("%s: its Caddy doesn't have Cloudflare after the restart (%v); add it on its Domains page, then the wildcard there", what, orNil(err))
+				}
+				time.Sleep(linkEvery)
+			}
 		}
 	}
-	return nil
+	if err := run("asking for *."+j.Address+"'s certificate with this server's Cloudflare token", rpc.Request{Op: "certSet", Params: map[string]string{"domain": j.Address, "provider": "cloudflare", "token": tok}}); err != nil {
+		return err
+	}
+	return run("it adds records for its other names itself", rpc.Request{Op: "ownDNSSet", Params: map[string]string{"on": "true"}})
+}
+
+// ownPluginWait is how long setup waits for the new server's Caddy to come back with the Cloudflare plugin.
+var ownPluginWait = 10 * time.Minute
+
+func orNil(err error) any {
+	if err == nil {
+		return "it answered"
+	}
+	return err
 }
 
 // ---- ssh ----
