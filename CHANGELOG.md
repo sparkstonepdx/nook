@@ -1,5 +1,11 @@
 # nook
 
+## 1.58.0
+
+### Minor Changes
+
+- 826f08e: A catalog entry with its own release binary can list `serverPackages`: distro packages the server installs for it with apt (a CI runner's `build-essential`), on install and on every update, official catalog only. The Store shows them before you install.
+
 ## 1.57.1
 
 ### Patch Changes
