@@ -53,10 +53,14 @@ type CatalogApp struct {
 	Artifacts   map[string]Artifact `json:"artifacts,omitempty"` // by GOARCH
 
 	// An app whose files come from apt (#42), official catalog only: apt runs package scripts as root.
-	Apt      *AptSource             `json:"apt,omitempty"`
-	Versions []string               `json:"versions,omitempty"` // majors to choose from ("16", "17"): each install is its own app, named ID-VERSION
-	Mask     []string               `json:"mask,omitempty"`     // the distro's own units to mask (postgresql@{version}-main): nook runs it instead
-	Provides map[string]ProvideSpec `json:"provides,omitempty"` // a service: what it provides (services.go), written to its nook.json
+	Apt      *AptSource `json:"apt,omitempty"`
+	Versions []string   `json:"versions,omitempty"` // majors to choose from ("16", "17"): each install is its own app, named ID-VERSION
+	Mask     []string   `json:"mask,omitempty"`     // the distro's own units to mask (postgresql@{version}-main): nook runs it instead
+	// Debian packages from the distro's own repositories that an app with its own release binary needs on the
+	// server (a CI runner's build-essential): installed with it and on every update, never removed (other apps may
+	// use them). Official catalog only.
+	ServerPackages []string               `json:"serverPackages,omitempty"`
+	Provides       map[string]ProvideSpec `json:"provides,omitempty"` // a service: what it provides (services.go), written to its nook.json
 
 	// Set by nook from the catalog it was read from; whatever a catalog says here is overwritten.
 	Catalog     string `json:"catalog,omitempty"`
@@ -105,6 +109,14 @@ func (a CatalogApp) check() error {
 		}
 	} else if !fileNameRE.MatchString(a.Binary) {
 		return fmt.Errorf("catalog entry %s: bad binary name", a.ID)
+	}
+	if len(a.ServerPackages) > 20 {
+		return fmt.Errorf("catalog entry %s: up to 20 server packages", a.ID)
+	}
+	for _, p := range a.ServerPackages {
+		if !aptPkgRE.MatchString(p) {
+			return fmt.Errorf("catalog entry %s: bad server package %q", a.ID, p)
+		}
 	}
 	for name, body := range a.Files {
 		if !fileNameRE.MatchString(name) || (a.Binary != "" && name == a.Binary) || name == "nook.json" || len(body) > 64<<10 {

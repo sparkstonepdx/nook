@@ -190,6 +190,9 @@ func (h *Host) StoreInstall(o InstallOpts) (err error) {
 			return err
 		}
 	}
+	if err := h.serverPackages(a); err != nil {
+		return err
+	}
 	pkg, done, err := pkgFor(a, j)
 	if err != nil {
 		return err
@@ -278,6 +281,9 @@ func (h *Host) StoreUpdate(app string, force bool) (err error) {
 	h.say("updating %s: %s → %s", app, rec.Version, a.Version)
 	j := startJob(app, "update", a.Name, rec.Version, a.Version)
 	defer func() { j.finish(err) }()
+	if err := h.serverPackages(a); err != nil {
+		return err
+	}
 	pkg, done, err := pkgFor(a, j)
 	if err != nil {
 		return err

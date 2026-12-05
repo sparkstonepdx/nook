@@ -209,3 +209,44 @@ func TestVerifyAptRepo(t *testing.T) {
 		}
 	}
 }
+
+// An app with its own binary can ask for distro packages on the server: checked like apt's, installed with apt-get,
+// and only from the official catalog.
+func TestServerPackages(t *testing.T) {
+	a := CatalogApp{ID: "runners", Name: "Runners", Version: "v0.1.1", Binary: "runners", ServerPackages: []string{"build-essential", "unzip"},
+		Files: map[string]string{"run": "#!/bin/sh\nexec ./runners\n"}}
+	if err := a.check(); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range [][]string{{"unzip; rm -rf /"}, {"-oops"}, make([]string, 21)} {
+		b := a
+		b.ServerPackages = bad
+		for i := range b.ServerPackages {
+			if b.ServerPackages[i] == "" {
+				b.ServerPackages[i] = "pkg"
+			}
+		}
+		if b.check() == nil {
+			t.Fatalf("checked out: %v", bad)
+		}
+	}
+
+	old := aptRun
+	defer func() { aptRun = old }()
+	var ran []string
+	aptRun = func(env []string, name string, args ...string) (string, error) {
+		ran = append(ran, name+" "+strings.Join(args, " "))
+		return "", nil
+	}
+	h := &Host{Out: io.Discard}
+	if err := h.serverPackages(a); err == nil || len(ran) > 0 {
+		t.Fatalf("community catalog: %v %v", err, ran)
+	}
+	a.Official = true
+	if err := h.serverPackages(a); err != nil {
+		t.Fatal(err)
+	}
+	if len(ran) != 2 || ran[0] != "apt-get update -q" || !strings.HasSuffix(ran[1], "--no-install-recommends -o Dpkg::Options::=--force-confold build-essential unzip") {
+		t.Fatalf("ran %q", ran)
+	}
+}
