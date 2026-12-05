@@ -274,6 +274,27 @@ func (h *Host) aptInstall(a CatalogApp, repos map[string]AptRepo, upgrade bool) 
 	return nil
 }
 
+// serverPackages installs the distro packages an app with its own binary needs on the server (serverPackages),
+// or brings them up to date: apt-get install does both.
+func (h *Host) serverPackages(a CatalogApp) error {
+	if len(a.ServerPackages) == 0 {
+		return nil
+	}
+	if !a.Official {
+		return errors.New("only apps from the official catalog may install packages on the server")
+	}
+	h.say("apt: updating the package lists")
+	if out, err := aptRun(nil, "apt-get", "update", "-q"); err != nil {
+		return fmt.Errorf("apt-get update: %v\n%s", err, lastLines(out, 6))
+	}
+	h.say("apt: installing %s for %s", strings.Join(a.ServerPackages, " "), a.Name)
+	args := []string{"install", "-y", "-q", "--no-install-recommends", "-o", "Dpkg::Options::=--force-confold"}
+	if out, err := aptRun(nil, "apt-get", append(args, a.ServerPackages...)...); err != nil {
+		return fmt.Errorf("apt-get install: %v\n%s", err, lastLines(out, 8))
+	}
+	return nil
+}
+
 // aptVersion is what apt has installed of an app's first package ("" if it can't tell).
 func aptVersion(a CatalogApp) string {
 	if a.Apt == nil || len(a.Apt.Packages) == 0 {
