@@ -11,7 +11,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 
@@ -126,6 +125,7 @@ func (s *Server) linkAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if resp, ok := call("linkHello", rpc.Request{Secret: secret, Set: map[string]string{"body": string(body)}}); ok {
+			s.kickUserSync() // a server just linked with this one
 			w.Header().Set("Content-Type", "application/json")
 			w.Write(resp.Data)
 		}
@@ -183,7 +183,7 @@ func (s *Server) linkAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 // SyncUsers swaps logins with every linked server of your own: each takes the other's newer changes.
-func (s *Server) SyncUsers() {
+func (s *Server) SyncUsers() (failed bool) {
 	for _, l := range s.links().Links {
 		if l.Kind != "same" {
 			continue
@@ -192,6 +192,7 @@ func (s *Server) SyncUsers() {
 		out, err := s.linkSend(l.ID, "/api/v1/link/users", b, time.Minute)
 		if err != nil {
 			log.Printf("logins with %s: %v", l.Name, err)
+			failed = true
 			continue
 		}
 		var in UsersExport
@@ -199,34 +200,44 @@ func (s *Server) SyncUsers() {
 			s.Store.Merge(in)
 		}
 	}
+	return failed
 }
 
-// RunUserSync keeps logins in step: after every change here, and every 10 minutes for ones missed.
-func (s *Server) RunUserSync() {
-	kick := make(chan struct{}, 1)
-	s.Store.OnChange = func() {
-		select {
-		case kick <- struct{}{}:
-		default:
-		}
+func (s *Server) userSync() chan struct{} {
+	s.userSyncOnce.Do(func() { s.userSyncCh = make(chan struct{}, 1) })
+	return s.userSyncCh
+}
+
+// kickUserSync has RunUserSync send logins to linked servers now.
+func (s *Server) kickUserSync() {
+	select {
+	case s.userSync() <- struct{}{}:
+	default:
 	}
-	t := time.NewTicker(10 * time.Minute)
-	// and at once for a server linked from elsewhere (a server setup, the CLI): checked every 30 seconds
-	look := time.NewTicker(30 * time.Second)
-	known := s.linkIDs()
+}
+
+// RunUserSync keeps logins in step with linked servers when something changes: a login here, or a server
+// linked (this side's join, or the other side's hello here). It doesn't poll. A server that couldn't be
+// reached is tried again after a minute, doubling to half an hour, until it can.
+func (s *Server) RunUserSync() {
+	s.Store.OnChange = s.kickUserSync
+	backoff := time.Minute
 	for {
-		s.SyncUsers()
-	wait:
+		var retry <-chan time.Time
+		if s.SyncUsers() {
+			retry = time.After(backoff)
+			backoff = min(backoff*2, 30*time.Minute)
+		} else {
+			backoff = time.Minute
+		}
 		select {
-		case <-kick:
+		case <-s.userSync():
 			time.Sleep(time.Second) // a member invite is two changes
-		case <-t.C:
-		case <-look.C:
-			ids := s.linkIDs()
-			if ids == known {
-				goto wait
+			select {
+			case <-s.userSync():
+			default:
 			}
-			known = ids
+		case <-retry: // nil, and never ready, when every server was reached
 		}
 	}
 }
@@ -317,15 +328,4 @@ func (s *Server) moveApp(c *ctx) (any, error) {
 	}
 	log.WriteString("Now point its domains' DNS at the new server, and give its repo the new deploy token.\n")
 	return done(true, map[string]any{"token": res.Token, "server": to}), nil
-}
-
-func (s *Server) linkIDs() string {
-	var ids []string
-	for _, l := range s.links().Links {
-		if l.Kind == "same" {
-			ids = append(ids, l.ID)
-		}
-	}
-	sort.Strings(ids)
-	return strings.Join(ids, " ")
 }

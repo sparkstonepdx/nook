@@ -164,7 +164,8 @@ var (
 )
 
 // KickOwnDNS has the watcher look at this server's names now: after a deploy or any change to Caddy's sites,
-// or the dashboard's address. From nook-admin, it tells the helper (best effort: the hourly pass is the backstop).
+// or the dashboard's address. From nook-admin, it tells the helper (best effort: a kick the helper missed is
+// made up when it next starts, since it looks at every name then).
 func KickOwnDNS() {
 	if !inHelper {
 		if OwnDNSOn() {
@@ -178,12 +179,33 @@ func KickOwnDNS() {
 	}
 }
 
-// WatchOwnDNS adds records when this server's names change, and hourly for names whose try is due again (and
-// any change nook-admin couldn't tell it about).
+// nextOwnDNSRetry is when the earliest name that failed (a Cloudflare error) is due another try, if any. Names in
+// any other state wait for the next change to this server's names.
+func nextOwnDNSRetry(st ownDNSState, now time.Time) (time.Duration, bool) {
+	var next time.Duration
+	found := false
+	for _, n := range st.Names {
+		if n.State != "error" {
+			continue
+		}
+		d := time.Unix(n.At, 0).Add(ownDNSAgain["error"]).Sub(now)
+		if !found || d < next {
+			next, found = max(d, time.Second), true
+		}
+	}
+	return next, found
+}
+
+// WatchOwnDNS adds records when this server's names change, and retries a name that failed when its retry is
+// due. It doesn't poll: a record changed somewhere else is looked at again on the next change here.
 func WatchOwnDNS() {
 	h := New(log.Writer())
 	for {
 		h.OwnDNS()
+		var retry <-chan time.Time
+		if d, ok := nextOwnDNSRetry(loadOwnDNS(), time.Now()); ok {
+			retry = time.After(d)
+		}
 		select {
 		case <-ownDNSKick:
 			time.Sleep(2 * time.Second) // a sync of every app kicks once per app: take them together
@@ -191,7 +213,7 @@ func WatchOwnDNS() {
 			case <-ownDNSKick:
 			default:
 			}
-		case <-time.After(time.Hour):
+		case <-retry: // nil, and never ready, when nothing failed
 		}
 	}
 }
