@@ -1,5 +1,11 @@
 # nook
 
+## 1.59.2
+
+### Patch Changes
+
+- 599c541: Own DNS records and logins between linked servers no longer poll: own DNS looks at names when they change and when nook starts, and retries only a name that failed; logins go to linked servers on each change or new link, and a server that couldn't be reached is retried after a minute, backing off to half an hour.
+
 ## 1.59.1
 
 ### Patch Changes
