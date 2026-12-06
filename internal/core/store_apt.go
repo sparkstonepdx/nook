@@ -284,15 +284,42 @@ func (h *Host) serverPackages(a CatalogApp) error {
 		return errors.New("only apps from the official catalog may install packages on the server")
 	}
 	h.say("apt: updating the package lists")
-	if out, err := aptRun(nil, "apt-get", "update", "-q"); err != nil {
+	if out, err := aptRun(nil, "apt-get", "-o", "DPkg::Lock::Timeout=300", "update", "-q"); err != nil {
 		return fmt.Errorf("apt-get update: %v\n%s", err, lastLines(out, 6))
 	}
 	h.say("apt: installing %s for %s", strings.Join(a.ServerPackages, " "), a.Name)
-	args := []string{"install", "-y", "-q", "--no-install-recommends", "-o", "Dpkg::Options::=--force-confold"}
+	args := []string{"-o", "DPkg::Lock::Timeout=300", "install", "-y", "-q", "--no-install-recommends", "-o", "Dpkg::Options::=--force-confold"}
 	if out, err := aptRun(nil, "apt-get", append(args, a.ServerPackages...)...); err != nil {
 		return fmt.Errorf("apt-get install: %v\n%s", err, lastLines(out, 8))
 	}
 	return nil
+}
+
+// missingServerPackages is which of an app's server packages dpkg doesn't have installed.
+func missingServerPackages(a CatalogApp) []string {
+	var out []string
+	for _, p := range a.ServerPackages {
+		st, err := aptRun(nil, "dpkg-query", "-W", "-f=${Status}", p)
+		if err != nil || !strings.HasSuffix(strings.TrimSpace(st), " installed") {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// EnsureServerPackages installs any server packages an installed store app's entry lists that the server lacks:
+// an app updated by a nook older than serverPackages (or whose packages were removed by hand) gets them without
+// waiting for its next version. Run when the helper starts and in the nightly store check.
+func (h *Host) EnsureServerPackages() {
+	for app, rec := range readInstalled() {
+		a, err := findCatalogApp(rec.Catalog, rec.ID)
+		if err != nil || len(a.ServerPackages) == 0 || len(missingServerPackages(a)) == 0 {
+			continue
+		}
+		if err := h.serverPackages(a); err != nil {
+			h.say("%s: %v", app, err)
+		}
+	}
 }
 
 // aptVersion is what apt has installed of an app's first package ("" if it can't tell).
