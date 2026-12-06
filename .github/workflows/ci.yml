@@ -23,10 +23,11 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - name: Dashboard UI build is committed and current
+      - name: Dashboard UI typechecks, and its build is committed and current
         working-directory: dashboard/ui
         run: |
           npm ci
+          npx tsc --noEmit -p .
           npm run build
           git diff --exit-code -- ../public || { echo "dashboard/public is stale: run npm run build in dashboard/ui and commit it"; exit 1; }
   changeset:
