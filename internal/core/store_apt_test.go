@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -246,7 +247,33 @@ func TestServerPackages(t *testing.T) {
 	if err := h.serverPackages(a); err != nil {
 		t.Fatal(err)
 	}
-	if len(ran) != 2 || ran[0] != "apt-get update -q" || !strings.HasSuffix(ran[1], "--no-install-recommends -o Dpkg::Options::=--force-confold build-essential unzip") {
+	if len(ran) != 2 || ran[0] != "apt-get -o DPkg::Lock::Timeout=300 update -q" || !strings.HasSuffix(ran[1], "--no-install-recommends -o Dpkg::Options::=--force-confold build-essential unzip") {
 		t.Fatalf("ran %q", ran)
+	}
+}
+
+// An app updated by an older nook gets the server packages it lacks, and only those apps run apt.
+func TestEnsureServerPackages(t *testing.T) {
+	a := CatalogApp{ID: "runners", Official: true, ServerPackages: []string{"build-essential", "unzip"}}
+	old := aptRun
+	defer func() { aptRun = old }()
+	installed := map[string]bool{"unzip": true}
+	var ran []string
+	aptRun = func(env []string, name string, args ...string) (string, error) {
+		if name == "dpkg-query" {
+			if installed[args[len(args)-1]] {
+				return "install ok installed", nil
+			}
+			return "", errors.New("no packages found")
+		}
+		ran = append(ran, name+" "+strings.Join(args, " "))
+		return "", nil
+	}
+	if m := missingServerPackages(a); len(m) != 1 || m[0] != "build-essential" {
+		t.Fatalf("missing: %v", m)
+	}
+	installed["build-essential"] = true
+	if m := missingServerPackages(a); len(m) != 0 || len(ran) != 0 {
+		t.Fatalf("all there: %v %v", m, ran)
 	}
 }

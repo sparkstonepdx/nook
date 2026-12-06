@@ -357,6 +357,7 @@ func (h *Host) StoreCheck() error {
 			errs = append(errs, err.Error())
 		}
 	}
+	h.EnsureServerPackages()
 	for app, rec := range readInstalled() {
 		a, err := findCatalogApp(rec.Catalog, rec.ID)
 		if err == nil && a.Apt != nil { // apt's updates within the major, if the policy takes updates at all
