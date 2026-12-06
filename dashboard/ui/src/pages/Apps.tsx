@@ -13,7 +13,7 @@ import { readStored, storedSignal, writeStored } from "../storage";
 import { AppBackupRow } from "../backups";
 
 type Site = { name: string; host: string; running: boolean; live: boolean; port: string; ActiveState?: string; SubState?: string; MainPID?: string; MemoryCurrent?: string; NRestarts?: string; kind: "static" | "web" | "service" | "cron"; schedule?: string; next?: string; last?: string; result?: string; health?: string; healthy?: boolean; healthError?: string; strict?: boolean };
-type App = { name: string; changed: number; memory: string; memoryMax: string; cpu: string; watcher: string; sites: Site[]; redirects: string[]; grants: string[][]; login: boolean; loginApp: boolean; ports: number[]; portsAsk: number[] };
+type App = { name: string; changed: number; memory: string; memoryMax: string; cpu: string; tasks: string; tasksMax: string; watcher: string; sites: Site[]; redirects: string[]; grants: string[][]; login: boolean; loginApp: boolean; ports: number[]; portsAsk: number[] };
 type Overview = { baseDomain: string; apps: App[]; system: { free: string; df: string; caddy: string }; defaults: { memory: string; cpu: string; tasks: string } };
 
 const mb = (v?: string) => (v && /^\d+$/.test(v) ? `${Math.round(Number(v) / 1048576)}M` : "");
@@ -370,6 +370,7 @@ function LimitsSheet(props: { app?: App; onClose: () => void; after: (p?: Promis
           // would otherwise put them back over what's being typed
           const memoryMax = untrack(() => /^\d+[KMG]$/.test(a().memoryMax || "") ? a().memoryMax : "");
           const cpu = untrack(() => /^\d+%$/.test(cpuPct(a().cpu)) ? cpuPct(a().cpu) : "");
+          const tasksMax = untrack(() => /^\d+$/.test(a().tasksMax || "") ? a().tasksMax : "");
           return (
           <form id="limits" onSubmit={(e) => {
             e.preventDefault();
@@ -383,7 +384,9 @@ function LimitsSheet(props: { app?: App; onClose: () => void; after: (p?: Promis
               <Field label="Memory" hint="512M, 2G"><input class="input" name="memory" value={memoryMax} placeholder="keep" pattern="\s*\d+(\.\d)?\s*[KkMmGg]([Ii]?[Bb])?\s*" title="A number and K, M or G, like 512M or 2g" /></Field>
               <Field label="CPU" hint="100% is one core"><input class="input" name="cpu" value={cpu} placeholder="keep" pattern="\s*\d+\s*%?\s*" title="A percent, like 50% (100% is one core)" /></Field>
             </div>
-            <Field label="Processes and threads" hint="Empty fields keep what's set now."><input class="input" name="tasks" placeholder="keep" pattern="\d+" /></Field>
+            <Field label="Processes and threads" hint={`${/^\d+$/.test(a().tasks || "") ? `Running ${a().tasks} now. ` : ""}All of the app's together; a build runner needs thousands.`}>
+              <input class="input" name="tasks" value={tasksMax} placeholder="keep" pattern="\d+" inputmode="numeric" title="A whole number, like 4096" />
+            </Field>
           </form>
           );
         }}

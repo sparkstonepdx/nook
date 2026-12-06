@@ -198,7 +198,7 @@ func (h *Host) StoreInstall(o InstallOpts) (err error) {
 		return err
 	}
 	defer done()
-	if _, err := h.Create(CreateOpts{Name: o.App, Memory: a.Memory, CPU: a.CPU}); err != nil {
+	if _, err := h.Create(CreateOpts{Name: o.App, Memory: a.Memory, CPU: a.CPU, Tasks: a.Tasks}); err != nil {
 		return err
 	}
 	// a failed install removes the app it just made, so the same name can be tried again

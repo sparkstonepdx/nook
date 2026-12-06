@@ -222,6 +222,8 @@ type AppInfo struct {
 	Memory    string     `json:"memory"`
 	MemoryMax string     `json:"memoryMax"`
 	CPU       string     `json:"cpu"`
+	Tasks     string     `json:"tasks"`    // processes and threads running now
+	TasksMax  string     `json:"tasksMax"` // and the most it may run
 	Watcher   string     `json:"watcher"`
 	Sites     []SiteInfo `json:"sites"`
 	Redirects []string   `json:"redirects"`
@@ -253,12 +255,12 @@ func (h *Host) Overview() map[string]any {
 		for _, l := range live {
 			liveSet[l] = true
 		}
-		slice := UnitProps("nook-"+a+".slice", "MemoryCurrent", "MemoryMax", "CPUQuotaPerSecUSec")
+		slice := UnitProps("nook-"+a+".slice", "MemoryCurrent", "MemoryMax", "CPUQuotaPerSecUSec", "TasksCurrent", "TasksMax")
 		watcher := UnitProps("nook-sync@"+a+".path", "ActiveState")["ActiveState"]
 		if watcher == "" {
 			watcher = "?"
 		}
-		info := AppInfo{Name: a, Memory: mb(slice["MemoryCurrent"]), MemoryMax: mb(slice["MemoryMax"]), CPU: slice["CPUQuotaPerSecUSec"], Watcher: watcher, Redirects: red, Sites: []SiteInfo{}, Grants: [][]string{}, Login: AppLogin(a), Ports: orEmpty(GrantedPorts(a)), PortsAsk: orEmpty(askedPorts(a))}
+		info := AppInfo{Name: a, Memory: mb(slice["MemoryCurrent"]), MemoryMax: mb(slice["MemoryMax"]), CPU: slice["CPUQuotaPerSecUSec"], Tasks: slice["TasksCurrent"], TasksMax: slice["TasksMax"], Watcher: watcher, Redirects: red, Sites: []SiteInfo{}, Grants: [][]string{}, Login: AppLogin(a), Ports: orEmpty(GrantedPorts(a)), PortsAsk: orEmpty(askedPorts(a))}
 		if info.Redirects == nil {
 			info.Redirects = []string{}
 		}
