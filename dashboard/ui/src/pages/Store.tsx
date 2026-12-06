@@ -11,7 +11,7 @@ type Phase = "form" | "running" | "done" | "failed";
 type EnvField = { key: string; desc?: string; default?: string; secret?: boolean; required?: boolean };
 type Image = { path: string; sha256: string; alt?: string; width?: number; height?: number };
 type CatalogApp = { versions?: string[]; apt?: { packages: string[] }; serverPackages?: string[]; id: string; name: string; description: string; homepage?: string; repo?: string; license?: string; version: string; kind?: string; site?: string; memory?: string; needs?: string[]; provides?: Record<string, { desc?: string }>; ports?: number[]; env?: EnvField[]; icon?: Image; screenshots?: Image[]; artifacts?: Record<string, unknown>; catalog: string; catalogName: string; official?: boolean };
-type Row = { app: string; id: string; name: string; version: string; latest: string; available: boolean; site: string; policy: string; url?: string; lastError?: string; catalog?: string; catalogName: string; official: boolean };
+type Row = { app: string; id: string; name: string; version: string; latest: string; available: boolean; site: string; policy: string; url?: string; lastError?: string; catalog?: string; catalogName: string; official: boolean; serverPackages?: { name: string; installed: boolean }[] };
 type CatalogInfo = { id: string; name: string; repo?: string; url: string; official: boolean; fingerprint: string; apps: number; fetchedAt?: string; error?: string };
 type View = { catalog: CatalogApp[]; catalogs: CatalogInfo[]; fetchedAt: string; error?: string; installed: Row[]; taken?: string[] };
 
@@ -332,6 +332,7 @@ function InstalledSheet(props: { row?: Row; onClose: () => void; onDone: () => v
   const [phase, setPhaseNow] = createSignal<Phase>("form");
   const [out, setOutNow] = createSignal("");
   const [target, setTarget] = createSignal("");
+  const [installingPkgs, setInstallingPkgs] = createSignal(false);
   let session = 0; // a run started before the sheet was closed doesn't write into the next one
   const guard = <T,>(f: (v: T) => void) => { const s = session; return (v: T) => { if (s === session) f(v); }; };
   // an update the daily check started, or one started before the sheet was closed, shows here too, and stays
@@ -362,7 +363,14 @@ function InstalledSheet(props: { row?: Row; onClose: () => void; onDone: () => v
               <dt>From</dt><dd><Origin official={r().official} name={r().catalogName} /></dd>
               <dt>Version</dt><dd class="mono">{r().version}<Show when={r().available}> · {r().latest} available</Show></dd>
               <dt>Site</dt><dd><Show when={r().url} fallback={<span class="mono">{r().site}</span>}><a class="link" href={r().url} target="_blank" rel="noopener">{r().site}</a></Show></dd>
+              <Show when={r().serverPackages?.length}>
+                <dt>On the server</dt>
+                <dd class="pkg-list"><For each={r().serverPackages}>{(p) => <span class={`badge ${p.installed ? "badge-success" : "badge-error"}`}><span class="mono">{p.name}</span> {p.installed ? "installed" : "missing"}</span>}</For></dd>
+              </Show>
             </dl>
+            <Show when={r().serverPackages?.some((p) => !p.installed)}>
+              <div class="note note-warn"><span>{r().name} needs packages that aren't on the server. nook installs them with the app, on updates and every night, or now with Install missing.</span></div>
+            </Show>
             <Show when={r().lastError}><div class="note note-bad">The last update didn't come up, so it was rolled back: {r().lastError}</div></Show>
             <Field label="Updates" hint={policyHint[r().policy]}>
               <select class="select" onChange={async (e) => {
@@ -376,6 +384,18 @@ function InstalledSheet(props: { row?: Row; onClose: () => void; onDone: () => v
             <div class="actions-grid">
               <Show when={r().available}>
                 <button class="btn" onClick={async () => { const a = r().app; setTarget(r().latest); await run(`/api/store/${a}/update`, {}, props.poll, guard(setPhaseNow), guard(setOutNow)); props.onDone(); }}>Update to {r().latest}</button>
+              </Show>
+              <Show when={r().serverPackages?.some((p) => !p.installed)}>
+                <button class="btn" disabled={installingPkgs()} onClick={async () => {
+                  setInstallingPkgs(true);
+                  await attempt("Couldn't install the packages", async () => {
+                    const res = await api<{ ok: boolean; out: string }>(`/api/store/${r().app}/packages`, {});
+                    if (!res.ok) throw new Error(res.out.trim().split("\n").slice(-3).join(" "));
+                    say(`${r().app}: packages installed`, { kind: "success" });
+                  });
+                  setInstallingPkgs(false);
+                  props.onDone();
+                }}>{installingPkgs() ? "Installing…" : "Install missing"}</button>
               </Show>
               <A class="btn btn-secondary" href={`/apps/${r().app}/env`}>Settings</A>
             </div>
