@@ -1,5 +1,11 @@
 # nook
 
+## 1.59.1
+
+### Patch Changes
+
+- 4f7c19f: Missing server packages are no longer checked in the nightly store check; nook still checks when it starts (so right after an update), and the Store sheet's Install missing does it on demand.
+
 ## 1.59.0
 
 ### Minor Changes
