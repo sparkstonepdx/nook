@@ -506,6 +506,8 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		return data(struct{}{}, nil)
 	case "storeUpdate":
 		return command("nook-admin store update "+p["app"], func(h *Host) error { return h.StoreUpdate(p["app"], p["force"] == "true") })
+	case "storeServerPackages":
+		return command("nook-admin store packages "+p["app"], func(h *Host) error { return h.StoreServerPackages(p["app"]) })
 	case "storePolicy":
 		if err := StoreSetPolicy(p["app"], p["policy"]); err != nil {
 			return data(nil, err)

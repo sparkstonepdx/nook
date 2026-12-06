@@ -9,7 +9,7 @@ import (
 )
 
 func storeCmd(h *core.Host, args []string) {
-	usage := fmt.Errorf("usage: nook-admin store [list] | catalogs [add REPO|URL | rm ID] | install ID [--catalog C] [--app NAME] [--site S] [--policy P] [--env K=V ...] | update APP [--force] | policy APP P | check")
+	usage := fmt.Errorf("usage: nook-admin store [list] | catalogs [add REPO|URL | rm ID] | install ID [--catalog C] [--app NAME] [--site S] [--policy P] [--env K=V ...] | update APP [--force] | packages APP | policy APP P | check")
 	if len(args) == 0 || args[0] == "list" {
 		v := core.StoreOverview(len(args) > 1 && args[1] == "--refresh")
 		if v.Error != "" {
@@ -106,6 +106,11 @@ func storeCmd(h *core.Host, args []string) {
 			die(usage)
 		}
 		die(h.StoreUpdate(args[1], len(args) > 2 && args[2] == "--force"))
+	case "packages":
+		if len(args) != 2 {
+			die(usage)
+		}
+		die(h.StoreServerPackages(args[1]))
 	case "policy":
 		if len(args) != 3 {
 			die(usage)

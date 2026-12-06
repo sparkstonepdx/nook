@@ -473,6 +473,13 @@ type StoreRow struct {
 	Latest      string `json:"latest"`
 	Available   bool   `json:"available"`
 	URL         string `json:"url,omitempty"`
+	// the distro packages its entry asks for on the server, and whether each is installed
+	ServerPackages []PackageState `json:"serverPackages,omitempty"`
+}
+
+type PackageState struct {
+	Name      string `json:"name"`
+	Installed bool   `json:"installed"`
 }
 
 func StoreOverview(refresh bool) StoreView {
@@ -521,6 +528,10 @@ func StoreOverview(refresh bool) StoreView {
 			row.Name, row.Latest, row.Available = a.Name, a.Version, versionNewer(a.Version, rec.Version)
 			if a.kind() == "web" {
 				row.URL = "https://" + names.HostOf(rec.Site, base)
+			}
+			missing := missingServerPackages(a)
+			for _, p := range a.ServerPackages {
+				row.ServerPackages = append(row.ServerPackages, PackageState{p, !slices.Contains(missing, p)})
 			}
 		}
 		v.Installed = append(v.Installed, row)

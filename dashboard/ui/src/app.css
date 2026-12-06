@@ -73,6 +73,7 @@ form.stack > .label, .sheet-body .label { margin-bottom: 0; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-xs) var(--space-lg); margin: 0; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
+.facts .pkg-list { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
 .actions-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); gap: var(--space-sm); }
 .remove, .delete { align-self: flex-start; }
 .danger-zone { display: flex; flex-direction: column; gap: var(--space-md); }

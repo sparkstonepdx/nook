@@ -307,6 +307,23 @@ func missingServerPackages(a CatalogApp) []string {
 	return out
 }
 
+// StoreServerPackages installs the server packages one installed store app lists (the dashboard's button for
+// missing ones). apt-get install also brings installed ones up to date.
+func (h *Host) StoreServerPackages(app string) error {
+	rec, ok := readInstalled()[app]
+	if !ok {
+		return fmt.Errorf("%s wasn't installed from the store", app)
+	}
+	a, err := findCatalogApp(rec.Catalog, rec.ID)
+	if err != nil {
+		return err
+	}
+	if len(a.ServerPackages) == 0 {
+		return fmt.Errorf("%s doesn't ask for packages on the server", app)
+	}
+	return h.serverPackages(a)
+}
+
 // EnsureServerPackages installs any server packages an installed store app's entry lists that the server lacks:
 // an app updated by a nook older than serverPackages (or whose packages were removed by hand) gets them without
 // waiting for its next version. Run when the helper starts and in the nightly store check.
