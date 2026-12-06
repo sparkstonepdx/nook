@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestOwnDNS(t *testing.T) {
@@ -111,4 +112,25 @@ func TestKickOwnDNS(t *testing.T) {
 		t.Fatalf("kicked %d, queued %d", kicked, len(ownDNSKick))
 	}
 	<-ownDNSKick
+}
+
+// Only a name that failed gets a retry timer; everything else waits for the next change.
+func TestOwnDNSRetry(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	st := ownDNSState{Names: map[string]OwnDNSName{
+		"a.example.com": {Name: "a.example.com", State: "here", At: now.Unix()},
+		"b.example.com": {Name: "b.example.com", State: "elsewhere", At: now.Unix()},
+	}}
+	if _, ok := nextOwnDNSRetry(st, now); ok {
+		t.Fatal("a retry with nothing failed")
+	}
+	st.Names["c.example.com"] = OwnDNSName{Name: "c.example.com", State: "error", At: now.Add(-10 * time.Minute).Unix()}
+	st.Names["d.example.com"] = OwnDNSName{Name: "d.example.com", State: "error", At: now.Add(-40 * time.Minute).Unix()}
+	if d, ok := nextOwnDNSRetry(st, now); !ok || d != time.Second {
+		t.Fatalf("overdue: %v %v", d, ok)
+	}
+	delete(st.Names, "d.example.com")
+	if d, ok := nextOwnDNSRetry(st, now); !ok || d != 20*time.Minute {
+		t.Fatalf("due in 20 minutes: %v %v", d, ok)
+	}
 }

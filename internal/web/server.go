@@ -38,6 +38,9 @@ type Server struct {
 	tickets map[string]int64 // spent login tickets (nonce -> expiry), so each works once
 
 	live *hub // the live watchers (live.go)
+
+	userSyncOnce sync.Once
+	userSyncCh   chan struct{} // wakes RunUserSync (link.go)
 }
 
 type failState struct {
@@ -303,7 +306,7 @@ func (s *Server) routes() []route {
 			return nil, fail(502, err.Error())
 		}
 		if resp.OK {
-			go s.SyncUsers()
+			s.kickUserSync()
 		}
 		return map[string]any{"ok": resp.OK, "code": resp.Code, "cmd": resp.Cmd, "out": resp.Out}, nil
 	})
