@@ -1,5 +1,15 @@
 # nook
 
+## 1.59.0
+
+### Minor Changes
+
+- 241851e: An installed store app's sheet shows each server package it needs as installed or missing, with Install missing to put them in place now (also `nook-admin store packages APP`).
+
+### Patch Changes
+
+- b6ea471: Server packages an installed app lists are put in place if they're missing, when nook starts and in the nightly store check, so an app updated before nook knew about `serverPackages` gets them without waiting for its next version. apt waits for another apt run to finish instead of failing.
+
 ## 1.58.0
 
 ### Minor Changes
