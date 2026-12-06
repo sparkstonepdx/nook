@@ -326,7 +326,7 @@ func (h *Host) StoreServerPackages(app string) error {
 
 // EnsureServerPackages installs any server packages an installed store app's entry lists that the server lacks:
 // an app updated by a nook older than serverPackages (or whose packages were removed by hand) gets them without
-// waiting for its next version. Run when the helper starts and in the nightly store check.
+// waiting for its next version. Run when the helper starts, so right after a nook update.
 func (h *Host) EnsureServerPackages() {
 	for app, rec := range readInstalled() {
 		a, err := findCatalogApp(rec.Catalog, rec.ID)

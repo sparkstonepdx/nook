@@ -369,7 +369,7 @@ function InstalledSheet(props: { row?: Row; onClose: () => void; onDone: () => v
               </Show>
             </dl>
             <Show when={r().serverPackages?.some((p) => !p.installed)}>
-              <div class="note note-warn"><span>{r().name} needs packages that aren't on the server. nook installs them with the app, on updates and every night, or now with Install missing.</span></div>
+              <div class="note note-warn"><span>{r().name} needs packages that aren't on the server. nook installs them with the app and on its updates, or now with Install missing.</span></div>
             </Show>
             <Show when={r().lastError}><div class="note note-bad">The last update didn't come up, so it was rolled back: {r().lastError}</div></Show>
             <Field label="Updates" hint={policyHint[r().policy]}>
