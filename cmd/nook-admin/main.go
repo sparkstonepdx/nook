@@ -192,6 +192,9 @@ func main() {
 	case "login":
 		needRoot()
 		loginCmd(h, args)
+	case "docker":
+		needRoot()
+		dockerCmd(h, args)
 	case "ports":
 		needRoot()
 		portsCmd(h, args)

@@ -634,7 +634,7 @@ RestrictRealtime=yes
 LockPersonality=yes
 SystemCallArchitectures=native
 CapabilityBoundingSet=
-` + calls
+` + calls + dockerLines(app)
 }
 
 // envLines is the unit's EnvironmentFile lines, general to specific (see env.go).

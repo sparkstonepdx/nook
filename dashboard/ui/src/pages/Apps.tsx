@@ -13,8 +13,8 @@ import { readStored, storedSignal, writeStored } from "../storage";
 import { AppBackupRow } from "../backups";
 
 type Site = { name: string; host: string; running: boolean; live: boolean; port: string; ActiveState?: string; SubState?: string; MainPID?: string; MemoryCurrent?: string; NRestarts?: string; kind: "static" | "web" | "service" | "cron"; schedule?: string; next?: string; last?: string; result?: string; health?: string; healthy?: boolean; healthError?: string; strict?: boolean };
-type App = { name: string; changed: number; memory: string; memoryMax: string; cpu: string; tasks: string; tasksMax: string; watcher: string; sites: Site[]; redirects: string[]; grants: string[][]; login: boolean; loginApp: boolean; ports: number[]; portsAsk: number[] };
-type Overview = { baseDomain: string; apps: App[]; system: { free: string; df: string; caddy: string }; defaults: { memory: string; cpu: string; tasks: string } };
+type App = { name: string; changed: number; memory: string; memoryMax: string; cpu: string; tasks: string; tasksMax: string; watcher: string; sites: Site[]; redirects: string[]; grants: string[][]; login: boolean; loginApp: boolean; docker: boolean; ports: number[]; portsAsk: number[] };
+type Overview = { baseDomain: string; apps: App[]; system: { free: string; df: string; caddy: string; docker?: string }; defaults: { memory: string; cpu: string; tasks: string } };
 
 const mb = (v?: string) => (v && /^\d+$/.test(v) ? `${Math.round(Number(v) / 1048576)}M` : "");
 export const grantLabel = (k: string, n: string) => (k === "domain" ? `${n} + *.${n}` : k === "sub" ? `*.${n}` : k === "port-domain" || k === "port-host" ? `${n} ports` : n);
@@ -187,7 +187,7 @@ export default function Apps() {
 
       <Show when={data()}>{(d) => <NewApp open={creating()} defaults={d().defaults} onClose={() => setCreating(false)} onDone={() => refetch()} />}</Show>
       <SiteSheet app={site()?.app ?? ""} site={siteOf()} onClose={() => setSite(null)} after={after} />
-      <ManageSheet app={appOf(manage())} onClose={() => setManage(null)} after={after} onLimits={(a) => { setManage(null); setLimits(a); }} />
+      <ManageSheet app={appOf(manage())} docker={!!data()?.system.docker} onClose={() => setManage(null)} after={after} onLimits={(a) => { setManage(null); setLimits(a); }} />
       <LimitsSheet app={appOf(limits())} onClose={() => setLimits(null)} after={after} />
     </>
   );
@@ -299,7 +299,7 @@ function SiteSheet(props: { app: string; site?: Site; onClose: () => void; after
   );
 }
 
-function ManageSheet(props: { app?: App; onClose: () => void; after: (p?: Promise<unknown>) => void; onLimits: (app: string) => void }) {
+function ManageSheet(props: { app?: App; docker: boolean; onClose: () => void; after: (p?: Promise<unknown>) => void; onLimits: (app: string) => void }) {
   const [confirm, setConfirm] = createSignal("");
   const a = () => props.app!;
   return (
@@ -323,6 +323,15 @@ function ManageSheet(props: { app?: App; onClose: () => void; after: (p?: Promis
             }} />
             <span><span>Nook login</span><small>{a().loginApp ? "This app asks for it itself: its sites need a nook login, or a deploy token for scripts. Admins and users given this app get in." : "Every site of this app, previews too, asks for a nook login first. Admins and users given this app get in; deploy tokens still work for scripts."}</small></span>
           </label>
+          <Show when={props.docker || a().docker}>
+          <label class="switch-row">
+            <input type="checkbox" role="switch" checked={a().docker} onChange={(e) => {
+              const on = e.currentTarget.checked;
+              props.after(runCmd(on ? `${a().name} may use Docker` : `${a().name} can't use Docker`, `/api/apps/${a().name}/docker`, { on }));
+            }} />
+            <span><span>Docker</span><small>Lets it use the server's Docker, which is root on this server: what it runs in containers is outside its sandbox and limits. For your own CI runners.</small></span>
+          </label>
+          </Show>
           <Show when={a().ports.length || a().portsAsk.length}>
             <ul class="list">
               <Show when={a().ports.length}>

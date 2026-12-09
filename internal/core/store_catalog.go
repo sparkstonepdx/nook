@@ -46,7 +46,8 @@ type CatalogApp struct {
 	Ports       []int               `json:"ports,omitempty"`     // public ports it listens on itself (mail); installing grants them
 	Memory      string              `json:"memory,omitempty"`
 	CPU         string              `json:"cpu,omitempty"`
-	Tasks       string              `json:"tasks,omitempty"` // processes and threads, all together (TasksMax); a build runner needs thousands
+	Docker      bool                `json:"docker,omitempty"` // may use the server's Docker (official catalog only; asked for at install)
+	Tasks       string              `json:"tasks,omitempty"`  // processes and threads, all together (TasksMax); a build runner needs thousands
 	Needs       []string            `json:"needs,omitempty"`
 	Env         []EnvField          `json:"env,omitempty"`
 	Binary      string              `json:"binary,omitempty"`    // executable's file name inside the artifact (none for an apt app)

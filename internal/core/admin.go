@@ -229,6 +229,7 @@ type AppInfo struct {
 	Redirects []string   `json:"redirects"`
 	Grants    [][]string `json:"grants"`
 	Login     bool       `json:"login"`    // sites behind nook's login
+	Docker    bool       `json:"docker"`   // may use the server's Docker (docker.go)
 	LoginApp  bool       `json:"loginApp"` // a site's nook.json asks for the login itself ("auth": "nook-login")
 	Changed   int64      `json:"changed"`  // unix time a site of it last changed (a deploy swaps a site's folder in)
 	Ports     []int      `json:"ports"`    // public ports granted to it
@@ -260,7 +261,7 @@ func (h *Host) Overview() map[string]any {
 		if watcher == "" {
 			watcher = "?"
 		}
-		info := AppInfo{Name: a, Memory: mb(slice["MemoryCurrent"]), MemoryMax: mb(slice["MemoryMax"]), CPU: slice["CPUQuotaPerSecUSec"], Tasks: slice["TasksCurrent"], TasksMax: slice["TasksMax"], Watcher: watcher, Redirects: red, Sites: []SiteInfo{}, Grants: [][]string{}, Login: AppLogin(a), Ports: orEmpty(GrantedPorts(a)), PortsAsk: orEmpty(askedPorts(a))}
+		info := AppInfo{Name: a, Memory: mb(slice["MemoryCurrent"]), MemoryMax: mb(slice["MemoryMax"]), CPU: slice["CPUQuotaPerSecUSec"], Tasks: slice["TasksCurrent"], TasksMax: slice["TasksMax"], Watcher: watcher, Redirects: red, Sites: []SiteInfo{}, Grants: [][]string{}, Login: AppLogin(a), Docker: AppDocker(a), Ports: orEmpty(GrantedPorts(a)), PortsAsk: orEmpty(askedPorts(a))}
 		if info.Redirects == nil {
 			info.Redirects = []string{}
 		}
@@ -329,7 +330,7 @@ func (h *Host) Overview() map[string]any {
 	return map[string]any{
 		"baseDomain": h.S.BaseDomain,
 		"apps":       apps,
-		"system":     map[string]string{"free": free, "df": df, "caddy": caddy},
+		"system":     map[string]string{"free": free, "df": df, "caddy": caddy, "docker": dockerInstalled()},
 		"defaults":   map[string]string{"memory": h.S.MemoryMax, "cpu": h.S.CPUQuota, "tasks": h.S.TasksMax},
 	}
 }

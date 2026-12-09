@@ -108,6 +108,7 @@ type InstallOpts struct {
 	Catalog, ID, App, Site, Policy string // Catalog: empty for the official one
 	Version                        string // a major from the entry's versions (an apt app); empty for the newest
 	Env                            map[string]string
+	Docker                         bool // agreed to the entry's docker: let the app use Docker, which is root here
 }
 
 // StoreInstall installs a catalog app as a new nook app.
@@ -210,6 +211,13 @@ func (h *Host) StoreInstall(o InstallOpts) (err error) {
 			}
 		}
 	}()
+	if a.Docker {
+		if !o.Docker || !a.Official {
+			h.say("%s asks to use Docker, which is root on this server; left off (nook-admin docker %s on turns it on)", a.Name, o.App)
+		} else if err := h.SetDockerQuiet(o.App, true); err != nil {
+			return err
+		}
+	}
 	if len(env) > 0 {
 		if err := h.EnvApply(o.App, Scope{"site", o.Site}, env, nil, false); err != nil {
 			return err

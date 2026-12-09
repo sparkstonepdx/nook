@@ -219,6 +219,17 @@ func loginCmd(h *core.Host, args []string) {
 	}
 }
 
+func dockerCmd(h *core.Host, args []string) {
+	switch {
+	case len(args) == 1:
+		fmt.Println(map[bool]string{true: "on", false: "off"}[core.AppDocker(args[0])])
+	case len(args) == 2 && (args[1] == "on" || args[1] == "off"):
+		die(h.SetDocker(args[0], args[1] == "on"))
+	default:
+		die(fmt.Errorf("usage: nook-admin docker NAME [on|off]  (on lets the app use Docker, which is root on this server)"))
+	}
+}
+
 func portsCmd(h *core.Host, args []string) {
 	switch {
 	case len(args) == 1:

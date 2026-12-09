@@ -10,7 +10,7 @@ type Phase = "form" | "running" | "done" | "failed";
 
 type EnvField = { key: string; desc?: string; default?: string; secret?: boolean; required?: boolean };
 type Image = { path: string; sha256: string; alt?: string; width?: number; height?: number };
-type CatalogApp = { versions?: string[]; apt?: { packages: string[] }; serverPackages?: string[]; id: string; name: string; description: string; homepage?: string; repo?: string; license?: string; version: string; kind?: string; site?: string; memory?: string; needs?: string[]; provides?: Record<string, { desc?: string }>; ports?: number[]; env?: EnvField[]; icon?: Image; screenshots?: Image[]; artifacts?: Record<string, unknown>; catalog: string; catalogName: string; official?: boolean };
+type CatalogApp = { versions?: string[]; apt?: { packages: string[] }; serverPackages?: string[]; docker?: boolean; id: string; name: string; description: string; homepage?: string; repo?: string; license?: string; version: string; kind?: string; site?: string; memory?: string; needs?: string[]; provides?: Record<string, { desc?: string }>; ports?: number[]; env?: EnvField[]; icon?: Image; screenshots?: Image[]; artifacts?: Record<string, unknown>; catalog: string; catalogName: string; official?: boolean };
 type Row = { app: string; id: string; name: string; version: string; latest: string; available: boolean; site: string; policy: string; url?: string; lastError?: string; catalog?: string; catalogName: string; official: boolean; serverPackages?: { name: string; installed: boolean }[] };
 type CatalogInfo = { id: string; name: string; repo?: string; url: string; official: boolean; fingerprint: string; apps: number; fetchedAt?: string; error?: string };
 type View = { catalog: CatalogApp[]; catalogs: CatalogInfo[]; fetchedAt: string; error?: string; installed: Row[]; taken?: string[] };
@@ -271,6 +271,7 @@ function AppDetail(props: { app: CatalogApp; all: CatalogApp[]; installed: boole
           <Show when={a().license}><dt>License</dt><dd>{a().license}</dd></Show>
           <Show when={a().memory}><dt>Memory</dt><dd>up to {a().memory}</dd></Show>
           <Show when={arches()}><dt>Runs on</dt><dd>{arches()}</dd></Show>
+          <Show when={a().docker}><dt>Docker</dt><dd>Asks to use the server's Docker, which is root on this server</dd></Show>
           <Show when={a().serverPackages?.length}><dt>On the server</dt><dd>Installs {a().serverPackages!.join(", ")} from the distro, for every app to use</dd></Show>
           <Show when={a().ports?.length}><dt>Public ports</dt><dd>{a().ports!.join(", ")}: it listens on these itself, and installing it allows that</dd></Show>
         </dl>
@@ -453,7 +454,7 @@ function InstallSheet(props: { app: CatalogApp | null; onClose: () => void; onDo
             const f = new FormData(e.currentTarget);
             const env: Record<string, string> = {};
             for (const fld of app.env ?? []) env[fld.key] = String(f.get(`env.${fld.key}`) ?? "");
-            const body = { catalog: app.catalog, id: app.id, app: String(f.get("app")), site: String(f.get("site")), policy: String(f.get("policy")), version: app.versions?.length ? pick() : "", set: env };
+            const body = { catalog: app.catalog, id: app.id, app: String(f.get("app")), site: String(f.get("site")), policy: String(f.get("policy")), version: app.versions?.length ? pick() : "", set: env, docker: app.docker && f.get("docker") === "on" ? "true" : "" };
             setName(body.app);
             await run("/api/store/install", body, props.poll, guard(setPhaseNow), guard(setOutNow));
           }}>
@@ -476,6 +477,12 @@ function InstallSheet(props: { app: CatalogApp | null; onClose: () => void; onDo
             <Field label="Updates">
               <select class="select" name="policy"><For each={Object.keys(policyLabel)}>{(p) => <option value={p} selected={p === "minor"}>{policyLabel[p]}</option>}</For></select>
             </Field>
+            <Show when={a().docker && a().official}>
+              <label class="switch-row">
+                <input type="checkbox" role="switch" name="docker" />
+                <span><span>Let it use Docker</span><small>It asks for the server's Docker. That's root on this server: anything it runs in a container is outside its sandbox and its memory, CPU and process limits. Only for apps whose work you trust, like your own CI.</small></span>
+              </label>
+            </Show>
             <For each={a().env}>
               {(fld) => (
                 <Field label={fld.key + (fld.required ? " *" : "")} hint={fld.desc}>

@@ -310,6 +310,9 @@ func Dispatch(req *rpc.Request) rpc.Response {
 	case "setLogin":
 		on := p["on"] == "true"
 		return command("nook-admin login "+p["app"]+" "+map[bool]string{true: "on", false: "off"}[on], func(h *Host) error { return h.SetLogin(p["app"], on) })
+	case "setDocker":
+		on := p["on"] == "true"
+		return command("nook-admin docker "+p["app"]+" "+map[bool]string{true: "on", false: "off"}[on], func(h *Host) error { return h.SetDocker(p["app"], on) })
 	case "setPorts":
 		ports, err := ParsePorts(p["ports"])
 		if err != nil || len(ports) == 0 || len(ports) > 10 {
@@ -490,8 +493,11 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		if p["catalog"] != "" && p["catalog"] != OfficialCatalog {
 			from = " --catalog " + p["catalog"]
 		}
+		if p["docker"] == "true" {
+			from += " --docker"
+		}
 		return command("nook-admin store install "+p["id"]+from+" --app "+p["app"]+" --site "+p["site"], func(h *Host) error {
-			return h.StoreInstall(InstallOpts{Catalog: p["catalog"], ID: p["id"], App: p["app"], Site: p["site"], Policy: p["policy"], Version: p["version"], Env: req.Set})
+			return h.StoreInstall(InstallOpts{Catalog: p["catalog"], ID: p["id"], App: p["app"], Site: p["site"], Policy: p["policy"], Version: p["version"], Env: req.Set, Docker: p["docker"] == "true"})
 		})
 	case "catalogAdd":
 		s, err := AddCatalog(p["source"])
