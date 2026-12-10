@@ -1,5 +1,11 @@
 # nook
 
+## 1.61.0
+
+### Minor Changes
+
+- eb919b0: Every server serves its own docs for coding assistants: `/llms.txt` lists the sections of the version it runs, `/docs/SECTION.md` is one and `/llms-full.txt` is all of them, as plain markdown. The setup instructions end with the address.
+
 ## 1.60.0
 
 ### Minor Changes
