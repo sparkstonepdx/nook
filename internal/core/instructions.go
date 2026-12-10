@@ -169,6 +169,12 @@ Add "needs": ["postgres"] (or email, alerts, analytics, s3, ...) to a site's noo
 grant it on the dashboard's Services page (or nook-admin bind %s postgres). The app gets standard env vars,
 e.g. DATABASE_URL for its own private database.
 `, app)
+	w(`
+================ 6. Docs for this server ================
+
+%s/llms.txt lists the docs for the nook version this server runs, one markdown file a section, for you
+or a coding assistant: point it there before it writes nook.json, a workflow or a service.
+`, base)
 	if !tokenSection { // the sections after the token's move up one
 		return sectionNumRE.ReplaceAllStringFunc(b.String(), func(m string) string {
 			d := sectionNumRE.FindStringSubmatch(m)[1]

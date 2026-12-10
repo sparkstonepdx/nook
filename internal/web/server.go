@@ -571,6 +571,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.serveDeployAPI(w, r)
 		return
 	}
+	if s.serveDocs(w, r) {
+		return
+	}
 	if !strings.HasPrefix(r.URL.Path, "/api/") {
 		if r.Method != "GET" && r.Method != "HEAD" {
 			writeJSON(w, 405, map[string]string{"error": "method not allowed"})

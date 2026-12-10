@@ -155,6 +155,10 @@ curl --fail-with-body -sS -H "Authorization: Bearer $NOOK_TOKEN" -F site=@site.t
 - **What the action is:** a small Go program in this repo (`cmd/deploy-action`, standard library only), built on the runner.
 - **Older tokens:** `nook1:` tokens (SSH deploy keys, from before the deploy API) still work with the action, through the SSH gate.
 
+### Docs for coding tools
+
+Every server serves its own docs, matching the version it runs, at the dashboard's address: `/llms.txt` lists the sections ([llmstxt.org](https://llmstxt.org) format), `/docs/SECTION.md` is one of them (`/docs/services.md`) and `/llms-full.txt` is all of them. They're this README's reference, from Sites and apps on, as plain markdown with no login. Point a coding assistant at `https://admin.example.com/llms.txt` before it writes a `nook.json`, a workflow or a service; the setup instructions end with that address.
+
 ### Secrets from CI
 
 `POST /api/v1/env` sets env from CI without deploying.
