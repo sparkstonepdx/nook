@@ -74,7 +74,7 @@ func main() {
 	closing := pr > 0 && ev.Action == "closed"
 	name := site
 	if pr > 0 {
-		name = names.Preview(site, pr)
+		name = names.Preview(site, pr, tok.Domain)
 	}
 	host := names.HostOf(name, tok.Domain)
 	url := "https://" + host
@@ -119,7 +119,12 @@ func main() {
 	}
 
 	if closing {
-		if ssh("nook site rm "+name) != 0 {
+		// a preview made before nook 1.62 has its old name (site-pr-N): remove it too, and count either as removed
+		removed := ssh("nook site rm "+name) == 0
+		if legacy := names.LegacyPreview(site, pr); legacy != "" && ssh("nook site rm "+legacy) == 0 {
+			removed = true
+		}
+		if !removed {
 			fail("couldn't remove %s", host)
 		}
 		comment(site, pr, fmt.Sprintf("Preview removed: ~~%s~~", url))

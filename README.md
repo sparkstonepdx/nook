@@ -43,6 +43,7 @@ Run apps and static sites on one Debian box behind Caddy, deployed from GitHub. 
 /srv/nook/<app>/sites/blog/              ->  https://blog.<default domain>
 /srv/nook/<app>/sites/client.com/        ->  https://client.com   (+ www.client.com redirecting to it)
 /srv/nook/<app>/sites/pr-12.client.com/  ->  https://pr-12.client.com
+/srv/nook/<app>/sites/pr-12.blog.<default domain>/  ->  https://pr-12.blog.<default domain>
     index.html, 200.html, 404.html       static site (200.html = SPA fallback, 404.html = not found)
     run (executable)                     something that runs (sandboxed, as the app's user); nook.json picks the kind
 ```
@@ -124,7 +125,7 @@ curl --fail-with-body -sS -H "Authorization: Bearer $NOOK_TOKEN" -F site=@site.t
 | Request | Does |
 |---|---|
 | `POST /api/v1/sites/SITE` | publish; the body is the `.tar.gz`, raw or as multipart field `site` |
-| `POST /api/v1/sites/SITE?pr=12` | publish the preview `SITE-pr-12` (or `pr-12.client.com` for a hostname) |
+| `POST /api/v1/sites/SITE?pr=12` | publish the preview `pr-12.SITE.<default domain>` (or `pr-12.client.com` for a hostname) |
 | `-F env=@prod.env`, `-F "env.KEY=$VALUE"` | in the same POST: replace that site's "sent by deploys" env (see Runtime environment) |
 | `DELETE /api/v1/sites/SITE?pr=12` | remove the preview (or a site, without `pr`) |
 | `POST /api/v1/env[?site=SITE]` | set env without deploying (below) |
@@ -149,7 +150,7 @@ curl --fail-with-body -sS -H "Authorization: Bearer $NOOK_TOKEN" -F site=@site.t
       DATABASE_URL=${{ secrets.DATABASE_URL }}
 ```
 
-- **Previews:** pull requests deploy a preview, comment its URL on the PR, and remove it when the PR closes. Turn that off with `previews: "false"`.
+- **Previews:** pull requests deploy a preview, comment its URL on the PR, and remove it when the PR closes. Turn that off with `previews: "false"`. A preview sits one level under its site: `pr-12.blog.example.com` for `blog`, `pr-12.client.com` for `client.com`. Previews made before nook 1.62 (`blog-pr-12.example.com`) keep that name until their PR closes, and are removed then. The name needs DNS: a wildcard record for the default domain covers it unless the site's own name has a record of its own, and with own DNS records on nook adds it.
 - **Outputs and permissions:** the outputs are `url` and `site`. The PR comment needs `permissions: pull-requests: write`.
 - **Pinning:** pin `@v1` (moved on each release) or a commit SHA, never `@main`.
 - **What the action is:** a small Go program in this repo (`cmd/deploy-action`, standard library only), built on the runner.
@@ -321,7 +322,7 @@ nook-admin store policy APP off|notify|patch|minor|all
   - Caddy needs the provider's plugin. Debian's Caddy can't add plugins, so the page downloads the current Caddy with it from caddyserver.com (the build server `caddy add-package` uses), checks it runs, lists the module and accepts your config, swaps it in for `/usr/bin/caddy` (keeping the old one as `caddy.nook-old`) and holds the package so apt can't put a plugin-less Caddy back. Update Caddy does the same with the same plugins.
   - Caddy 2.10+ uses the wildcard for every app's hostnames by itself (older Caddy, like Debian's 2.6, still gets one per hostname; the plugin step installs a current Caddy).
   - Until the wildcard is actually issued (a rate limit can hold it for days), every hostname under it keeps its own certificate (`tls force_automate`); the helper checks Caddy's certificate store every 2 minutes and moves them onto the wildcard once it's there. The dashboard address always keeps its own certificate, so a wildcard can't lock you out.
-  - A wildcard covers one level: `blog.example.com` and previews (`blog-pr-12.example.com`). A site deeper down, like `a.b.example.com`, gets a wildcard for its parent (`*.b.example.com`) automatically, through the same provider and token and shared by everything at that level; it's worked out from the published sites on each sync, so it goes away with its last site. The domain itself keeps its own certificate.
+  - A wildcard covers one level: `blog.example.com`. A site deeper down, like `a.b.example.com` or the preview `pr-12.blog.example.com`, gets a wildcard for its parent (`*.b.example.com`, `*.blog.example.com`) automatically, through the same provider and token and shared by everything at that level; it's worked out from the published sites on each sync, so it goes away with its last site. The domain itself keeps its own certificate.
 
 ## Catch-all page
 
