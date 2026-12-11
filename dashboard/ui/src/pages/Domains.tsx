@@ -300,7 +300,7 @@ function Certificates() {
             )}
           </For>
         </ul>
-        <p class="hint">A wildcard covers one level: <span class="mono">blog.example.com</span> and PR previews (<span class="mono">blog-pr-12.example.com</span>). A site deeper down, like <span class="mono">a.b.example.com</span>, gets a wildcard for its parent (<span class="mono">*.b.example.com</span>) by itself, shared by everything at that level. The domain itself keeps its own certificate. Until a wildcard is issued, the sites under it keep their own. If Let's Encrypt's weekly limit is reached, new sites wait for the wildcard instead, so it's first in line.</p>
+        <p class="hint">A wildcard covers one level: <span class="mono">blog.example.com</span>. A site deeper down, like <span class="mono">a.b.example.com</span> or the PR preview <span class="mono">pr-12.blog.example.com</span>, gets a wildcard for its parent (<span class="mono">*.b.example.com</span>, <span class="mono">*.blog.example.com</span>) by itself, shared by everything at that level. The domain itself keeps its own certificate. Until a wildcard is issued, the sites under it keep their own. If Let's Encrypt's weekly limit is reached, new sites wait for the wildcard instead, so it's first in line.</p>
         <ul class="list">
           <li class="row">
             <span class="row-main">
