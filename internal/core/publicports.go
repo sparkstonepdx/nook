@@ -232,7 +232,7 @@ func withPublicPorts(sandbox string, ports []int) string {
 		return sandbox
 	}
 	bind, caps := publicPortRules(ports)
-	sandbox = strings.Replace(sandbox, "SocketBindDeny=any\n", bind+"SocketBindDeny=any\n", 1)
+	sandbox = strings.Replace(sandbox, "SocketBindDeny=", bind+"SocketBindDeny=", 1) // before the first deny rule
 	if caps != "" {
 		sandbox = strings.Replace(sandbox, "CapabilityBoundingSet=\n", caps, 1)
 	}

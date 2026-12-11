@@ -202,17 +202,25 @@ func TestCatalogLogin(t *testing.T) {
 }
 
 func TestBindRules(t *testing.T) {
+	defer func(f func() (int, int, bool)) { ephemeralPorts = f }(ephemeralPorts)
+	ephemeralPorts = func() (int, int, bool) { return 32768, 60999, true }
 	if got := bindRules(20001, false, 20000, 29999); got != "SocketBindAllow=tcp:20001\nSocketBindDeny=any\n" {
 		t.Fatalf("default: %q", got)
 	}
+	// listen any: deny privileged ports and the app range, so port 0 (kernel-picked) matches nothing and is allowed
+	if got := bindRules(20001, true, 20000, 29999); got != "SocketBindAllow=tcp:20001\nSocketBindDeny=1-1023\nSocketBindDeny=20000-29999\n" {
+		t.Fatalf("listen any: %q", got)
+	}
+	if got := withPublicPorts(bindRules(20001, true, 20000, 29999), []int{443}); !strings.Contains(got, "SocketBindAllow=tcp:443\n") {
+		t.Errorf("public ports with listen any: %q", got)
+	}
+	// an ephemeral range overlapping the app range keeps deny-any (port 0 denied) with the ranges allowed back
+	ephemeralPorts = func() (int, int, bool) { return 20000, 60999, true }
 	got := bindRules(20001, true, 20000, 29999)
 	for _, want := range []string{"SocketBindAllow=tcp:20001\n", "SocketBindAllow=tcp:1024-19999\n", "SocketBindAllow=tcp:30000-65535\n", "SocketBindAllow=udp:1024-19999\n", "SocketBindDeny=any\n"} {
 		if !strings.Contains(got, want) {
-			t.Errorf("listen any: missing %q in %q", want, got)
+			t.Errorf("overlapping ephemeral range: missing %q in %q", want, got)
 		}
-	}
-	if strings.Contains(got, "20000-29999") || strings.Contains(got, ":1-") {
-		t.Errorf("listen any must keep out of nook's app ports and privileged ones: %q", got)
 	}
 }
 

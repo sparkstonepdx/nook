@@ -587,12 +587,18 @@ WantedBy=multi-user.target
 // sandbox is the confinement every app process gets; bind says which ports it may listen on.
 // bindRules is where a running site may listen: its own port, or with nook.json {"listen": "any"} (CI runners,
 // whose jobs start test servers on ports of their choosing) any unprivileged port outside nook's app range, so it
-// still can't take another app's port.
+// still can't take another app's port. Port 0 (the kernel picks one, as test servers do) has to be allowed too,
+// and systemd's SocketBindAllow can't name it while SocketBindDeny=any matches it, so for "any" the rules list what's
+// denied instead: privileged ports and the app range, except the site's own port. That needs the kernel's ephemeral
+// range clear of the app range, or a kernel-picked port could be another app's; otherwise port 0 stays denied.
 func bindRules(port int, any bool, min, max int) string {
 	if !any {
 		return fmt.Sprintf("SocketBindAllow=tcp:%d\nSocketBindDeny=any\n", port)
 	}
 	r := fmt.Sprintf("SocketBindAllow=tcp:%d\n", port)
+	if low, high, ok := ephemeralPorts(); ok && (high < min || low > max) {
+		return r + fmt.Sprintf("SocketBindDeny=1-1023\nSocketBindDeny=%d-%d\n", min, max)
+	}
 	for _, proto := range []string{"tcp", "udp"} {
 		if min > 1024 {
 			r += fmt.Sprintf("SocketBindAllow=%s:1024-%d\n", proto, min-1)
@@ -602,6 +608,18 @@ func bindRules(port int, any bool, min, max int) string {
 		}
 	}
 	return r + "SocketBindDeny=any\n"
+}
+
+// ephemeralPorts is the range the kernel picks from for a bind to port 0 (Linux's default is 32768-60999).
+var ephemeralPorts = func() (low, high int, ok bool) {
+	b, err := os.ReadFile("/proc/sys/net/ipv4/ip_local_port_range")
+	if err != nil {
+		return 0, 0, false
+	}
+	if n, _ := fmt.Sscan(string(b), &low, &high); n != 2 || low < 1024 || high < low {
+		return 0, 0, false
+	}
+	return low, high, true
 }
 
 func sandbox(home, app, bind string, strict bool) string {
