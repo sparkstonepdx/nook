@@ -36,7 +36,7 @@ func DeployTarget(site, pr string) (string, error) {
 	if err != nil || n < 1 || n > 999999999 {
 		return "", fmt.Errorf("bad pr %q", pr)
 	}
-	name := names.Preview(site, n)
+	name := names.Preview(site, n, config.Load().BaseDomain)
 	if !names.Site(name) {
 		return "", fmt.Errorf("preview name %q is too long", name)
 	}
@@ -101,6 +101,9 @@ func DispatchDeploy(req *rpc.Request, file *os.File) rpc.Response {
 	out, err := u.asAppIn(nil, 64<<10, "site", "deploy", "--move", filepath.Join(u.Home, "builds", name), name)
 	res := DeployResult{App: app, Site: name, URL: "https://" + names.HostOf(name, s.BaseDomain), Output: strings.TrimSpace(string(out))}
 	res.Live = err == nil
+	if legacy := u.legacyPreview(req.Params["site"], req.Params["pr"]); res.Live && legacy != "" {
+		u.asAppIn(nil, 64<<10, "site", "rm", legacy) // the same preview under its pre-1.62 name
+	}
 	for marker, kind := range map[string]string{"(running app)": "web", "(static)": "static", "(cron job)": "cron", "(service)": "service", "(runtime)": "runtime"} {
 		if strings.Contains(res.Output, marker) {
 			res.Kind = kind
@@ -147,11 +150,42 @@ func undeploy(req *rpc.Request) rpc.Response {
 	if err != nil {
 		return deployFail(400, "%v", err)
 	}
-	out, err := u.asAppIn(nil, 64<<10, "site", "rm", name)
-	if err != nil {
-		return deployFail(500, "%s", strings.TrimSpace(string(out)+" "+err.Error()))
+	// a preview made before nook 1.62 has its old name: remove that one too, or only it when it's all there is
+	gone := []string{name}
+	if legacy := u.legacyPreview(req.Params["site"], req.Params["pr"]); legacy != "" {
+		if u.hasSite(name) {
+			gone = append(gone, legacy)
+		} else {
+			gone = []string{legacy}
+		}
 	}
-	return data(map[string]string{"app": app, "site": name, "output": strings.TrimSpace(string(out))}, nil)
+	var outs []string
+	for _, site := range gone {
+		out, err := u.asAppIn(nil, 64<<10, "site", "rm", site)
+		if err != nil {
+			return deployFail(500, "%s", strings.TrimSpace(string(out)+" "+err.Error()))
+		}
+		outs = append(outs, strings.TrimSpace(string(out)))
+	}
+	return data(map[string]string{"app": app, "site": gone[0], "output": strings.Join(outs, "\n")}, nil)
+}
+
+// hasSite says whether the app has a site folder of that name.
+func (u *AppUser) hasSite(site string) bool {
+	_, err := os.Lstat(filepath.Join(u.Home, "sites", site))
+	return err == nil
+}
+
+// legacyPreview is the pre-1.62 name of a plain site's preview when the app still has one, else "".
+func (u *AppUser) legacyPreview(site, pr string) string {
+	n, err := strconv.Atoi(pr)
+	if err != nil || n < 1 {
+		return ""
+	}
+	if legacy := names.LegacyPreview(site, n); legacy != "" && u.hasSite(legacy) {
+		return legacy
+	}
+	return ""
 }
 
 // tokenApp answers the dashboard's pre-upload check: which app (and upload limit) a token is for.

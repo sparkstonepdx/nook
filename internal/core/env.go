@@ -58,7 +58,7 @@ func (s Scope) path(app string) string {
 // envFiles is the EnvironmentFile list for one site, in load order.
 func envFiles(app, site string) []string {
 	files := []string{filepath.Join(config.EnvDir, app+".user.env"), Scope{Kind: "ci"}.path(app), Scope{Kind: "app"}.path(app), servicesEnvPath(app)}
-	if base, _, ok := names.PreviewOf(site); ok {
+	if base, _, ok := names.PreviewOf(site, config.Load().BaseDomain); ok {
 		files = append(files, Scope{"previews", base}.path(app))
 	}
 	return append(files, Scope{"deploy", site}.path(app), providerEnvPath(app, site), Scope{"site", site}.path(app))
@@ -91,8 +91,9 @@ func EnvScopes(app string) []string {
 // sitesUsing lists the running sites that load scope.
 func sitesUsing(app string, scope Scope) []string {
 	var out []string
+	domain := config.Load().BaseDomain
 	for _, s := range RunningSites(app) {
-		base, _, isPreview := names.PreviewOf(s)
+		base, _, isPreview := names.PreviewOf(s, domain)
 		switch {
 		case scope.Kind == "app", scope.Kind == "ci",
 			(scope.Kind == "site" || scope.Kind == "deploy") && s == scope.Name,
@@ -182,7 +183,7 @@ func writeEnv(app string, scope Scope, v *envfile.Vars) error {
 
 // dropSiteEnv removes a preview's own env when the preview goes away.
 func dropSiteEnv(app, site string) {
-	if _, _, ok := names.PreviewOf(site); !ok {
+	if _, _, ok := names.PreviewOf(site, config.Load().BaseDomain); !ok {
 		return
 	}
 	os.Remove(Scope{"deploy", site}.path(app))

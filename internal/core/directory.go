@@ -24,7 +24,7 @@ type DirectoryEntry struct {
 	Host    string `json:"host"`
 	App     string `json:"app"`
 	Listed  bool   `json:"listed"`
-	Preview bool   `json:"preview"` // a PR preview (blog-pr-12.example.com): left out of the launcher
+	Preview bool   `json:"preview"` // a PR preview (pr-12.blog.example.com): left out of the launcher
 	// StoreIcon is the catalog icon of the store app serving it, for a site that has no icon of its own
 	// (catalog/sha256: the dashboard fetches it through the helper, which checks the hash).
 	StoreIcon string `json:"storeIcon,omitempty"`

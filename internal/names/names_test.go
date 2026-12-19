@@ -26,7 +26,7 @@ func TestHostOfAndPreview(t *testing.T) {
 	if HostOf("blog", "x.com") != "blog.x.com" || HostOf("client.com", "x.com") != "client.com" {
 		t.Fatal("HostOf")
 	}
-	if Preview("myapp", 12) != "myapp-pr-12" || Preview("www.client.com", 3) != "pr-3.client.com" || Preview("client.com", 3) != "pr-3.client.com" {
+	if Preview("myapp", 12, "x.com") != "pr-12.myapp.x.com" || Preview("www.client.com", 3, "x.com") != "pr-3.client.com" || Preview("client.com", 3, "x.com") != "pr-3.client.com" {
 		t.Fatal("Preview")
 	}
 }
@@ -36,20 +36,29 @@ func TestPreviewOf(t *testing.T) {
 		name, base string
 		pr         int
 		ok         bool
+		roundTrip  bool
 	}{
-		{"myapp-pr-12", "myapp", 12, true},
-		{"pr-3.client.com", "client.com", 3, true},
-		{"client.com", "", 0, false},
-		{"my-pr-app", "", 0, false},
-		{"pr-x.client.com", "", 0, false},
-		{"a-pr-0", "", 0, false},
+		{"pr-12.myapp.x.com", "myapp", 12, true, true},
+		{"pr-3.client.com", "client.com", 3, true, true},
+		{"pr-3.blog.client.com", "blog.client.com", 3, true, true},
+		{"myapp-pr-12", "myapp", 12, true, false}, // the name before 1.62
+		{"client.com", "", 0, false, false},
+		{"my-pr-app", "", 0, false, false},
+		{"pr-x.client.com", "", 0, false, false},
+		{"a-pr-0", "", 0, false, false},
 	} {
-		b, n, ok := PreviewOf(c.name)
+		b, n, ok := PreviewOf(c.name, "x.com")
 		if b != c.base || n != c.pr || ok != c.ok {
 			t.Errorf("PreviewOf(%q) = %q %d %v", c.name, b, n, ok)
 		}
-		if ok && Preview(b, n) != c.name {
-			t.Errorf("round trip %q", c.name)
+		if c.roundTrip && Preview(b, n, "x.com") != c.name {
+			t.Errorf("round trip %q: %q", c.name, Preview(b, n, "x.com"))
 		}
+	}
+}
+
+func TestLegacyPreview(t *testing.T) {
+	if LegacyPreview("blog", 3) != "blog-pr-3" || LegacyPreview("client.com", 3) != "" {
+		t.Fatal("LegacyPreview")
 	}
 }

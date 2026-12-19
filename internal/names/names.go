@@ -41,16 +41,25 @@ func HostOf(site, baseDomain string) string {
 // ReservedEnv are set by nook for every running site and can't be overridden.
 var ReservedEnv = map[string]bool{"PORT": true, "HOST": true, "SITE": true, "SITE_HOST": true, "HOME": true, "USER": true, "PATH": true, "SHELL": true, "LOGNAME": true}
 
-// Preview turns a site and PR number into the preview site name: "myapp" -> "myapp-pr-12", "client.com" -> "pr-12.client.com".
-func Preview(site string, pr int) string {
+// Preview turns a site and PR number into the preview site name, one level under the site's own host:
+// "myapp" -> "pr-12.myapp.example.com" (baseDomain example.com), "client.com" -> "pr-12.client.com".
+func Preview(site string, pr int, baseDomain string) string {
+	return "pr-" + itoa(pr) + "." + strings.TrimPrefix(HostOf(site, baseDomain), "www.")
+}
+
+// LegacyPreview is the name a preview of a plain site had before nook 1.62 ("myapp-pr-12"), or "" for a hostname
+// site, whose preview name didn't change. Deploys and removals clear it away.
+func LegacyPreview(site string, pr int) string {
 	if strings.Contains(site, ".") {
-		return "pr-" + itoa(pr) + "." + strings.TrimPrefix(site, "www.")
+		return ""
 	}
 	return site + "-pr-" + itoa(pr)
 }
 
-// PreviewOf reverses Preview: "myapp-pr-12" -> ("myapp", 12), "pr-12.client.com" -> ("client.com", 12).
-func PreviewOf(name string) (base string, pr int, ok bool) {
+// PreviewOf reverses Preview: "pr-12.myapp.example.com" -> ("myapp", 12) with baseDomain example.com,
+// "pr-12.client.com" -> ("client.com", 12). It still reads "myapp-pr-12", the name before nook 1.62, so previews
+// made then keep their env and are removed when their PR closes.
+func PreviewOf(name, baseDomain string) (base string, pr int, ok bool) {
 	num := func(s string) (int, bool) {
 		if s == "" || len(s) > 9 {
 			return 0, false
@@ -67,7 +76,11 @@ func PreviewOf(name string) (base string, pr int, ok bool) {
 	if strings.HasPrefix(name, "pr-") {
 		if i := strings.IndexByte(name, '.'); i > 3 {
 			if n, ok := num(name[3:i]); ok {
-				return name[i+1:], n, true
+				base := name[i+1:]
+				if sub, under := strings.CutSuffix(base, "."+baseDomain); under && baseDomain != "" && !strings.Contains(sub, ".") {
+					base = sub
+				}
+				return base, n, true
 			}
 		}
 	}
