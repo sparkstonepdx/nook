@@ -1,5 +1,11 @@
 # nook
 
+## 1.64.1
+
+### Patch Changes
+
+- 13b2cad: "Install on nook" links from a catalog's site open the app's install sheet again. The dashboard took their `?app=ID` for its own home-screen marker and dropped it.
+
 ## 1.64.0
 
 ### Minor Changes
