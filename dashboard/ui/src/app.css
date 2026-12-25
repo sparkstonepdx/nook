@@ -156,6 +156,7 @@ details summary { position: relative; padding-block: var(--space-xs); }
 .note-warn::before { background: var(--warn); }
 .note-bad::before { background: var(--bad); }
 .note > span { min-width: 0; }
+.app-note { margin-bottom: var(--space-xl); }
 .update-banner { margin-bottom: var(--space-xl); }
 .update-banner::before { background: var(--accent-text); }
 
