@@ -3,8 +3,8 @@ package core
 // Public ports (#95): a running site can listen on ports of the server's own address, not through Caddy, the
 // way a mail server takes 25, 465, 587 and 993. The site asks in nook.json ("ports": [25, 993, "3478/udp"]); an
 // admin grants them to the app (nook-admin ports APP grant 25,993,3478/udp, or installing a store app that lists
-// them). Only a port both asked for and granted is opened to that one unit: SocketBindAllow, and for a port under 1024 the one
-// capability that binds it (CAP_NET_BIND_SERVICE). Everything else about the unit is sandboxed as usual.
+// them). Only a port both asked for and granted is opened to that one unit: SocketBindAllow, and for a port under
+// 1024 the one capability that binds it (CAP_NET_BIND_SERVICE). Everything else about the unit is sandboxed as usual.
 // A port is granted to one app at a time; nook's own ports and the app port range are never granted.
 //
 // Ports are granted for a domain or a hostname (port-domain and port-host grants, in the grants file, from the
