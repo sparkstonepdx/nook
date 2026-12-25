@@ -1,0 +1,67 @@
+---
+title: Self-hosting on a home server, without Docker | nook
+description: Run files, notifications, databases and GitHub Actions runners on a mini PC or VM at home. Plain Debian, systemd and Caddy, open to the internet or only on your own network, with real certificates either way.
+image: /assets/screens/app-desktop.png
+---
+<div class="wrap">
+  <div class="hero">
+    <p class="eyebrow">For home networks</p>
+    <h1>A home server that leaves your weekends alone.</h1>
+    <p class="lede">Put nook on a mini PC, an old desktop or a VM. Apps install from a store and update by themselves, and most roll back when an update fails. Underneath it's plain Debian, systemd and Caddy, so you can still see how all of it works.</p>
+    <div class="actions">
+      <a class="btn btn-primary" href="/getting-started/">Set up your server</a>
+      <a class="btn" href="/how-to/#keep-a-home-server-private">Keep it on your network</a>
+    </div>
+  </div>
+
+  <section>
+    <h2>Good things to run at home</h2>
+    <div class="grid">
+      <div class="card"><h3>Your files</h3><p>OpenCloud syncs folders to your computers and phones, and opens office documents in the browser with Collabora.</p></div>
+      <div class="card"><h3>Notifications</h3><p>ntfy turns one <code>curl</code> from any script or gadget into a push on your phone.</p></div>
+      <div class="card"><h3>CI runners</h3><p>Use your own hardware for GitHub Actions. Runners call out to GitHub, so they need no open ports.</p></div>
+      <div class="card"><h3>Databases</h3><p>PostgreSQL with a login and database per app, or PocketBase when you want a whole backend in one file.</p></div>
+      <div class="card"><h3>Your own projects</h3><p>A static site, a program that listens on <code>$PORT</code>, or a cron job. Copy a folder and it runs.</p></div>
+      <a class="card card-link" href="https://catalog.sparkstonepdx.com"><h3>The whole store <span aria-hidden="true">→</span></h3><p>Everything you can install today. You can also run a catalog of your own.</p></a>
+    </div>
+  </section>
+
+  <section>
+    <h2>Open to the internet, or only at home</h2>
+    <p class="intro">Forward two ports and nook works as it does on a rented server. Forward none and your apps still get real certificates, with a few limits.</p>
+    <div class="table"><table class="stacks">
+      <thead><tr><th scope="col"></th><th scope="col">Ports 80 and 443 forwarded</th><th scope="col">Nothing forwarded</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Reach your apps</th><td data-label="Ports forwarded">From anywhere</td><td data-label="Nothing forwarded">On your network, or through a VPN you run</td></tr>
+        <tr><th scope="row">HTTPS for apps</th><td data-label="Ports forwarded">Automatic</td><td data-label="Nothing forwarded">A wildcard certificate, with your domain's DNS at Cloudflare</td></tr>
+        <tr><th scope="row">The dashboard</th><td data-label="Ports forwarded">At its own address</td><td data-label="Nothing forwarded">At the server's IP, with a certificate warning</td></tr>
+        <tr><th scope="row">Apps behind the nook login</th><td data-label="Ports forwarded">Yes</td><td data-label="Nothing forwarded">No. They need the dashboard to have an address</td></tr>
+        <tr><th scope="row">Deploys from GitHub</th><td data-label="Ports forwarded">Yes</td><td data-label="Nothing forwarded">No. Deploy on the server with <code>nook site deploy</code></td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <div class="feature">
+    <div class="text">
+      <h2>Know what's eating the memory</h2>
+      <p>Each app has a limit, a week of history and a trend line. If one is leaking, nook names the day it will hit its limit.</p>
+      <p>When the server itself runs short, it says which part to upgrade.</p>
+    </div>
+    <img src="/assets/screens/app-desktop.png" width="2560" height="1720" alt="An app opened: memory and disk charts and its sites" loading="lazy">
+  </div>
+
+  <section>
+    <h2>Before you wipe a machine</h2>
+    <div class="grid">
+      <div class="card"><h3>It doesn't run containers</h3><p>nook has no Docker or Compose support. If most of your list ships as images, leave those where they are and give nook its own VM.</p></div>
+      <div class="card"><h3>It wants its own Debian</h3><p>A fresh Debian 13 machine or VM, on amd64 or arm64. nook manages Caddy, the firewall table for its apps and their users.</p></div>
+      <div class="card"><h3>Backups go to a bucket</h3><p>Any S3-compatible storage works, including one you host. Keep it off the machine you're backing up.</p></div>
+    </div>
+  </section>
+
+  <section class="closing">
+    <h2>Got a spare machine?</h2>
+    <p class="intro">Install Debian 13, run one command, and open the link it prints.</p>
+    <div class="actions"><a class="btn btn-primary" href="/getting-started/">Set up your server</a><a class="btn" href="/docs/#security-model">Read the security model</a></div>
+  </section>
+</div>

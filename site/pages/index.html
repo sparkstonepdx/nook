@@ -1,0 +1,74 @@
+---
+title: nook: run your business, home lab or studio on your own small server
+description: nook turns one Debian server you own into a home for your websites, files, forms, databases and apps, with a dashboard that works on your phone. Run it yourself, or let someone manage it with permissions you set.
+image: /assets/screens/home-desktop.png
+---
+<div class="wrap">
+  <div class="hero">
+    <h1>Everything you run, on a server you own.</h1>
+    <p class="lede">nook turns one small Debian server into a home for your websites, files, forms, databases and your own apps. Install what you need from a store, push the rest from GitHub, and look after it from your phone.</p>
+    <div class="actions">
+      <a class="btn btn-primary" href="/getting-started/">Set up your server</a>
+      <a class="btn" href="https://catalog.sparkstonepdx.com">See the apps</a>
+    </div>
+  </div>
+
+  <section id="uses" class="uses">
+    <h2>What do you want to run?</h2>
+    <div class="grid grid-2">
+      <a class="card card-link" href="/small-business/"><h3>A small business <span aria-hidden="true">→</span></h3><p>Your website, shared files, office documents, forms and visitor numbers in one place, with a login for each person who works there.</p></a>
+      <a class="card card-link" href="/managed-server/"><h3>A server someone else looks after <span aria-hidden="true">→</span></h3><p>You own it. They keep it running, with the permissions you gave them, a record of what they did, and an off switch only you need.</p></a>
+      <a class="card card-link" href="/home-server/"><h3>A home server <span aria-hidden="true">→</span></h3><p>Files, notifications, databases and CI runners on the box in your closet, open to the internet or only to your own network.</p></a>
+      <a class="card card-link" href="/software-studio/"><h3>A software studio <span aria-hidden="true">→</span></h3><p>Deploys, PR previews, Postgres, private packages, CI, push and backups, already wired together for a team of one or a few.</p></a>
+    </div>
+  </section>
+
+  <div class="shots">
+    <img class="desktop" src="/assets/screens/home-desktop.png" width="2560" height="1720" alt="The Apps page: a launcher of every site, the apps changed most recently, and the server's headroom">
+    <img class="phone" src="/assets/screens/home-phone.png" width="780" height="1688" alt="The same page on a phone">
+  </div>
+
+  <section>
+    <h2>What every nook does</h2>
+    <div class="grid">
+      <div class="card"><h3>Installs apps from a store</h3><p>Every download is signed and checked. Most apps go back to the previous version by themselves when an update doesn't come up.</p></div>
+      <div class="card"><h3>Keeps apps apart</h3><p>Each one has its own Linux user, folder, memory and CPU limits and firewall rules, so one app can't read or starve another.</p></div>
+      <div class="card"><h3>Backs up every day</h3><p>Encrypted, to a storage bucket you choose. Bring back one app, or the whole server on a new machine.</p></div>
+      <div class="card"><h3>Gives people their own login</h3><p>Someone can see the whole dashboard, or only the apps you picked for them.</p></div>
+      <div class="card"><h3>Publishes from GitHub</h3><p>Merge and it's live over HTTPS. Each pull request gets a preview at its own address.</p></div>
+      <div class="card"><h3>Tells you what's wrong</h3><p>One sentence says whether the server has room to spare, and what to upgrade when it doesn't.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>How it works</h2>
+    <p class="intro">Two Go binaries and Caddy, a web server, on a Debian machine. Each app you install or deploy gets a space of its own, and each site in it gets an address and a certificate. There's no nook account, and nothing runs on our servers.</p>
+    <div class="diagram"><img src="/assets/how-it-works.svg" width="960" height="520" alt="A repo deploys to its own app on one server; Caddy serves every site; the dashboard, store, services and backups run alongside" loading="lazy"></div>
+  </section>
+
+  <section id="install">
+    <h2>Install</h2>
+    <p class="intro">On a fresh Debian 13 server, as root. It ends with a one-time link to make your login.</p>
+<pre class="install"><span class="c"># installs Caddy, swap, both binaries, and the dashboard</span>
+curl -fsSL https://raw.githubusercontent.com/sparkstonepdx/nook/main/setup-server.sh | sh
+<span class="egg" hidden><span class="c"></span></span><button class="cursor" type="button" aria-label="psst">▍</button></pre>
+    <p><a href="/getting-started/">Getting started</a> covers what to have ready first and what to do after. Questions? <a href="/faq/">The FAQ</a> has the common ones.</p>
+  </section>
+</div>
+<script>
+  // Easter egg: click the cursor, or type "nuc" anywhere.
+  const egg = document.querySelector(".egg"), out = egg.firstElementChild, cursor = document.querySelector(".cursor");
+  const line = "# psst: put your nook in your NUC.";
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let done = false;
+  function hatch() {
+    if (done) return;
+    done = true; egg.hidden = false; cursor.setAttribute("aria-hidden", "true"); cursor.tabIndex = -1;
+    if (still) { out.textContent = line; return; }
+    let i = 0;
+    const t = setInterval(() => { out.textContent = line.slice(0, ++i); if (i >= line.length) clearInterval(t); }, 35);
+  }
+  cursor.addEventListener("click", hatch);
+  let typed = "";
+  addEventListener("keydown", (e) => { if (e.key.length === 1 && !e.target.closest?.("input, textarea")) { typed = (typed + e.key.toLowerCase()).slice(-3); if (typed === "nuc") hatch(); } });
+</script>

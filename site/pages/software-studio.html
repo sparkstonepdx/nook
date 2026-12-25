@@ -1,0 +1,72 @@
+---
+title: A batteries-included server for small software studios | nook
+description: Deploys, PR previews, Postgres, a private npm and container registry, CI runners, push, file downloads, analytics and backups on one server. Built for solo developers and small studios.
+image: /assets/screens/deploy-desktop.png
+---
+<div class="wrap">
+  <div class="hero">
+    <p class="eyebrow">For solo developers and small studios</p>
+    <h1>The build box with the batteries in.</h1>
+    <p class="lede">Ship every project from one server: deploys, PR previews, Postgres, private packages, CI, push and backups, set up once and shared by everything you make.</p>
+    <div class="actions">
+      <a class="btn btn-primary" href="/getting-started/">Set up your server</a>
+      <a class="btn" href="/how-to/#deploy-a-site-from-github">Deploy your first repo</a>
+    </div>
+  </div>
+
+  <div class="feature">
+    <div class="text">
+      <h2>From repo to live</h2>
+      <p>Make an app, copy its token and workflow into the repo, and push. Merges go live. Pull requests get a preview until they close, and the deploy action comments its link.</p>
+      <p>Give a site a health path and the job fails if the new version doesn't answer.</p>
+    </div>
+    <img src="/assets/screens/deploy-desktop.png" width="2560" height="1720" alt="The Deploy page: a token and the setup instructions" loading="lazy">
+  </div>
+
+  <section>
+    <h2>What's in the box</h2>
+    <p class="intro">Hosting and previews are built in. Add the rest from the store when a project needs it.</p>
+    <div class="table"><table class="stacks">
+      <thead><tr><th scope="col">You need</th><th scope="col">On nook</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Static sites, servers, services and cron jobs</th><td>Built in, from one folder layout. <code>_redirects</code> files work as they do on Netlify and Cloudflare Pages.</td></tr>
+        <tr><th scope="row">A database</th><td><strong>PostgreSQL</strong>, with a login and database for each app, or <strong>PocketBase</strong>.</td></tr>
+        <tr><th scope="row">Private packages and images</th><td><strong>Registry</strong>: npm and container images, using the token your CI already has.</td></tr>
+        <tr><th scope="row">CI minutes</th><td><strong>Runners</strong> for GitHub Actions. Each job gets a fresh folder.</td></tr>
+        <tr><th scope="row">Push notifications</th><td><strong>Push</strong>: browsers, iOS and Android.</td></tr>
+        <tr><th scope="row">APKs and installers</th><td><strong>Files</strong>: CI uploads them; share a link that expires or make one public.</td></tr>
+        <tr><th scope="row">Forms on static sites</th><td><strong>Formlify</strong>, which reads Netlify's form markup.</td></tr>
+        <tr><th scope="row">Analytics</th><td><strong>GoatCounter</strong>.</td></tr>
+        <tr><th scope="row">Email from apps</th><td><strong>Mail relay</strong>, through Amazon SES, SendGrid or any SMTP provider.</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <div class="feature">
+    <div class="text">
+      <h2>Your code doesn't know it's on nook</h2>
+      <p>An app asks for <code>postgres</code> and reads <code>DATABASE_URL</code>. You choose what provides it. The same code runs anywhere else that sets the same variable.</p>
+    </div>
+    <img src="/assets/screens/services-desktop.png" width="2560" height="1720" alt="The Services page: bindings and providers" loading="lazy">
+  </div>
+
+  <section>
+    <h2>Room for client work</h2>
+    <div class="grid">
+      <div class="card"><h3>Domains per project</h3><p>Allow each app the domains it may use. The first app to publish a hostname keeps it.</p></div>
+      <div class="card"><h3>Projects can't see each other</h3><p>Each has its own user, folder, limits, secrets and deploy token.</p></div>
+      <a class="card card-link" href="/managed-server/#for-managers"><h3>Clients can own their server <span aria-hidden="true">→</span></h3><p>Give a client a nook of their own and manage it from yours, with the role they choose.</p></a>
+    </div>
+  </section>
+
+  <section>
+    <h2>Works with coding assistants</h2>
+    <p class="intro">Every server publishes its docs as plain markdown at <code>/llms.txt</code>, matching the version it runs. Point your assistant there before it writes a workflow or a <code>nook.json</code>.</p>
+  </section>
+
+  <section class="closing">
+    <h2>Move one project first</h2>
+    <p class="intro">Start with a static site. If you don't like it, the workflow is one file to delete.</p>
+    <div class="actions"><a class="btn btn-primary" href="/getting-started/">Set up your server</a><a class="btn" href="/docs/#deploying">Read the deploy docs</a></div>
+  </section>
+</div>
