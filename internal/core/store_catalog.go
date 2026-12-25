@@ -39,6 +39,7 @@ type CatalogApp struct {
 	Site        string              `json:"site,omitempty"` // default site name (default: the id)
 	Schedule    string              `json:"schedule,omitempty"`
 	Health      string              `json:"health,omitempty"`    // path answering < 400 when it's up
+	GRPC        bool                `json:"grpc,omitempty"`      // gRPC requests go to it over h2c
 	Auth        string              `json:"auth,omitempty"`      // "nook-token": only requests with a deploy token from this server; "nook-login": those or a nook login
 	Open        []string            `json:"open,omitempty"`      // with auth: paths that skip the token check
 	OwnTokens   bool                `json:"ownTokens,omitempty"` // with auth: the app checks tokens that aren't nook's
@@ -152,6 +153,9 @@ func (a CatalogApp) check() error {
 	}
 	if a.Auth != "" && (a.Auth != "nook-token" && a.Auth != "nook-login" || a.kind() != "web") {
 		return fmt.Errorf(`catalog entry %s: auth can only be "nook-token" or "nook-login", on a web app`, a.ID)
+	}
+	if a.GRPC && a.kind() != "web" {
+		return fmt.Errorf("catalog entry %s: grpc is for a web app", a.ID)
 	}
 	if a.OwnTokens && a.Auth == "" {
 		return fmt.Errorf("catalog entry %s: ownTokens goes with auth", a.ID)

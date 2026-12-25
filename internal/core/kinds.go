@@ -36,6 +36,7 @@ type Manifest struct {
 	Provides map[string]ProvideSpec `json:"provides,omitempty"` // services: interfaces it implements
 	Health   string                 `json:"health,omitempty"`   // web and service: a path that answers under 400 when it's working
 	CORS     bool                   `json:"cors,omitempty"`     // static: any origin may read its files (Access-Control-Allow-Origin: *)
+	GRPC     bool                   `json:"grpc,omitempty"`     // web: gRPC requests go to it over h2c (HTTP/2 without TLS), on the same $PORT
 	Auth     string                 `json:"auth,omitempty"`     // web: "nook-token" lets in only requests with a deploy token from this server; "nook-login" also lets in dashboard users allowed on the app
 	Open     []string               `json:"open,omitempty"`     // with auth: paths anyone may reach without a token, like "/v1/subscribe/*"
 	// OwnTokens (with auth): a request whose Authorization isn't one of nook's tokens goes on to the app with it, for
@@ -114,6 +115,9 @@ func (u *AppUser) readManifest(site string) (Manifest, error) {
 		if p.Number < 1 || p.Number > 65535 {
 			return m, fmt.Errorf("nook.json: %s isn't a port", p)
 		}
+	}
+	if m.GRPC && m.Kind != "" && m.Kind != "web" {
+		return m, fmt.Errorf("nook.json: grpc is for web sites; Caddy sends nothing to a %s", m.Kind)
 	}
 	if m.Auth != "" && m.Kind != "" && m.Kind != "web" {
 		return m, fmt.Errorf("nook.json: auth is for web sites; a %s has no address to protect", m.Kind)

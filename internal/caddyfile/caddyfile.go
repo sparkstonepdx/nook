@@ -23,6 +23,8 @@ type Site struct {
 	Version string
 	// CORS lets any origin read a static site's files (nook.json {"cors": true}).
 	CORS bool
+	// GRPC (nook.json {"grpc": true}) sends gRPC requests to the app over h2c, and everything else as usual.
+	GRPC bool
 	// TokenAuth (nook.json {"auth": "nook-token"}) sends each request past nook's token check first: no valid
 	// deploy token, no request. The app gets X-Nook-App (which app's token it was) and never the token itself.
 	TokenAuth bool
@@ -66,14 +68,12 @@ func Render(source string, sites []Site, redirects [][2]string, ownCert func(hos
 		} else if s.Login != "" {
 			login(&b, s, tlsLine(s.Host, ownCert))
 		} else if s.Port > 0 && s.TokenAuth && len(s.Open) > 0 {
-			fmt.Fprintf(&b, "%s {\n%s\t@nook_open path %s\n\thandle @nook_open {\n\t\troute {\n\t\t\trequest_header -X-Nook-App\n\t\t\treverse_proxy 127.0.0.1:%d {\n\t\t\t\theader_up -Authorization\n%s\t\t\t}\n\t\t}\n\t}\n\thandle {\n%s\t}\n}\n",
-				s.Host, tlsLine(s.Host, ownCert), strings.Join(s.Open, " "), s.Port, proxyOpts(4), indent(tokenAuth(s, proxyOpts(3))))
+			fmt.Fprintf(&b, "%s {\n%s%s\t@nook_open path %s\n\thandle @nook_open {\n\t\troute {\n\t\t\trequest_header -X-Nook-App\n%s\t\t}\n\t}\n\thandle {\n%s\t}\n}\n",
+				s.Host, tlsLine(s.Host, ownCert), grpcMatcher(s), strings.Join(s.Open, " "), proxyToApp(s, 3, dropAuthorization), indent(tokenAuth(s)))
 		} else if s.Port > 0 && s.TokenAuth {
-			fmt.Fprintf(&b, "%s {\n%s%s}\n", s.Host, tlsLine(s.Host, ownCert), tokenAuth(s, proxyOpts(3)))
-		} else if s.Port > 0 && StreamCloseDelay != "" {
-			fmt.Fprintf(&b, "%s {\n%s\treverse_proxy 127.0.0.1:%d {\n%s\t}\n}\n", s.Host, tlsLine(s.Host, ownCert), s.Port, proxyOpts(2))
+			fmt.Fprintf(&b, "%s {\n%s%s%s}\n", s.Host, tlsLine(s.Host, ownCert), grpcMatcher(s), tokenAuth(s))
 		} else if s.Port > 0 {
-			fmt.Fprintf(&b, "%s {\n%s\treverse_proxy 127.0.0.1:%d\n}\n", s.Host, tlsLine(s.Host, ownCert), s.Port)
+			fmt.Fprintf(&b, "%s {\n%s%s%s}\n", s.Host, tlsLine(s.Host, ownCert), grpcMatcher(s), proxyToApp(s, 1))
 		} else {
 			static(&b, s, tlsLine(s.Host, ownCert))
 		}
@@ -96,6 +96,37 @@ func proxyOpts(tabs int) string {
 	return strings.Repeat("\t", tabs) + "stream_close_delay " + StreamCloseDelay + "\n"
 }
 
+const (
+	dropAuthorization = "header_up -Authorization"
+	dropCardKey       = "header_up -X-Nook-Card"
+)
+
+func grpcMatcher(s Site) string {
+	if !s.GRPC {
+		return ""
+	}
+	return "\t@nook_grpc header Content-Type application/grpc*\n"
+}
+
+// proxyToApp is the reverse_proxy to the app, at the given depth of tabs. A gRPC site gets one more before it, for
+// the requests grpcMatcher matches: only those go over h2c, since websockets need HTTP/1.1.
+func proxyToApp(s Site, tabs int, headers ...string) string {
+	margin := strings.Repeat("\t", tabs)
+	options := proxyOpts(tabs + 1)
+	for i := len(headers) - 1; i >= 0; i-- {
+		options = margin + "\t" + headers[i] + "\n" + options
+	}
+	block := "\n"
+	if options != "" {
+		block = " {\n" + options + margin + "}\n"
+	}
+	plain := fmt.Sprintf("%sreverse_proxy 127.0.0.1:%d%s", margin, s.Port, block)
+	if !s.GRPC {
+		return plain
+	}
+	return fmt.Sprintf("%sreverse_proxy @nook_grpc h2c://127.0.0.1:%d%s", margin, s.Port, block) + plain
+}
+
 // SameConfig says whether two generated files differ only in their "# site" lines: those record each deploy's
 // folder for `nook site deploy` to wait on, and Caddy ignores them, so a redeploy needs no reload.
 func SameConfig(a, b string) bool { return withoutSiteLines(a) == withoutSiteLines(b) }
@@ -116,13 +147,13 @@ var TokenCheck = "unix/" + config.WebSocket
 // tokenAuth runs in order (a route): a client's own X-Nook-App is dropped, nook-web checks the Bearer or Basic
 // token and answers 204 with X-Nook-App or 401, and the app gets the request without the token. With OwnTokens,
 // a token that isn't nook's comes back in X-Nook-Pass and goes on as Authorization.
-func tokenAuth(s Site, opts string) string {
-	uri, copy, strip := "/api/v1/token-check", "X-Nook-App", "\t\t\theader_up -Authorization\n"
+func tokenAuth(s Site) string {
+	uri, copy, proxy := "/api/v1/token-check", "X-Nook-App", proxyToApp(s, 2, dropAuthorization)
 	if s.OwnTokens {
-		uri, copy, strip = uri+"?own=1", copy+" X-Nook-Pass>Authorization", ""
+		uri, copy, proxy = uri+"?own=1", copy+" X-Nook-Pass>Authorization", proxyToApp(s, 2)
 	}
-	return fmt.Sprintf("\troute {\n\t\trequest_header -X-Nook-App\n\t\tforward_auth %s {\n\t\t\turi %s\n\t\t\tcopy_headers %s\n\t\t}\n\t\treverse_proxy 127.0.0.1:%d {\n%s%s\t\t}\n\t}\n",
-		TokenCheck, uri, copy, s.Port, strip, opts)
+	return fmt.Sprintf("\troute {\n\t\trequest_header -X-Nook-App\n\t\tforward_auth %s {\n\t\t\turi %s\n\t\t\tcopy_headers %s\n\t\t}\n%s\t}\n",
+		TokenCheck, uri, copy, proxy)
 }
 
 func indent(s string) string {
@@ -195,7 +226,7 @@ func staticErrors() string {
 // X-Nook-User are dropped, nook-web answers 2xx with whichever applies (or sends the browser to log in), then
 // the site is served. The upstream never sees X-Nook-Card, the key nook-web uses to read sites for their cards.
 func login(b *strings.Builder, s Site, tls string) {
-	fmt.Fprintf(b, "%s {\n%s", s.Host, tls)
+	fmt.Fprintf(b, "%s {\n%s%s", s.Host, tls, grpcMatcher(s))
 	if s.CORS {
 		b.WriteString("\theader Access-Control-Allow-Origin *\n")
 	}
@@ -203,11 +234,10 @@ func login(b *strings.Builder, s Site, tls string) {
 	body := staticBody(s)
 	if s.Port > 0 {
 		proxy := func(strip bool) string {
-			p := fmt.Sprintf("\treverse_proxy 127.0.0.1:%d {\n\t\theader_up -X-Nook-Card\n", s.Port)
 			if strip {
-				p += "\t\theader_up -Authorization\n"
+				return proxyToApp(s, 1, dropCardKey, dropAuthorization)
 			}
-			return p + proxyOpts(2) + "\t}\n"
+			return proxyToApp(s, 1, dropCardKey)
 		}
 		// past the check, a token the app checks itself is in Authorization already (from X-Nook-Pass, empty
 		// when it was nook's); open paths skip the check, so a token there never goes on

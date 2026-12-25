@@ -171,6 +171,9 @@ func buildSitePackage(a CatalogApp, bin *os.File, w io.Writer) error {
 	if a.Health != "" && a.kind() != "cron" { // so the dashboard checks it too
 		man["health"] = a.Health
 	}
+	if a.GRPC {
+		man["grpc"] = true
+	}
 	if a.Auth != "" {
 		man["auth"] = a.Auth
 	}
