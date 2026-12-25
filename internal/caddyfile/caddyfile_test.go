@@ -259,3 +259,42 @@ func TestOwnTokensRender(t *testing.T) {
 		t.Errorf("open path:\n%s", login)
 	}
 }
+
+func grpcSites() []Site {
+	return []Site{
+		{Host: "plain.x.com", Port: 20001, GRPC: true},
+		{Host: "token.x.com", Port: 20002, GRPC: true, TokenAuth: true},
+		{Host: "open.x.com", Port: 20003, GRPC: true, TokenAuth: true, Open: []string{"/v1/health"}},
+		{Host: "login.x.com", Port: 20004, GRPC: true, Login: "app", Dashboard: "admin.x.com", Open: []string{"/ws"}},
+	}
+}
+
+func TestGRPC(t *testing.T) {
+	sites := grpcSites()
+	out := Render("x", sites, nil, nil)
+	if !strings.Contains(out, "plain.x.com {\n\t@nook_grpc header Content-Type application/grpc*\n\treverse_proxy @nook_grpc h2c://127.0.0.1:20001\n\treverse_proxy 127.0.0.1:20001\n}\n") {
+		t.Fatalf("plain site:\n%s", out)
+	}
+	// open and login proxy twice each: open paths, and past the check
+	if over, plain := strings.Count(out, "reverse_proxy @nook_grpc h2c://127.0.0.1:"), strings.Count(out, "reverse_proxy 127.0.0.1:"); over != 6 || plain != 6 {
+		t.Fatalf("%d h2c proxies and %d plain ones, want 6 of each:\n%s", over, plain, out)
+	}
+	if n := strings.Count(out, "header_up -Authorization"); n != 6 {
+		t.Fatalf("the token is dropped on %d proxies, want 6:\n%s", n, out)
+	}
+	for i := range sites {
+		sites[i].GRPC = false
+	}
+	if without := Render("x", sites, nil, nil); strings.Contains(without, "grpc") || strings.Contains(without, "h2c") {
+		t.Fatalf("only for sites that ask:\n%s", without)
+	}
+	bin, err := exec.LookPath("caddy")
+	if err != nil {
+		t.Skip("no caddy")
+	}
+	f := filepath.Join(t.TempDir(), "Caddyfile")
+	os.WriteFile(f, []byte(out), 0o644)
+	if b, err := exec.Command(bin, "adapt", "--config", f, "--adapter", "caddyfile").CombinedOutput(); err != nil {
+		t.Fatalf("caddy adapt: %v\n%s\n%s", err, b, out)
+	}
+}
