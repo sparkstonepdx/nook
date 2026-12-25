@@ -221,7 +221,11 @@ func main() {
 	if failed {
 		os.Exit(1)
 	}
-	out, _ := json.MarshalIndent(c, "", "  ")
+	out, err := core.EncodeCatalog(c)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
 	os.Stdout.Write(append(out, '\n'))
 }
 

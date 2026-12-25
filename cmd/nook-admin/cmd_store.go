@@ -21,6 +21,9 @@ func storeCmd(h *core.Host, args []string) {
 			if !a.Official {
 				from = " [" + a.CatalogName + "]"
 			}
+			if a.NeedsNewerNook {
+				from += " (needs nook " + a.Nook + " or newer)"
+			}
 			fmt.Printf("  %-14s %-10s %s%s\n", a.ID, a.Version, a.Description, from)
 		}
 		fmt.Println("Installed:")
@@ -28,6 +31,9 @@ func storeCmd(h *core.Host, args []string) {
 			note := ""
 			if r.Available {
 				note = " → " + r.Latest + " available"
+			}
+			if r.NeedsNook != "" {
+				note += " (needs nook " + r.NeedsNook + " or newer)"
 			}
 			if r.LastError != "" {
 				note += " (last update: " + r.LastError + ")"

@@ -119,6 +119,9 @@ func (h *Host) StoreInstall(o InstallOpts) (err error) {
 	if err != nil {
 		return err
 	}
+	if a.NeedsNewerNook {
+		return a.newerNookError()
+	}
 	major := ""
 	if len(a.Versions) > 0 { // each major is its own app: postgres-17 beside postgres-16
 		major = o.Version
@@ -271,6 +274,9 @@ func (h *Host) StoreUpdate(app string, force bool) (err error) {
 	if err != nil {
 		return err
 	}
+	if a.NeedsNewerNook {
+		return a.newerNookError()
+	}
 	if a.Apt != nil {
 		return h.aptUpdate(app, rec, a)
 	}
@@ -367,7 +373,7 @@ func (h *Host) StoreCheck() error {
 			}
 			continue
 		}
-		if err != nil || !versionNewer(a.Version, rec.Version) {
+		if err != nil || a.NeedsNewerNook || !versionNewer(a.Version, rec.Version) {
 			continue
 		}
 		if allowed(rec.Policy, rec.Version, a.Version) && rec.Failed != a.Version {
@@ -471,6 +477,7 @@ type StoreRow struct {
 	Official    bool   `json:"official"`
 	Latest      string `json:"latest"`
 	Available   bool   `json:"available"`
+	NeedsNook   string `json:"needsNook,omitempty"` // the nook its latest version needs, when this one is older
 	URL         string `json:"url,omitempty"`
 	// the distro packages its entry asks for on the server, and whether each is installed
 	ServerPackages []PackageState `json:"serverPackages,omitempty"`
@@ -525,6 +532,9 @@ func StoreOverview(refresh bool) StoreView {
 		}
 		if a, ok := byKey[cat+"/"+rec.ID]; ok {
 			row.Name, row.Latest, row.Available = a.Name, a.Version, versionNewer(a.Version, rec.Version)
+			if a.NeedsNewerNook {
+				row.NeedsNook = a.Nook
+			}
 			if a.kind() == "web" {
 				row.URL = "https://" + names.HostOf(rec.Site, base)
 			}

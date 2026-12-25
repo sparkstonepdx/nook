@@ -35,6 +35,7 @@ type CatalogApp struct {
 	Screenshots []Image             `json:"screenshots,omitempty"`
 	License     string              `json:"license,omitempty"`
 	Version     string              `json:"version"`
+	Nook        string              `json:"nook,omitempty"` // the oldest nook it works on, like 1.64.0 (catalog_index.go)
 	Kind        string              `json:"kind,omitempty"` // web (default), service, cron, runtime
 	Site        string              `json:"site,omitempty"` // default site name (default: the id)
 	Schedule    string              `json:"schedule,omitempty"`
@@ -68,6 +69,8 @@ type CatalogApp struct {
 	Catalog     string `json:"catalog,omitempty"`
 	CatalogName string `json:"catalogName,omitempty"`
 	Official    bool   `json:"official,omitempty"`
+	// This nook is older than Nook says, so the entry is only its listing and can't be installed or updated to.
+	NeedsNewerNook bool `json:"needsNewerNook,omitempty"`
 }
 
 // Image is a picture in the catalog repo, published next to index.json and pinned by its hash. Servers
@@ -99,11 +102,39 @@ type Catalog struct {
 	Apps      []CatalogApp       `json:"apps"`
 	Repos     map[string]AptRepo `json:"repos,omitempty"` // third-party apt repositories the catalog's apt apps name
 	FetchedAt string             `json:"fetchedAt,omitempty"`
+	ReadBy    string             `json:"readBy,omitempty"` // the nook version that read this copy
+}
+
+// checkListing checks what the store shows about an app.
+func (a CatalogApp) checkListing() error {
+	if !catalogIDRE.MatchString(a.ID) || a.Name == "" || a.Version == "" || len(a.Version) > 40 {
+		return fmt.Errorf("catalog entry %q: bad id, name or version", a.ID)
+	}
+	if a.Nook != "" && !nookVersionRE.MatchString(a.Nook) {
+		return fmt.Errorf("catalog entry %s: nook is a version like 1.64.0, not %q", a.ID, a.Nook)
+	}
+	if a.Repo != "" && !strings.HasPrefix(a.Repo, "https://") {
+		return fmt.Errorf("catalog entry %s: repo must be an https URL", a.ID)
+	}
+	if a.Icon != nil {
+		if err := a.Icon.check(); err != nil {
+			return fmt.Errorf("catalog entry %s: %v", a.ID, err)
+		}
+	}
+	if len(a.Screenshots) > MaxScreenshots {
+		return fmt.Errorf("catalog entry %s: at most %d screenshots", a.ID, MaxScreenshots)
+	}
+	for _, i := range a.Screenshots {
+		if err := i.check(); err != nil {
+			return fmt.Errorf("catalog entry %s: %v", a.ID, err)
+		}
+	}
+	return nil
 }
 
 func (a CatalogApp) check() error {
-	if !catalogIDRE.MatchString(a.ID) || a.Name == "" || a.Version == "" || len(a.Version) > 40 {
-		return fmt.Errorf("catalog entry %q: bad id, name or version", a.ID)
+	if err := a.checkListing(); err != nil {
+		return err
 	}
 	if a.Apt != nil {
 		if err := a.checkApt(); err != nil {
@@ -130,22 +161,6 @@ func (a CatalogApp) check() error {
 		okURL := strings.HasPrefix(art.URL, "https://") || (isTest && strings.HasPrefix(art.URL, test))
 		if !okURL || !sha256RE.MatchString(art.SHA256) || !artifactFormats[art.Format] {
 			return fmt.Errorf("catalog entry %s/%s: bad artifact", a.ID, arch)
-		}
-	}
-	if a.Repo != "" && !strings.HasPrefix(a.Repo, "https://") {
-		return fmt.Errorf("catalog entry %s: repo must be an https URL", a.ID)
-	}
-	if a.Icon != nil {
-		if err := a.Icon.check(); err != nil {
-			return fmt.Errorf("catalog entry %s: %v", a.ID, err)
-		}
-	}
-	if len(a.Screenshots) > MaxScreenshots {
-		return fmt.Errorf("catalog entry %s: at most %d screenshots", a.ID, MaxScreenshots)
-	}
-	for _, i := range a.Screenshots {
-		if err := i.check(); err != nil {
-			return fmt.Errorf("catalog entry %s: %v", a.ID, err)
 		}
 	}
 	if a.Site != "" && !names.Site(a.Site) {

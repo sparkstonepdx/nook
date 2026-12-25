@@ -10,8 +10,8 @@ type Phase = "form" | "running" | "done" | "failed";
 
 type EnvField = { key: string; desc?: string; default?: string; secret?: boolean; required?: boolean };
 type Image = { path: string; sha256: string; alt?: string; width?: number; height?: number };
-type CatalogApp = { versions?: string[]; apt?: { packages: string[] }; serverPackages?: string[]; id: string; name: string; description: string; homepage?: string; repo?: string; license?: string; version: string; kind?: string; site?: string; memory?: string; needs?: string[]; provides?: Record<string, { desc?: string }>; ports?: PublicPort[]; env?: EnvField[]; icon?: Image; screenshots?: Image[]; artifacts?: Record<string, unknown>; catalog: string; catalogName: string; official?: boolean };
-type Row = { app: string; id: string; name: string; version: string; latest: string; available: boolean; site: string; policy: string; url?: string; lastError?: string; catalog?: string; catalogName: string; official: boolean; serverPackages?: { name: string; installed: boolean }[] };
+type CatalogApp = { versions?: string[]; apt?: { packages: string[] }; serverPackages?: string[]; id: string; name: string; description: string; homepage?: string; repo?: string; license?: string; version: string; kind?: string; site?: string; memory?: string; needs?: string[]; provides?: Record<string, { desc?: string }>; ports?: PublicPort[]; env?: EnvField[]; icon?: Image; screenshots?: Image[]; artifacts?: Record<string, unknown>; catalog: string; catalogName: string; official?: boolean; nook?: string; needsNewerNook?: boolean };
+type Row = { app: string; id: string; name: string; version: string; latest: string; available: boolean; needsNook?: string; site: string; policy: string; url?: string; lastError?: string; catalog?: string; catalogName: string; official: boolean; serverPackages?: { name: string; installed: boolean }[] };
 type CatalogInfo = { id: string; name: string; repo?: string; url: string; official: boolean; fingerprint: string; apps: number; fetchedAt?: string; error?: string };
 type View = { catalog: CatalogApp[]; catalogs: CatalogInfo[]; fetchedAt: string; error?: string; installed: Row[]; taken?: string[] };
 
@@ -84,6 +84,7 @@ export default function Store() {
     const cat = source ? d.catalogs.find((c) => c.repo?.toLowerCase() === source.toLowerCase() || c.url === source || c.url === `${source.replace(/\/$/, "")}/`) : d.catalogs.find((c) => c.official);
     if (!cat) { setOffer(source!); return; }
     const a = d.catalog.find((x) => x.catalog === cat.id && x.id === app);
+    if (a?.needsNewerNook) { navigate(appPath(a), { replace: true }); return; }
     if (a) setPicked(a);
     else say(`${app} isn't in ${cat.official ? "the official catalog" : cat.name}`, { kind: "error", detail: "Refresh the catalog, or check the link." });
     setParams({ app: undefined, catalog: undefined, source: undefined }, { replace: true });
@@ -166,6 +167,7 @@ export default function Store() {
                 <span class="row-main">
                   <span>{a.name} <Origin official={a.official} name={a.catalogName} /></span>
                   <small>{a.description}</small>
+                  <Show when={a.needsNewerNook}><small>Needs nook {a.nook} or newer</small></Show>
                 </span>
                 <span class="row-end"><Show when={installedIDs().has(`${a.catalog}/${a.id}`)}><span class="badge">Installed</span></Show><span class="chev">›</span></span>
               </A></li>
@@ -244,6 +246,10 @@ const serviceOf = (n: string) => n.replace(/[?<>=~^].*$/, "");
 const orList = (v?: string[]) => (v?.length ? (v.length > 1 ? `${v.slice(0, -1).join(", ")} or ${v.at(-1)}` : v[0]) : "");
 const appLinks = (list: CatalogApp[]) => <For each={list}>{(p, i) => <>{i() ? ", " : ""}<A class="link" href={appPath(p)}>{p.name}</A></>}</For>;
 
+function NeedsNook(props: { name: string; version: string }) {
+  return <div class="note note-warn"><span>{props.name} needs nook {props.version} or newer. Update nook first.</span></div>;
+}
+
 function AppDetail(props: { app: CatalogApp; all: CatalogApp[]; installed: boolean; onInstall: () => void }) {
   const provided = () => Object.entries(props.app.provides ?? {}).map(([name, p]) => ({ name, desc: p.desc?.replaceAll("{version}", orList(props.app.versions) || props.app.version) }));
   const providers = (need: string) => props.all.filter((x) => x.provides?.[serviceOf(need)]);
@@ -253,10 +259,11 @@ function AppDetail(props: { app: CatalogApp; all: CatalogApp[]; installed: boole
   return (
     <>
       <PageHead title={<span class="app-title"><AppIcon app={a()} big />{a().name}</span>} back={{ href: "/store/install", label: "Install" }}>
-        <button class="btn" onClick={props.onInstall}>{props.installed ? "Add another" : "Install"}</button>
+        <button class="btn" disabled={a().needsNewerNook} onClick={props.onInstall}>{props.installed ? "Add another" : "Install"}</button>
       </PageHead>
       <p class="cmd-line"><Origin official={a().official} name={a().catalogName} /> <span class="mono text-secondary">{a().version}</span></p>
       <p class="lede">{a().description}</p>
+      <Show when={a().needsNewerNook}><div class="app-note"><NeedsNook name={a().name} version={a().nook!} /></div></Show>
       <Show when={a().screenshots?.length}>
         <ul class="gallery" aria-label="Screenshots">
           <For each={a().screenshots}>
@@ -371,6 +378,7 @@ function InstalledSheet(props: { row?: Row; onClose: () => void; onDone: () => v
             <Show when={r().serverPackages?.some((p) => !p.installed)}>
               <div class="note note-warn"><span>{r().name} needs packages that aren't on the server. nook installs them with the app and on its updates, or now with Install missing.</span></div>
             </Show>
+            <Show when={r().available && r().needsNook}><NeedsNook name={`${r().name} ${r().latest}`} version={r().needsNook!} /></Show>
             <Show when={r().lastError}><div class="note note-bad">The last update didn't come up, so it was rolled back: {r().lastError}</div></Show>
             <Field label="Updates" hint={policyHint[r().policy]}>
               <select class="select" onChange={async (e) => {
@@ -382,7 +390,7 @@ function InstalledSheet(props: { row?: Row; onClose: () => void; onDone: () => v
               </select>
             </Field>
             <div class="actions-grid">
-              <Show when={r().available}>
+              <Show when={r().available && !r().needsNook}>
                 <button class="btn" onClick={async () => { const a = r().app; setTarget(r().latest); await run(`/api/store/${a}/update`, {}, props.poll, guard(setPhaseNow), guard(setOutNow)); props.onDone(); }}>Update to {r().latest}</button>
               </Show>
               <Show when={r().serverPackages?.some((p) => !p.installed)}>
