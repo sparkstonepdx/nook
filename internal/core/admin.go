@@ -218,21 +218,21 @@ type SiteInfo struct {
 }
 
 type AppInfo struct {
-	Name      string     `json:"name"`
-	Memory    string     `json:"memory"`
-	MemoryMax string     `json:"memoryMax"`
-	CPU       string     `json:"cpu"`
-	Tasks     string     `json:"tasks"`    // processes and threads running now
-	TasksMax  string     `json:"tasksMax"` // and the most it may run
-	Watcher   string     `json:"watcher"`
-	Sites     []SiteInfo `json:"sites"`
-	Redirects []string   `json:"redirects"`
-	Grants    [][]string `json:"grants"`
-	Login     bool       `json:"login"`    // sites behind nook's login
-	LoginApp  bool       `json:"loginApp"` // a site's nook.json asks for the login itself ("auth": "nook-login")
-	Changed   int64      `json:"changed"`  // unix time a site of it last changed (a deploy swaps a site's folder in)
-	Ports     []int      `json:"ports"`    // public ports granted to it
-	PortsAsk  []int      `json:"portsAsk"` // public ports its sites ask for and don't have
+	Name      string       `json:"name"`
+	Memory    string       `json:"memory"`
+	MemoryMax string       `json:"memoryMax"`
+	CPU       string       `json:"cpu"`
+	Tasks     string       `json:"tasks"`    // processes and threads running now
+	TasksMax  string       `json:"tasksMax"` // and the most it may run
+	Watcher   string       `json:"watcher"`
+	Sites     []SiteInfo   `json:"sites"`
+	Redirects []string     `json:"redirects"`
+	Grants    [][]string   `json:"grants"`
+	Login     bool         `json:"login"`    // sites behind nook's login
+	LoginApp  bool         `json:"loginApp"` // a site's nook.json asks for the login itself ("auth": "nook-login")
+	Changed   int64        `json:"changed"`  // unix time a site of it last changed (a deploy swaps a site's folder in)
+	Ports     []PublicPort `json:"ports"`    // public ports granted to it
+	PortsAsk  []PublicPort `json:"portsAsk"` // public ports its sites ask for and don't have
 }
 
 func mb(v string) string {

@@ -42,7 +42,7 @@ func Listeners(s config.Settings) []string {
 
 func isGranted(app string, port int) bool {
 	for _, p := range GrantedPorts(app) {
-		if p == port {
+		if !p.UDP && p.Number == port {
 			return true
 		}
 	}

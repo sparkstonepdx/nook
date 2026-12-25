@@ -269,7 +269,7 @@ The Server section on the Apps page looks after the server's own Debian packages
 ## Public ports
 
 A running site can listen on the server's own ports itself, not through Caddy, the way a mail server takes 25, 465, 587 and 993.
-- **Asking:** the site's `nook.json` says `"ports": [25, 465, 587, 993]` (web sites and services, up to 10, TCP).
+- **Asking:** the site's `nook.json` says `"ports": [25, 465, 587, 993]` (web sites and services, up to 10). A number is a TCP port; `"3478/udp"` is a UDP one, and is asked for and granted separately from the same number over TCP. Grants write it the same way: `25,993,3478/udp`.
 - **Granting:** for a domain or a hostname on the Domains page (`port-domain`, `port-host` grants, below), which also says where they're used; or with no place on the app's **Manage** sheet or `nook-admin ports APP grant 25,465,587,993` (`revoke` takes them away; `nook-admin ports APP` lists them). Until then the deploy log and the Manage sheet say what it asks for.
 - **What changes:** only that one unit may bind the ports both asked for and granted, and for a port under 1024 it gets the one capability that binds it (`CAP_NET_BIND_SERVICE`). Everything else about its sandbox stays as it was.
 - **Never granted:** 22, 53, 80, 443, 2019 (SSH, DNS, Caddy, Caddy's admin API) and nook's app port range. A port is granted to one app at a time.

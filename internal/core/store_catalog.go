@@ -43,7 +43,7 @@ type CatalogApp struct {
 	Open        []string            `json:"open,omitempty"`      // with auth: paths that skip the token check
 	OwnTokens   bool                `json:"ownTokens,omitempty"` // with auth: the app checks tokens that aren't nook's
 	Listen      string              `json:"listen,omitempty"`    // "any": may listen on ports outside nook's app range (CI runners)
-	Ports       []int               `json:"ports,omitempty"`     // public ports it listens on itself (mail); installing grants them
+	Ports       []PublicPort        `json:"ports,omitempty"`     // public ports it listens on itself (mail); installing grants them
 	Memory      string              `json:"memory,omitempty"`
 	CPU         string              `json:"cpu,omitempty"`
 	Tasks       string              `json:"tasks,omitempty"` // processes and threads, all together (TasksMax); a build runner needs thousands

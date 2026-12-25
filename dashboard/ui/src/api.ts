@@ -2,6 +2,8 @@ import { createSignal } from "solid-js";
 
 export type CmdResult = { ok: boolean; code: number; cmd: string; out: string };
 
+export type PublicPort = number | `${number}/udp`;
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
