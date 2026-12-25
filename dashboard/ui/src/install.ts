@@ -33,8 +33,9 @@ export function setupInstall() {
   setVisits(read("visits"));
   window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); setInstallPrompt(e as InstallPrompt); });
   window.addEventListener("appinstalled", () => { setInstallPrompt(null); markInstalled(); });
-  // the manifest opens the installed app at /?app: the one sure sign in every browser
-  if (new URLSearchParams(location.search).has("app")) {
+  // the manifest opens the installed app at /?app: the one sure sign in every browser. With a value it's the Store's
+  // (/store/install?app=ID)
+  if (new URLSearchParams(location.search).get("app") === "") {
     markInstalled();
     const u = new URL(location.href);
     u.searchParams.delete("app");
