@@ -112,8 +112,8 @@ func (h *Host) syncLocked(app string) error {
 	hosts := map[string]bool{}
 	seen, cronSeen, runtimeSeen := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	var runtimesChanged []string
-	publicTaken := map[int]string{} // public port -> the site listening on it
-	publicMissing := map[int]bool{} // asked for and not granted
+	publicTaken := map[PublicPort]string{} // public port -> the site listening on it
+	publicMissing := map[PublicPort]bool{} // asked for and not granted
 	svc := appServices{Needs: map[string][]string{}, Provides: map[string]map[string]ProvideSpec{}}
 	svcKeep := false // a manifest couldn't be read: keep the last record rather than forget its services
 	var cronChanged, cronRunNow []string
@@ -543,7 +543,7 @@ func (h *Host) snapshot(u *AppUser, site string, st *syscall.Stat_t, pubs []publ
 	return os.WriteFile(idFile, []byte(id), 0o600)
 }
 
-func (h *Host) writeUnit(u *AppUser, site, host string, port int, health string, listenAny, strict bool, public []int, tlsText string) (bool, error) {
+func (h *Host) writeUnit(u *AppUser, site, host string, port int, health string, listenAny, strict bool, public []PublicPort, tlsText string) (bool, error) {
 	app := u.Name
 	path := filepath.Join("/etc/systemd/system", UnitName(app, site))
 	log := filepath.Join(config.LogDir, app, site+".log")

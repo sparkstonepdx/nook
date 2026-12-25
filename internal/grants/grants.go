@@ -6,6 +6,7 @@
 //	host   blog.client.com  exactly that hostname
 //	port-domain client.com 25,465,587,993   those ports, for client.com: the app may list the DNS records the
 //	                    domain needs for them (MX, TXT, SRV), but serves no website there
+//	port-host turn.client.com 3478/udp   a UDP port
 //	port-host mqtt.client.com 8883   those ports, at that hostname: its A record, and Caddy's certificate for it
 //
 // Port grants are what nook knows about an app's ports; nothing about them is specific to mail or anything else.
@@ -59,8 +60,9 @@ func Valid(g Grant) error {
 			return fmt.Errorf("a %s grant needs its ports, like 25,993", g.Kind)
 		}
 		for _, p := range strings.Split(g.Ports, ",") {
-			if p == "" || strings.Trim(p, "0123456789") != "" || len(p) > 5 {
-				return fmt.Errorf("ports are numbers separated by commas, like 25,993, not %q", g.Ports)
+			number := strings.TrimSuffix(p, "/udp")
+			if number == "" || strings.Trim(number, "0123456789") != "" || len(number) > 5 {
+				return fmt.Errorf("ports are separated by commas, like 25,993 or 3478/udp, not %q", g.Ports)
 			}
 		}
 	default:

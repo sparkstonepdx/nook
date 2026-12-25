@@ -2,7 +2,7 @@ import { For, Show, createResource, createSignal, onCleanup, untrack } from "sol
 import { MoveRow, OtherServersApps, current, sameEntity } from "../links";
 import { live } from "../live";
 import { A } from "@solidjs/router";
-import { api, onServer, runCmd, server, setResult, type CmdResult } from "../api";
+import { api, onServer, runCmd, server, setResult, type CmdResult, type PublicPort } from "../api";
 import { StatusBadge, Field, PageHead, Sheet, TokenBox, Confirm } from "../components";
 import Server from "./Server";
 import Launcher from "./Launcher";
@@ -13,7 +13,7 @@ import { readStored, storedSignal, writeStored } from "../storage";
 import { AppBackupRow } from "../backups";
 
 type Site = { name: string; host: string; running: boolean; live: boolean; port: string; ActiveState?: string; SubState?: string; MainPID?: string; MemoryCurrent?: string; NRestarts?: string; kind: "static" | "web" | "service" | "cron"; schedule?: string; next?: string; last?: string; result?: string; health?: string; healthy?: boolean; healthError?: string; strict?: boolean };
-type App = { name: string; changed: number; memory: string; memoryMax: string; cpu: string; tasks: string; tasksMax: string; watcher: string; sites: Site[]; redirects: string[]; grants: string[][]; login: boolean; loginApp: boolean; ports: number[]; portsAsk: number[] };
+type App = { name: string; changed: number; memory: string; memoryMax: string; cpu: string; tasks: string; tasksMax: string; watcher: string; sites: Site[]; redirects: string[]; grants: string[][]; login: boolean; loginApp: boolean; ports: PublicPort[]; portsAsk: PublicPort[] };
 type Overview = { baseDomain: string; apps: App[]; system: { free: string; df: string; caddy: string }; defaults: { memory: string; cpu: string; tasks: string } };
 
 const mb = (v?: string) => (v && /^\d+$/.test(v) ? `${Math.round(Number(v) / 1048576)}M` : "");

@@ -44,7 +44,7 @@ type Manifest struct {
 	Listen    string       `json:"listen,omitempty"`  // "any": may listen on unprivileged ports outside nook's app range too (CI runners)
 	Backup    *BackupSpec  `json:"backup,omitempty"`  // what a backup runs first, and leaves out (backup.go)
 	Sandbox   *SandboxSpec `json:"sandbox,omitempty"` // {"syscalls": "strict"}: the system call filter (opt-in while it's tried app by app)
-	Ports     []int        `json:"ports,omitempty"`   // web and service: public ports it listens on itself, once granted (publicports.go)
+	Ports     []PublicPort `json:"ports,omitempty"`   // web and service: public ports it listens on itself, once granted (publicports.go)
 	TLS       bool         `json:"tls,omitempty"`     // web: its hostname's certificate from Caddy, for TLS it serves itself (apptls.go)
 	DNS       string       `json:"dns,omitempty"`     // web and service: a script printing the DNS records its port domains need (dns.go)
 	calendar  string
@@ -111,8 +111,8 @@ func (u *AppUser) readManifest(site string) (Manifest, error) {
 		return m, fmt.Errorf("nook.json: dns is a script in the site folder, like ./dns.sh, not %q", m.DNS)
 	}
 	for _, p := range m.Ports {
-		if p < 1 || p > 65535 {
-			return m, fmt.Errorf("nook.json: %d isn't a port", p)
+		if p.Number < 1 || p.Number > 65535 {
+			return m, fmt.Errorf("nook.json: %s isn't a port", p)
 		}
 	}
 	if m.Auth != "" && m.Kind != "" && m.Kind != "web" {

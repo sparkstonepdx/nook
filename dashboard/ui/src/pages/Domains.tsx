@@ -176,7 +176,7 @@ export default function DomainsPage() {
               </label>
             </Show>
             <Show when={kind() === "port-domain" || kind() === "port-host"}>
-              <Field label="Ports" hint="The ports it listens on itself, not through Caddy. A port belongs to one app."><input class="input mono" name="ports" required inputmode="numeric" placeholder="25, 465, 587, 993" /></Field>
+              <Field label="Ports" hint="The ports it listens on itself, not through Caddy. A port belongs to one app. Add /udp for a UDP port, like 3478/udp."><input class="input mono" name="ports" required placeholder="25, 465, 587, 993" /></Field>
               <p class="hint">{kind() === "port-domain"
                 ? <>No website. The app gets the domain in <span class="mono">NOOK_PORT_DOMAINS</span> and restarts; the DNS records it asks for (like MX) show below.</>
                 : <>No website. The hostname gets an A record and a certificate the app's ports can use; the app gets it in <span class="mono">NOOK_PORT_HOSTS</span> and restarts.</>}

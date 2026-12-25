@@ -27,12 +27,12 @@ func TestValid(t *testing.T) {
 	if Valid(Grant{"a1", "domain", "x.com", ""}) != nil || Valid(Grant{"a1", "wild", "x.com", ""}) == nil || Valid(Grant{"a1", "sub", "x", ""}) == nil {
 		t.Error("Valid")
 	}
-	for _, g := range []Grant{{"mail", "port-domain", "x.com", "25,465,587,993"}, {"mail", "port-host", "mqtt.x.com", "8883"}} {
+	for _, g := range []Grant{{"mail", "port-domain", "x.com", "25,465,587,993"}, {"mail", "port-host", "mqtt.x.com", "8883"}, {"turn", "port-host", "turn.x.com", "3478/udp,5349"}} {
 		if err := Valid(g); err != nil {
 			t.Error(err)
 		}
 	}
-	for _, g := range []Grant{{"m", "port-domain", "x.com", ""}, {"m", "port-host", "x.com", "25;rm"}, {"m", "domain", "x.com", "25"}, {"m", "port-host", "x.com", "25,,26"}} {
+	for _, g := range []Grant{{"m", "port-domain", "x.com", ""}, {"m", "port-host", "x.com", "25;rm"}, {"m", "domain", "x.com", "25"}, {"m", "port-host", "x.com", "25,,26"}, {"m", "port-host", "x.com", "/udp"}, {"m", "port-host", "x.com", "25/tcp"}} {
 		if Valid(g) == nil {
 			t.Errorf("accepted %+v", g)
 		}
