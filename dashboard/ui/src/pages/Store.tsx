@@ -10,10 +10,14 @@ type Phase = "form" | "running" | "done" | "failed";
 
 type EnvField = { key: string; desc?: string; default?: string; secret?: boolean; required?: boolean };
 type Image = { path: string; sha256: string; alt?: string; width?: number; height?: number };
-type CatalogApp = { versions?: string[]; apt?: { packages: string[] }; serverPackages?: string[]; id: string; name: string; description: string; homepage?: string; repo?: string; license?: string; version: string; kind?: string; site?: string; memory?: string; needs?: string[]; provides?: Record<string, { desc?: string }>; ports?: PublicPort[]; env?: EnvField[]; icon?: Image; screenshots?: Image[]; artifacts?: Record<string, unknown>; catalog: string; catalogName: string; official?: boolean; nook?: string; needsNewerNook?: boolean };
-type Row = { app: string; id: string; name: string; version: string; latest: string; available: boolean; needsNook?: string; site: string; policy: string; url?: string; lastError?: string; catalog?: string; catalogName: string; official: boolean; serverPackages?: { name: string; installed: boolean }[] };
+type CatalogApp = { versions?: string[]; apt?: { packages: string[] }; serverPackages?: string[]; id: string; name: string; description: string; homepage?: string; repo?: string; license?: string; version: string; kind?: string; site?: string; memory?: string; needs?: string[]; provides?: Record<string, { desc?: string }>; ports?: PublicPort[]; env?: EnvField[]; icon?: Image; screenshots?: Image[]; artifacts?: Record<string, unknown>; catalog: string; catalogName: string; official?: boolean; experimental?: boolean; nook?: string; needsNewerNook?: boolean };
+type Row = { app: string; id: string; name: string; version: string; latest: string; available: boolean; experimental?: boolean; needsNook?: string; site: string; policy: string; url?: string; lastError?: string; catalog?: string; catalogName: string; official: boolean; serverPackages?: { name: string; installed: boolean }[] };
 type CatalogInfo = { id: string; name: string; repo?: string; url: string; official: boolean; fingerprint: string; apps: number; fetchedAt?: string; error?: string };
 type View = { catalog: CatalogApp[]; catalogs: CatalogInfo[]; fetchedAt: string; error?: string; installed: Row[]; taken?: string[] };
+
+function Experimental() {
+  return <span class="badge badge-warning" title="New or little tested">Experimental</span>;
+}
 
 // Where an app comes from: a green check for the official catalog, the catalog's name for any other.
 export function Origin(props: { official?: boolean; name: string }) {
@@ -141,7 +145,7 @@ export default function Store() {
             <For each={data()!.installed}>
               {(r) => (
                 <li><button class="row" onClick={() => setOpen(r.app)}>
-                  <span class="row-main"><span>{r.app}</span><small>{r.name} <span class="mono">{r.version}</span> · updates: {policyLabel[r.policy]?.toLowerCase()}</small></span>
+                  <span class="row-main"><span>{r.app}</span><small>{r.name} <span class="mono">{r.version}</span> · updates: {policyLabel[r.policy]?.toLowerCase()}{r.experimental ? " · experimental" : ""}</small></span>
                   <span class="row-end">
                     <Show when={running(jobFor(r.app))} fallback={<>
                       <Origin official={r.official} name={r.catalogName} />
@@ -165,7 +169,7 @@ export default function Store() {
               <li><A class="row" href={appPath(a)}>
                 <AppIcon app={a} />
                 <span class="row-main">
-                  <span>{a.name} <Origin official={a.official} name={a.catalogName} /></span>
+                  <span>{a.name} <Origin official={a.official} name={a.catalogName} /> <Show when={a.experimental}><Experimental /></Show></span>
                   <small>{a.description}</small>
                   <Show when={a.needsNewerNook}><small>Needs nook {a.nook} or newer</small></Show>
                 </span>
@@ -261,7 +265,7 @@ function AppDetail(props: { app: CatalogApp; all: CatalogApp[]; installed: boole
       <PageHead title={<span class="app-title"><AppIcon app={a()} big />{a().name}</span>} back={{ href: "/store/install", label: "Install" }}>
         <button class="btn" disabled={a().needsNewerNook} onClick={props.onInstall}>{props.installed ? "Add another" : "Install"}</button>
       </PageHead>
-      <p class="cmd-line"><Origin official={a().official} name={a().catalogName} /> <span class="mono text-secondary">{a().version}</span></p>
+      <p class="cmd-line"><Origin official={a().official} name={a().catalogName} /> <Show when={a().experimental}><Experimental /></Show> <span class="mono text-secondary">{a().version}</span></p>
       <p class="lede">{a().description}</p>
       <Show when={a().needsNewerNook}><div class="app-note"><NeedsNook name={a().name} version={a().nook!} /></div></Show>
       <Show when={a().screenshots?.length}>
@@ -367,7 +371,7 @@ function InstalledSheet(props: { row?: Row; onClose: () => void; onDone: () => v
           <div class="stack">
             <dl class="facts">
               <dt>App</dt><dd>{r().name}</dd>
-              <dt>From</dt><dd><Origin official={r().official} name={r().catalogName} /></dd>
+              <dt>From</dt><dd><Origin official={r().official} name={r().catalogName} /> <Show when={r().experimental}><Experimental /></Show></dd>
               <dt>Version</dt><dd class="mono">{r().version}<Show when={r().available}> · {r().latest} available</Show></dd>
               <dt>Site</dt><dd><Show when={r().url} fallback={<span class="mono">{r().site}</span>}><a class="link" href={r().url} target="_blank" rel="noopener">{r().site}</a></Show></dd>
               <Show when={r().serverPackages?.length}>
@@ -469,6 +473,9 @@ function InstallSheet(props: { app: CatalogApp | null; onClose: () => void; onDo
               <div class="note note-warn"><span>From the community catalog <strong>{a().catalogName}</strong>, not the official one. nook doesn't review it, so install it only if you trust whoever runs that catalog.</span></div>
             }>
               <p class="cmd-line"><Origin official name="" /> <span class="hint">From the official nook catalog.</span></p>
+            </Show>
+            <Show when={a().experimental}>
+              <div class="note note-warn"><span>{a().name} is experimental: new or little tested. Don't rely on it for anything important yet.</span></div>
             </Show>
             <p class="hint">{a().description}<Show when={!a().versions?.length}> Version <span class="mono">{a().version}</span>.</Show></p>
             <Show when={a().versions?.length}>

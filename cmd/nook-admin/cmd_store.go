@@ -21,6 +21,9 @@ func storeCmd(h *core.Host, args []string) {
 			if !a.Official {
 				from = " [" + a.CatalogName + "]"
 			}
+			if a.Experimental {
+				from += " (experimental)"
+			}
 			if a.NeedsNewerNook {
 				from += " (needs nook " + a.Nook + " or newer)"
 			}
