@@ -37,6 +37,7 @@ func (a CatalogApp) listing() CatalogApp {
 	return CatalogApp{
 		ID: a.ID, Name: a.Name, Description: a.Description, Homepage: a.Homepage, Repo: a.Repo, Icon: a.Icon,
 		Screenshots: a.Screenshots, License: a.License, Version: a.Version, Kind: a.Kind, Nook: a.Nook,
+		Experimental: a.Experimental,
 	}
 }
 

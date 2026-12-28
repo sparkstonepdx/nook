@@ -26,34 +26,35 @@ type Artifact struct {
 }
 
 type CatalogApp struct {
-	ID          string              `json:"id"`
-	Name        string              `json:"name"`
-	Description string              `json:"description"`
-	Homepage    string              `json:"homepage,omitempty"`
-	Repo        string              `json:"repo,omitempty"` // the original project's source, set by catalog-build from source.github
-	Icon        *Image              `json:"icon,omitempty"`
-	Screenshots []Image             `json:"screenshots,omitempty"`
-	License     string              `json:"license,omitempty"`
-	Version     string              `json:"version"`
-	Nook        string              `json:"nook,omitempty"` // the oldest nook it works on, like 1.64.0 (catalog_index.go)
-	Kind        string              `json:"kind,omitempty"` // web (default), service, cron, runtime
-	Site        string              `json:"site,omitempty"` // default site name (default: the id)
-	Schedule    string              `json:"schedule,omitempty"`
-	Health      string              `json:"health,omitempty"`    // path answering < 400 when it's up
-	GRPC        bool                `json:"grpc,omitempty"`      // gRPC requests go to it over h2c
-	Auth        string              `json:"auth,omitempty"`      // "nook-token": only requests with a deploy token from this server; "nook-login": those or a nook login
-	Open        []string            `json:"open,omitempty"`      // with auth: paths that skip the token check
-	OwnTokens   bool                `json:"ownTokens,omitempty"` // with auth: the app checks tokens that aren't nook's
-	Listen      string              `json:"listen,omitempty"`    // "any": may listen on ports outside nook's app range (CI runners)
-	Ports       []PublicPort        `json:"ports,omitempty"`     // public ports it listens on itself (mail); installing grants them
-	Memory      string              `json:"memory,omitempty"`
-	CPU         string              `json:"cpu,omitempty"`
-	Tasks       string              `json:"tasks,omitempty"` // processes and threads, all together (TasksMax); a build runner needs thousands
-	Needs       []string            `json:"needs,omitempty"`
-	Env         []EnvField          `json:"env,omitempty"`
-	Binary      string              `json:"binary,omitempty"`    // executable's file name inside the artifact (none for an apt app)
-	Files       map[string]string   `json:"files,omitempty"`     // more files for the site folder (run, config ...)
-	Artifacts   map[string]Artifact `json:"artifacts,omitempty"` // by GOARCH
+	ID           string              `json:"id"`
+	Name         string              `json:"name"`
+	Description  string              `json:"description"`
+	Homepage     string              `json:"homepage,omitempty"`
+	Repo         string              `json:"repo,omitempty"` // the original project's source, set by catalog-build from source.github
+	Icon         *Image              `json:"icon,omitempty"`
+	Screenshots  []Image             `json:"screenshots,omitempty"`
+	License      string              `json:"license,omitempty"`
+	Version      string              `json:"version"`
+	Nook         string              `json:"nook,omitempty"`         // the oldest nook it works on, like 1.64.0 (catalog_index.go)
+	Experimental bool                `json:"experimental,omitempty"` // new or little tested: the store says so, and nothing else changes
+	Kind         string              `json:"kind,omitempty"`         // web (default), service, cron, runtime
+	Site         string              `json:"site,omitempty"`         // default site name (default: the id)
+	Schedule     string              `json:"schedule,omitempty"`
+	Health       string              `json:"health,omitempty"`    // path answering < 400 when it's up
+	GRPC         bool                `json:"grpc,omitempty"`      // gRPC requests go to it over h2c
+	Auth         string              `json:"auth,omitempty"`      // "nook-token": only requests with a deploy token from this server; "nook-login": those or a nook login
+	Open         []string            `json:"open,omitempty"`      // with auth: paths that skip the token check
+	OwnTokens    bool                `json:"ownTokens,omitempty"` // with auth: the app checks tokens that aren't nook's
+	Listen       string              `json:"listen,omitempty"`    // "any": may listen on ports outside nook's app range (CI runners)
+	Ports        []PublicPort        `json:"ports,omitempty"`     // public ports it listens on itself (mail); installing grants them
+	Memory       string              `json:"memory,omitempty"`
+	CPU          string              `json:"cpu,omitempty"`
+	Tasks        string              `json:"tasks,omitempty"` // processes and threads, all together (TasksMax); a build runner needs thousands
+	Needs        []string            `json:"needs,omitempty"`
+	Env          []EnvField          `json:"env,omitempty"`
+	Binary       string              `json:"binary,omitempty"`    // executable's file name inside the artifact (none for an apt app)
+	Files        map[string]string   `json:"files,omitempty"`     // more files for the site folder (run, config ...)
+	Artifacts    map[string]Artifact `json:"artifacts,omitempty"` // by GOARCH
 
 	// An app whose files come from apt (#42), official catalog only: apt runs package scripts as root.
 	Apt      *AptSource `json:"apt,omitempty"`

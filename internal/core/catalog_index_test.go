@@ -47,12 +47,12 @@ func decoded(t *testing.T, data []byte) map[string]CatalogApp {
 
 func TestCatalogEntryNeedsNewerNook(t *testing.T) {
 	stun := sampleEntry("stun")
-	stun.Nook, stun.Ports = "1.64.0", []PublicPort{stunPort}
+	stun.Nook, stun.Ports, stun.Experimental = "1.64.0", []PublicPort{stunPort}, true
 	data := encoded(t, sampleEntry("notes"), stun)
 
 	runningNook(t, "v1.63.0")
 	old := decoded(t, data)
-	if got := old["stun"]; !got.NeedsNewerNook || got.Nook != "1.64.0" || got.Binary != "" || got.Description != "An app" {
+	if got := old["stun"]; !got.NeedsNewerNook || got.Nook != "1.64.0" || got.Binary != "" || got.Description != "An app" || !got.Experimental {
 		t.Fatalf("an older nook gets the listing: %+v", got)
 	}
 	if got := old["notes"]; got.NeedsNewerNook || got.Binary != "notes" {

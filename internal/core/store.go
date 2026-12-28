@@ -472,13 +472,14 @@ type CatalogInfo struct {
 
 type StoreRow struct {
 	Installed
-	Name        string `json:"name"`
-	CatalogName string `json:"catalogName"`
-	Official    bool   `json:"official"`
-	Latest      string `json:"latest"`
-	Available   bool   `json:"available"`
-	NeedsNook   string `json:"needsNook,omitempty"` // the nook its latest version needs, when this one is older
-	URL         string `json:"url,omitempty"`
+	Name         string `json:"name"`
+	CatalogName  string `json:"catalogName"`
+	Official     bool   `json:"official"`
+	Latest       string `json:"latest"`
+	Available    bool   `json:"available"`
+	Experimental bool   `json:"experimental,omitempty"`
+	NeedsNook    string `json:"needsNook,omitempty"` // the nook its latest version needs, when this one is older
+	URL          string `json:"url,omitempty"`
 	// the distro packages its entry asks for on the server, and whether each is installed
 	ServerPackages []PackageState `json:"serverPackages,omitempty"`
 }
@@ -532,6 +533,7 @@ func StoreOverview(refresh bool) StoreView {
 		}
 		if a, ok := byKey[cat+"/"+rec.ID]; ok {
 			row.Name, row.Latest, row.Available = a.Name, a.Version, versionNewer(a.Version, rec.Version)
+			row.Experimental = a.Experimental
 			if a.NeedsNewerNook {
 				row.NeedsNook = a.Nook
 			}
