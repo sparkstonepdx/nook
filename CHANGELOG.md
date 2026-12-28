@@ -1,5 +1,11 @@
 # nook
 
+## 1.65.0
+
+### Minor Changes
+
+- 70b9223: Catalog entries can be marked experimental (`"experimental": true`): the Store, the install form and `nook-admin store list` say so. They install and update like any other app.
+
 ## 1.64.1
 
 ### Patch Changes
