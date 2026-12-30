@@ -1,9 +1,10 @@
 import { A } from "@solidjs/router";
-import { For, Show, type JSX } from "solid-js";
-import { runCmd } from "./api";
+import { For, Show, createResource, type JSX } from "solid-js";
+import { api, runCmd } from "./api";
 import { siteIssue, watcherStopped, type App, type Site } from "./apps";
 import type { Advice, Headroom } from "./headroom";
 import { WaitingRequests, waitingFor, type createServices } from "./services";
+import type { SystemStatus } from "./system";
 
 // The first thing on the home page: what's broken or waiting on a person, each with what to do about it.
 
@@ -40,14 +41,30 @@ function appNeeds(app: App, after: (done: Promise<unknown>) => void): Need[] {
 const adviceNeed = (advice: Advice): Need => ({ level: advice.level, title: advice.title, detail: advice.detail,
   action: advice.app ? <LinkButton href={`/apps/${advice.app}`}>Open {advice.app}</LinkButton> : <LinkButton href="/server">See server</LinkButton> });
 
+function systemNeeds(system: SystemStatus): Need[] {
+  const needs: Need[] = [];
+  const installsThemselves = system.auto && !system.error;
+  if (system.security && !installsThemselves) {
+    needs.push({ level: "tight", title: `${system.security} security ${system.security === 1 ? "fix is" : "fixes are"} waiting for the server`, detail: system.error, action: <LinkButton href="/server">See server</LinkButton> });
+  }
+  if (system.restart) {
+    needs.push({ level: "watch", title: "The server needs a restart", detail: `Your sites will be down for the minute or so it takes. Why: ${system.restartWhy}.`, action: <LinkButton href="/server">See server</LinkButton> });
+  }
+  return needs;
+}
+
 const webServerNeed: Need = { level: "tight", title: "Your sites can't be reached", detail: "The web server has stopped.", get action() { return <LinkButton href="/server">See server</LinkButton>; } };
 
 export function NeedsYou(props: { apps: App[]; webServerRunning: boolean; headroom?: Headroom; services: ReturnType<typeof createServices>; after: (done: Promise<unknown>) => void }) {
+  const [system] = createResource(() => api<SystemStatus>("/api/system"));
+  const systemStatus = () => (system.error ? undefined : system());
   const needs = () => {
+    const status = systemStatus();
     const all = [
       ...(props.webServerRunning ? [] : [webServerNeed]),
       ...props.apps.flatMap((app) => appNeeds(app, props.after)),
       ...(props.headroom?.advice ?? []).map(adviceNeed),
+      ...(status ? systemNeeds(status) : []),
     ];
     return [...all.filter((need) => need.level === "tight"), ...all.filter((need) => need.level === "watch")];
   };
