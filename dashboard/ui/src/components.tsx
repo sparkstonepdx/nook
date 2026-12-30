@@ -186,6 +186,13 @@ export function Notices() {
 // A sheet slides up from the bottom (centred from 700px). It closes with ×, Escape, Back, or a tap on the
 // backdrop after the first 400 ms. Swipe-to-close is @sparkstone/kit's, which needs Solid 2.
 let sheetIds = 0;
+let steppedBack = Promise.resolve(); // done once a closed sheet's step back in the history is
+
+// For going to another page as a sheet closes: a page pushed while the step back is on its way would be undone by it.
+export function useLeave() {
+  const navigate = useNavigate();
+  return async (to: string) => { await steppedBack; navigate(to); };
+}
 
 // The mark: an arch with an app inside. The window is a hole, so it sits on any background.
 export function Logo() {
@@ -220,7 +227,13 @@ export function Sheet(props: { open: boolean; title: string; onClose: () => void
       document.body.style.overflow = "";
       // Step back over our own history entry, unless something navigated past it: a link in the sheet
       // unmounts the page before the router pushes the new URL, so look once that's happened.
-      if (pushed) setTimeout(() => { if (history.state?.sheet === id) history.back(); });
+      if (pushed) {
+        steppedBack = new Promise((done) => setTimeout(() => {
+          if (history.state?.sheet !== id) return done();
+          window.addEventListener("popstate", () => done(), { once: true });
+          history.back();
+        }));
+      }
       pushed = false;
     });
   });

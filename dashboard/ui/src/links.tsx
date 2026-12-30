@@ -258,7 +258,7 @@ function MoveSheet(props: { app: string; open: boolean; onClose: () => void; onM
   const [busy, setBusy] = createSignal(false);
   const [done, setDone] = createSignal<(CmdResult & { token?: string; server?: string }) | null>(null);
   const target = () => targets().find((s) => s.id === (to() || targets()[0]?.id));
-  const close = () => { setDone(null); setAsking(false); props.onClose(); if (done()?.ok) props.onMoved(); };
+  const close = () => { const moved = done()?.ok; setDone(null); setAsking(false); props.onClose(); if (moved) props.onMoved(); };
   return (
     <Sheet open={props.open} title={`Move ${props.app}`} onClose={close} wide>
       <Show when={done()} fallback={

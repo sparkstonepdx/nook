@@ -1,7 +1,7 @@
 import { For, Show, createEffect, createResource, createSignal, on } from "solid-js";
 import { A, useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router";
 import { api, attempt, say, type PublicPort } from "../api";
-import { Field, PageHead, Sheet, StatusBadge, Confirm } from "../components";
+import { Field, PageHead, Sheet, StatusBadge, Confirm, useLeave } from "../components";
 import { JobProgress, jobFor, jobLine, jobs, running, watchJobs } from "../storejobs";
 
 // Requests this page has in flight, so polling runs every second from the click, before the job file exists.
@@ -69,6 +69,7 @@ export default function Store() {
   const managing = () => loc.pathname.startsWith("/store/catalogs");
   const [adding, setAdding] = createSignal(false);
   const navigate = useNavigate();
+  const leave = useLeave();
   const row = () => data()?.installed.find((r) => r.app === open());
   const pollNow = watchJobs();
   // a job that just finished changes versions and the list: read it again
@@ -110,7 +111,7 @@ export default function Store() {
       <Show when={detail()} fallback={<Show when={data()}><PageHead title="Not in your catalogs" back={{ href: "/store/install", label: "Install" }} /><p class="lede">Refresh the catalog, or check the link.</p></Show>}>
         {(a) => <>
           <AppDetail app={a()} all={data()?.catalog ?? []} installed={installedIDs().has(`${a().catalog}/${a().id}`)} onInstall={() => setPicked(a())} />
-          <InstallSheet app={picked()} onClose={() => setPicked(null)} onDone={() => { refetch(); navigate("/store"); }} taken={installedIDs()} used={new Set(data()?.taken ?? [])} poll={pollNow} />
+          <InstallSheet app={picked()} onClose={() => setPicked(null)} onDone={() => { refetch(); leave("/store"); }} taken={installedIDs()} used={new Set(data()?.taken ?? [])} poll={pollNow} />
         </>}
       </Show>
     }>
@@ -236,7 +237,7 @@ export default function Store() {
           <div class="note note-warn"><span>It's a community catalog, not the official one. nook doesn't review it, so add it only if you trust whoever runs it.</span></div>
         </div>
       </Sheet>
-      <InstallSheet app={picked()} onClose={() => setPicked(null)} onDone={() => { refetch(); navigate("/store"); }} taken={installedIDs()} used={new Set(data()?.taken ?? [])} poll={pollNow} />
+      <InstallSheet app={picked()} onClose={() => setPicked(null)} onDone={() => { refetch(); leave("/store"); }} taken={installedIDs()} used={new Set(data()?.taken ?? [])} poll={pollNow} />
       <InstalledSheet row={row()} onClose={() => setOpen(null)} onDone={() => refetch()} poll={pollNow} />
     </>
     </Show>

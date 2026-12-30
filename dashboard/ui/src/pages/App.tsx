@@ -1,11 +1,11 @@
 import { For, Show, createEffect, createResource, createSignal, onMount, type JSX } from "solid-js";
-import { A, useNavigate, useParams } from "@solidjs/router";
+import { A, useParams } from "@solidjs/router";
 import { api, runCmd } from "../api";
 import { AppCharts, refreshTrends } from "../appcharts";
 import { SiteBadge, cpuPct, grantLabel, isPreview, memoryText, sortedSites, watcherStopped, type App, type Overview, type Site } from "../apps";
 import { AccessSheet, DeleteSheet, LimitsSheet, SiteSheet } from "../appsheets";
 import { AppBackupSheet, appBackupText } from "../backups";
-import { PageHead } from "../components";
+import { PageHead, useLeave } from "../components";
 import { directory, loadDirectory } from "../directory";
 import { ago } from "../format";
 import { MoveRow } from "../links";
@@ -19,7 +19,7 @@ const OUTPUT_LINES = 6;
 // Everything about one app: how it's doing on the left, what you can change on the right.
 export default function AppPage() {
   const params = useParams();
-  const navigate = useNavigate();
+  const leave = useLeave();
   const overview = live<Overview>("overview");
   const app = () => overview.data()?.apps.find((candidate) => candidate.name === params.app);
   const after = async (done?: Promise<unknown>) => { await done; overview.poke(); };
@@ -33,8 +33,9 @@ export default function AppPage() {
   const card = () => directory()?.find((candidate) => candidate.host === mainSite()?.host);
   const remove = async () => {
     const name = params.app!;
+    const page = location.pathname;
     const done = await runCmd(`Deleted ${name}`, `/api/apps/${name}/delete`, { confirm: name });
-    if (done.ok) navigate("/");
+    if (done.ok && location.pathname === page) leave("/");
   };
 
   return (
@@ -60,7 +61,7 @@ export default function AppPage() {
               <SetUp app={current()} />
               <LookAfter app={current()} onOpen={setSheet} />
               <section class="section app-ending stack">
-                <MoveRow app={current().name} onMoved={() => navigate("/")} />
+                <MoveRow app={current().name} onMoved={() => leave("/")} />
                 <button class="btn btn-ghost danger remove" onClick={() => setSheet("delete")}>Delete {current().name}</button>
               </section>
             </div>
