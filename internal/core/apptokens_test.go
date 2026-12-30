@@ -14,7 +14,9 @@ var testAdmin = tokenUser{name: "ada"}
 func setUpAppTokens(t *testing.T) {
 	t.Helper()
 	tokensFile, usedFile, specsDir, lock := appTokensFile, appTokensUsedFile, tokenSpecsDir, lockFile
-	t.Cleanup(func() { appTokensFile, appTokensUsedFile, tokenSpecsDir, lockFile = tokensFile, usedFile, specsDir, lock })
+	t.Cleanup(func() {
+		appTokensFile, appTokensUsedFile, tokenSpecsDir, lockFile = tokensFile, usedFile, specsDir, lock
+	})
 	directory := t.TempDir()
 	appTokensFile, appTokensUsedFile, tokenSpecsDir = filepath.Join(directory, "tokens.json"), filepath.Join(directory, "used.json"), directory
 	lockFile = filepath.Join(directory, "lock")
