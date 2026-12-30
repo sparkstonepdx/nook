@@ -109,8 +109,6 @@ details summary { position: relative; padding-block: var(--space-xs); }
 .danger-text { color: var(--bad); }
 
 /* Server: headroom */
-/* the Server section after the apps list: a clear break, more than between rows */
-.section.server { margin-top: var(--space-2xl); padding-top: var(--space-lg); border-top: var(--border-width) solid var(--line); }
 .server-summary { display: flex; align-items: baseline; gap: var(--space-sm); margin: 0; font-size: var(--text-lg); line-height: 1.35; }
 .status-dot { flex: none; width: 0.625rem; height: 0.625rem; border-radius: 50%; background: var(--good); transform: translateY(-0.05em); }
 .status-watch { background: var(--warn); }
@@ -122,7 +120,7 @@ details summary { position: relative; padding-block: var(--space-xs); }
 .meter-figure .badge { margin-inline-start: var(--space-xs); }
 .meter-name { font-weight: 600; }
 .meter-figure { color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; text-align: end; }
-.meter { display: block; height: 0.5rem; border-radius: 999px; background: color-mix(in oklch, var(--accent-text) 16%, var(--surface)); overflow: hidden; }
+.meter { display: block; height: 0.5rem; border-radius: 999px; background: var(--fill); overflow: hidden; }
 .meter > span { display: block; height: 100%; border-radius: 999px; background: var(--accent-text); }
 .meter-watch { background: color-mix(in oklch, var(--warn) 18%, var(--surface)); }
 .meter-watch > span { background: var(--warn); }
@@ -176,9 +174,33 @@ img.app-coin { background: var(--surface-2, transparent); }
 .brand-mark { width: 1.15em; height: 1.15em; color: var(--accent-text); transform: translateY(-0.04em); }
 .brand-tile { fill: #e0a43a; }
 
-/* Apps: one row per app, opening its page */
-.apps-scope { margin: 0 0 var(--space-xs); color: var(--muted); font-size: var(--text-sm); font-weight: 600; }
-.app-row .app-name { font-family: var(--display); font-weight: var(--display-weight); font-size: var(--text-lg); }
+/* Home: what needs you and every app, with the server's meters beside them (under them on a phone) */
+.home > .home-main > .section { margin: 0 0 var(--space-xl); }
+.server-settings { margin: var(--space-xl) 0; }
+/* a button drops under its text on a phone instead of squeezing it */
+.needs-you .row { flex-wrap: wrap; }
+.needs-you .row-main { flex: 1 1 14rem; min-width: 0; }
+.needs-you .row-end { margin-left: auto; }
+.home .list > li + li, .server-settings .list > li + li { border-top: var(--border-width) solid var(--line); }
+.home-server { margin: 0; }
+.home-server .page-head { align-items: baseline; }
+.home-server .meter-row { grid-template-columns: 1fr auto; row-gap: var(--space-xs); }
+.home-server .meter { grid-column: 1 / -1; order: 1; }
+@media (min-width: 1000px) {
+  .home { display: grid; grid-template-columns: minmax(0, 1fr) 20rem; gap: 0 var(--space-2xl); align-items: start; }
+}
+.app-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr)); gap: var(--space-md); }
+.app-card { position: relative; display: flex; align-items: center; gap: var(--space-md); min-width: 0; padding: var(--space-md); background: var(--surface); border: var(--border-width) solid var(--line); border-radius: var(--radius-box); box-shadow: var(--card-shadow); }
+.app-card:hover { border-color: var(--edge); }
+.app-card .tile-icon { flex: none; width: 3rem; height: 3rem; }
+.app-card-text { flex: 1; display: grid; gap: var(--space-2xs); min-width: 0; }
+.app-card-name { color: var(--ink); font-weight: 600; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* the whole card is the link; the arrow sits above it */
+.app-card-name::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.app-card small { color: var(--muted); }
+.app-card small.text-error { color: var(--bad); }
+.app-card-open { position: relative; flex: none; display: grid; place-items: center; width: var(--tap); height: var(--tap); margin: calc(-1 * var(--space-xs)); border-radius: var(--radius-field); color: var(--muted); }
+.app-card-open:hover { color: var(--ink); background: var(--fill); }
 
 /* An app's page: how it's doing beside what you can change. On a phone the columns dissolve into one, in the order
    people need it: the sites, what to change, then the figures. */

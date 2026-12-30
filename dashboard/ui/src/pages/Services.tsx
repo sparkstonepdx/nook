@@ -8,7 +8,7 @@ export default function Services() {
   const providers = () => (services.view.error ? [] : services.view()?.providers ?? []);
   return (
     <>
-      <PageHead title="Services">
+      <PageHead back={{ href: "/server", label: "Server" }} title="Services">
         <button class="btn" onClick={() => setConnecting(true)}>Connect an app</button>
       </PageHead>
       <p class="lede">Some apps use others, like a blog that keeps its posts in a database. You choose which apps can.</p>

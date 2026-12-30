@@ -44,6 +44,22 @@ export function createServices() {
   return { view, refetch };
 }
 
+async function connectApp(services: ReturnType<typeof createServices>, app: string, name: string, provider: string, renames: Record<string, string> = {}) {
+  await runCmd(`Connected ${app} to ${providerName(provider)}`, "/api/services/bind", { app, interface: name, provider, set: renames });
+  services.refetch();
+}
+
+// A row for each service an app is asking for. dots: beside rows that start with a status dot.
+export function WaitingRequests(props: { services: ReturnType<typeof createServices>; app?: string; dots?: boolean }) {
+  const view = () => (props.services.view.error ? undefined : props.services.view());
+  return (
+    <For each={waitingFor(view(), props.app)}>
+      {(request) => <RequestRow request={request} dot={props.dots} providers={providersOf(view(), request.interface).filter((provider) => provider.ready)}
+        onConnect={(provider) => connectApp(props.services, request.app, request.interface, provider)} />}
+    </For>
+  );
+}
+
 export function ServiceConnections(props: { services: ReturnType<typeof createServices>; app?: string; connecting: boolean; onConnecting: (open: boolean) => void }) {
   const view = () => (props.services.view.error ? undefined : props.services.view());
   const refetch = () => props.services.refetch();
@@ -68,10 +84,7 @@ export function ServiceConnections(props: { services: ReturnType<typeof createSe
       onCleanup(() => clearTimeout(timer));
     }
   });
-  const connect = async (app: string, name: string, provider: string, renames: Record<string, string> = {}) => {
-    await runCmd(`Connected ${app} to ${providerName(provider)}`, "/api/services/bind", { app, interface: name, provider, set: renames });
-    refetch();
-  };
+  const connect = (app: string, name: string, provider: string, renames: Record<string, string>) => connectApp(props.services, app, name, provider, renames);
   const disconnect = async (binding: Binding) => {
     await runCmd(`Disconnected ${binding.app} from ${providerName(binding.provider)}`, "/api/services/unbind", { app: binding.app, interface: binding.interface });
     refetch();
@@ -88,7 +101,7 @@ export function ServiceConnections(props: { services: ReturnType<typeof createSe
         <section class="section">
           <h2>Needs you</h2>
           <ul class="list">
-            <For each={waitingFor(view(), props.app)}>{(request) => <RequestRow request={request} providers={providersOf(view(), request.interface).filter((provider) => provider.ready)} onConnect={(provider) => connect(request.app, request.interface, provider)} />}</For>
+            <WaitingRequests services={props.services} app={props.app} />
           </ul>
         </section>
       </Show>
@@ -125,11 +138,12 @@ export function ServiceConnections(props: { services: ReturnType<typeof createSe
   );
 }
 
-function RequestRow(props: { request: Request; providers: Provider[]; onConnect: (provider: string) => void }) {
+function RequestRow(props: { request: Request; dot?: boolean; providers: Provider[]; onConnect: (provider: string) => void }) {
   const [picked, setPicked] = createSignal("");
   const provider = () => picked() || props.providers[0]?.id;
   return (
     <li class="row">
+      <Show when={props.dot}><span class="status-dot status-watch" aria-hidden="true" /></Show>
       <span class="row-main">
         <span>{props.request.app} {props.request.optional ? "can use" : "needs"} {serviceName(props.request.interface)}</span>
         <small>

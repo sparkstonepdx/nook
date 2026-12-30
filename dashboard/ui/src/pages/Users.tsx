@@ -1,6 +1,6 @@
 import { For, Show, createResource, createSignal } from "solid-js";
 import { api, attempt, say } from "../api";
-import { Field, PageHead, Confirm, Sheet } from "../components";
+import { Field, LinkRow, PageHead, Confirm, Sheet } from "../components";
 
 type User = { name: string; created: string; invitedBy: string; me: boolean; admin: boolean; apps: string[] };
 type Users = { users: User[]; inviteHours: number };
@@ -25,7 +25,7 @@ function Access(props: { apps: string[]; admin: boolean; picked: string[]; onCha
             </For>
           </div>
         </Show>
-        <p class="hint">They see these apps' sites and nothing of the dashboard. An app's sites only ask for a login when its Nook login switch is on (Apps, Manage).</p>
+        <p class="hint">They see these apps' sites and nothing of the dashboard. An app's sites only ask for a login when its Nook login switch is on, under Access on the app's page.</p>
       </Show>
     </div>
   );
@@ -42,7 +42,7 @@ export default function UsersPage() {
   };
   return (
     <>
-      <PageHead title="Users" />
+      <PageHead title="People" />
       <section class="section">
         <ul class="list">
           <For each={data()?.users}>
@@ -76,6 +76,7 @@ export default function UsersPage() {
         </div>
       </section>
 
+      <TokensLink />
       <PasswordSection />
 
       <Sheet open={!!editing()} title={editing() ? `${editing()!.name}'s access` : ""} onClose={() => setEditing(null)}
@@ -88,6 +89,15 @@ export default function UsersPage() {
         </Show>
       </Sheet>
     </>
+  );
+}
+
+function TokensLink() {
+  return (
+    <section class="section">
+      <h2>Not a person</h2>
+      <ul class="list"><LinkRow href="/tokens" label="Tokens">Let a script, a device or another project use one of your apps</LinkRow></ul>
+    </section>
   );
 }
 

@@ -2,17 +2,17 @@ import { For, Show, createEffect, createResource, createSignal, onMount, type JS
 import { A, useParams } from "@solidjs/router";
 import { api, runCmd } from "../api";
 import { AppCharts, refreshTrends } from "../appcharts";
-import { SiteBadge, cpuPct, grantLabel, isPreview, memoryText, sortedSites, watcherStopped, type App, type Overview, type Site } from "../apps";
+import { SiteBadge, cpuPct, grantLabel, isPreview, mainSiteOf, memoryText, sortedSites, watcherStopped, type App, type Overview, type Site } from "../apps";
 import { AccessSheet, DeleteSheet, LimitsSheet, SiteSheet } from "../appsheets";
 import { AppBackupSheet, appBackupText } from "../backups";
-import { PageHead, useLeave } from "../components";
-import { directory, loadDirectory } from "../directory";
+import { LinkRow, PageHead, useLeave } from "../components";
+import { loadDirectory } from "../directory";
 import { ago } from "../format";
 import { MoveRow } from "../links";
 import { live } from "../live";
 import { parseLine } from "../logview";
 import { createServices, providerName, waitingFor } from "../services";
-import { SiteIcon } from "./Launcher";
+import { AppIcon } from "./Launcher";
 
 const OUTPUT_LINES = 6;
 
@@ -29,8 +29,7 @@ export default function AppPage() {
   refreshTrends();
   onMount(loadDirectory);
 
-  const mainSite = () => app()?.sites.find((site) => site.host && site.live && !isPreview(site.name));
-  const card = () => directory()?.find((candidate) => candidate.host === mainSite()?.host);
+  const mainSite = () => mainSiteOf(app());
   const remove = async () => {
     const name = params.app!;
     const page = location.pathname;
@@ -42,7 +41,7 @@ export default function AppPage() {
     <Show when={app()} fallback={<NoApp name={params.app!} loading={!overview.data()} error={overview.error()} />}>
       {(current) => (
         <>
-          <PageHead back={{ href: "/", label: "Apps" }} title={<span class="app-title"><Show when={card()}>{(found) => <SiteIcon card={found()} />}</Show>{current().name}</span>}>
+          <PageHead back={{ href: "/", label: "Apps" }} title={<span class="app-title"><AppIcon app={current()} />{current().name}</span>}>
             <Show when={mainSite()}>{(site) => <a class="btn" href={`https://${site().host}`} target="_blank" rel="noopener">Open</a>}</Show>
           </PageHead>
           <Show when={watcherStopped(current())}>
@@ -131,10 +130,6 @@ function RecentOutput(props: { app: App }) {
 }
 
 const lastLines = (text: string) => text.replace(/\n+$/, "").split("\n").slice(-OUTPUT_LINES).map((line) => parseLine(line).plain).join("\n");
-
-function LinkRow(props: { href: string; label: string; children?: JSX.Element }) {
-  return <li><A class="row" href={props.href}><span class="row-main"><span>{props.label}</span><small>{props.children}</small></span><span class="row-end"><span class="chev">›</span></span></A></li>;
-}
 
 function SheetRow(props: { label: string; onOpen: () => void; children?: JSX.Element }) {
   return <li><button class="row" onClick={props.onOpen}><span class="row-main"><span>{props.label}</span><small>{props.children}</small></span><span class="row-end"><span class="chev">›</span></span></button></li>;

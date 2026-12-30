@@ -17,6 +17,7 @@ import AppServices from "./pages/AppServices";
 import Logs from "./pages/Logs";
 import Domains from "./pages/Domains";
 import Services from "./pages/Services";
+import Server from "./pages/Server";
 import Store from "./pages/Store";
 import Users from "./pages/Users";
 import Tokens from "./pages/Tokens";
@@ -77,6 +78,7 @@ render(() => (
       <Route path="/apps/:app/sync-log" component={Logs} />
       <Route path="/apps/:app/env" component={Env} />
       <Route path="/apps/:app/deploy" component={Deploy} />
+      <Route path="/server" component={Server} />
       <Route path="/domains" component={Domains} />
       <Route path="/services" component={Services} />
       <Route path="/store" component={Store} />

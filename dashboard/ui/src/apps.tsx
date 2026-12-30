@@ -21,6 +21,9 @@ export const appIssues = (app: App) => app.sites.filter(siteIssue).length + (wat
 
 export const isPreview = (name: string) => /^pr-\d+\./.test(name) || /-pr-\d+$/.test(name);
 
+/** The site an app is opened at: its first working address that isn't a preview. */
+export const mainSiteOf = (app?: App) => app?.sites.find((site) => site.host && site.live && !isPreview(site.name));
+
 // What's wrong comes first, then the app's own addresses, then what runs behind them, then previews.
 function siteRank(site: Site) {
   if (siteIssue(site)) return 0;

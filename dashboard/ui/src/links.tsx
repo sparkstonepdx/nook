@@ -74,7 +74,7 @@ export function OtherServersApps() {
                 <ul class="list">
                   <For each={ov()!.apps}>
                     {(a) => (
-                      <li><button class="row" onClick={() => switchServer(s.here ? "" : s.id, "/")}>
+                      <li><button class="row" onClick={() => switchServer(s.here ? "" : s.id, `/apps/${a.name}`)}>
                         <span class="row-main"><span class="app-name">{a.name}</span><small>{a.sites.length} {a.sites.length === 1 ? "site" : "sites"}</small></span>
                         <span class="row-end"><span class="chev">›</span></span>
                       </button></li>

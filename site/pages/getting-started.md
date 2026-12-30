@@ -43,7 +43,7 @@ Safari doesn't stay logged in at the IP address. Use another browser until step 
 
 ## 4. Set your addresses
 
-On the dashboard's **Domains** page:
+On the dashboard, open **Server**, then **Domains**:
 
 1. **Default domain:** press Change and enter `example.com`. An app named `blog` will be at `blog.example.com`.
 2. **Dashboard address:** enter `admin.example.com` and save.
@@ -60,7 +60,7 @@ It gets its own address and certificate. For your own code, [deploy from GitHub]
 
 ## 6. Turn on backups
 
-1. On **Backups**, enter your bucket's address and access key.
+1. On **Server**, open **Backups** and enter your bucket's address and access key.
 2. Save the backup password it shows somewhere other than this server. It's shown once, and nobody can read the backups without it.
 3. Press **Back up now** and check that it finishes.
 
