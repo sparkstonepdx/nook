@@ -23,7 +23,7 @@ export default function DeployPage() {
       </p>
       <Show when={data.error}><div class="note note-bad">{String(data.error!.message)}</div></Show>
       <Show when={selfSigned()}>
-        <div class="note note-warn">Deploys won't work yet, because this dashboard has no address of its own. Set one on the Domains page first.</div>
+        <div class="note note-warn">Deploys won't work yet, because this dashboard has no address of its own. Set one on the Server page first.</div>
       </Show>
 
       <section class="section">

@@ -12,3 +12,7 @@ export const ago = (unix?: number) => {
   if (s < 129600) return `${Math.round(s / 3600)} h ago`;
   return `${Math.round(s / 86400)} days ago`;
 };
+
+const conjunction = new Intl.ListFormat("en", { type: "conjunction" });
+/** "a, b, and c" */
+export const listOf = (items: string[]) => conjunction.format(items);

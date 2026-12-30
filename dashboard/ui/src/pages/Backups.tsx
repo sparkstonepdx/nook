@@ -6,7 +6,7 @@ export default function Backups() {
   return (
     <>
       <PageHead back={{ href: "/server", label: "Server" }} title="Backups" />
-      <p class="lede">To restore an app, or leave it out of backups, open it from the Apps page.</p>
+      <p class="lede">To restore one app, or stop backing it up, open it on Apps.</p>
       <BackupPanel />
     </>
   );

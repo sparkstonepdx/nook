@@ -2,6 +2,7 @@ import { A } from "@solidjs/router";
 import { For, Show, createResource, type JSX } from "solid-js";
 import { api, runCmd } from "./api";
 import { siteIssue, watcherStopped, type App, type Site } from "./apps";
+import { listOf } from "./format";
 import type { Advice, Headroom } from "./headroom";
 import { WaitingRequests, waitingFor, type createServices } from "./services";
 import type { SystemStatus } from "./system";
@@ -10,7 +11,6 @@ import type { SystemStatus } from "./system";
 
 type Need = { level: "tight" | "watch"; title: string; detail?: string; action: JSX.Element };
 
-const list = new Intl.ListFormat("en", { type: "conjunction" });
 const LinkButton = (props: { href: string; children: JSX.Element }) => <A class="btn btn-secondary btn-sm" href={props.href}>{props.children}</A>;
 
 function siteNeed(app: App, site: Site): Need {
@@ -32,7 +32,7 @@ function appNeeds(app: App, after: (done: Promise<unknown>) => void): Need[] {
   }
   if (app.portsAsk.length) {
     const ports = app.portsAsk.map(String);
-    needs.push({ level: "watch", title: `${app.name} wants to use ${ports.length === 1 ? "port" : "ports"} ${list.format(ports)}`, detail: "Anyone on the internet could then reach it there.",
+    needs.push({ level: "watch", title: `${app.name} wants to use ${ports.length === 1 ? "port" : "ports"} ${listOf(ports)}`, detail: "Anyone on the internet could then reach it there.",
       action: <LinkButton href={`/apps/${app.name}`}>Open {app.name}</LinkButton> });
   }
   return needs;

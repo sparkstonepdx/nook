@@ -17,6 +17,8 @@ import AppServices from "./pages/AppServices";
 import Logs from "./pages/Logs";
 import Domains from "./pages/Domains";
 import Services from "./pages/Services";
+import Certificates from "./pages/Certificates";
+import NotFound from "./pages/NotFound";
 import Server from "./pages/Server";
 import Store from "./pages/Store";
 import Users from "./pages/Users";
@@ -80,6 +82,8 @@ render(() => (
       <Route path="/apps/:app/deploy" component={Deploy} />
       <Route path="/server" component={Server} />
       <Route path="/domains" component={Domains} />
+      <Route path="/certificates" component={Certificates} />
+      <Route path="/not-found" component={NotFound} />
       <Route path="/services" component={Services} />
       <Route path="/store" component={Store} />
       <Route path="/store/install" component={Store} />
