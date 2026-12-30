@@ -16,6 +16,7 @@ import Domains from "./pages/Domains";
 import Services from "./pages/Services";
 import Store from "./pages/Store";
 import Users from "./pages/Users";
+import Tokens from "./pages/Tokens";
 import Backups from "./pages/Backups";
 import Env from "./pages/Env";
 import Deploy from "./pages/Deploy";
@@ -77,6 +78,7 @@ render(() => (
       <Route path="/store/catalogs" component={Store} />
       <Route path="/store/apps/:catalog/:id" component={Store} />
       <Route path="/users" component={Users} />
+      <Route path="/tokens" component={Tokens} />
       <Route path="/backups" component={Backups} />
     </Route>
   </Router>

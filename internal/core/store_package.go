@@ -183,6 +183,9 @@ func buildSitePackage(a CatalogApp, bin *os.File, w io.Writer) error {
 	if a.OwnTokens {
 		man["ownTokens"] = true
 	}
+	if a.Tokens != nil {
+		man["tokens"] = a.Tokens
+	}
 	if a.Listen != "" {
 		man["listen"] = a.Listen
 	}

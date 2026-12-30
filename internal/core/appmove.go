@@ -233,6 +233,9 @@ func (h *Host) appMoveInLocked(b AppBundle, c BackupConfig) (string, error) {
 		return "", err
 	}
 	defer unlock()
+	if err := checkNameFree(b.App); err != nil {
+		return "", err
+	}
 	h.say("%s: restoring its folder from %s's snapshot", b.App, b.From)
 	if err := h.restoreServerApp(c, b.From, b.App, b.UID, b.GID); err != nil {
 		return "", err

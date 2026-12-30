@@ -50,10 +50,22 @@ func requestToken(r *http.Request, basic bool) (string, bool) {
 	return tok, ok && bearerRE.MatchString(tok)
 }
 
+// authorizationSecret is whatever a request carries as a Bearer token or a Basic password; "" for none.
+func authorizationSecret(r *http.Request) string {
+	secret, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		_, secret, _ = r.BasicAuth()
+	}
+	return strings.TrimSpace(secret)
+}
+
 func (s *Server) serveDeployAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	ip := clientIP(r)
 	check := r.URL.Path == "/api/v1/token-check"
+	if check && s.checkAppToken(w, r) {
+		return
+	}
 	tok, ok := requestToken(r, check)
 	if check {
 		w.Header()["X-Nook-Pass"] = []string{""} // a token the app checks itself (below); never nook's own

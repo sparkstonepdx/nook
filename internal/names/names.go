@@ -7,16 +7,20 @@ import (
 )
 
 var (
-	appRE   = regexp.MustCompile(`^[a-z][a-z0-9-]{1,23}$`)
-	labelRE = `[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?`
-	siteRE  = regexp.MustCompile(`^(` + labelRE + `\.)*` + labelRE + `$`)
-	hostRE  = regexp.MustCompile(`^(` + labelRE + `\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
-	keyRE   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	userRE  = regexp.MustCompile(`^[a-z0-9._-]{2,32}$`)
+	appRE      = regexp.MustCompile(`^[a-z][a-z0-9-]{1,23}$`)
+	labelRE    = `[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?`
+	siteRE     = regexp.MustCompile(`^(` + labelRE + `\.)*` + labelRE + `$`)
+	hostRE     = regexp.MustCompile(`^(` + labelRE + `\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
+	keyRE      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	reservedRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	userRE     = regexp.MustCompile(`^[a-z0-9._-]{2,32}$`)
 )
 
 // App reports whether s is a valid app name (also the Linux user nook-<name>).
 func App(s string) bool { return appRE.MatchString(s) }
+
+// Reserved reports whether s can be a reserved name: what an app token can be for when it isn't an app.
+func Reserved(s string) bool { return reservedRE.MatchString(s) }
 
 // Site reports whether s is a valid site folder name: a subdomain label ("blog") or a hostname ("client.com").
 func Site(s string) bool { return len(s) <= 253 && siteRE.MatchString(s) }

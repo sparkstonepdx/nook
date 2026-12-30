@@ -611,7 +611,7 @@ func LinkCheck(s LinkSigned) (Link, error) {
 }
 
 // linkRefused are ops another server may never run here: the links themselves, moves and setups, deploys.
-var linkRefused = map[string]bool{"pairStep": true, "deploy": true, "undeploy": true, "tokenApp": true, "ciEnv": true,
+var linkRefused = map[string]bool{"pairStep": true, "deploy": true, "undeploy": true, "tokenApp": true, "appTokenCheck": true, "ciEnv": true,
 	"serverScan": true, "serverSetup": true, "serverSetupStatus": true, "serverSetupInfo": true}
 
 // operatorOps is what a manager with the operator role may run: deploys, the store, env, domains and
@@ -620,7 +620,7 @@ var linkRefused = map[string]bool{"pairStep": true, "deploy": true, "undeploy": 
 var operatorOps = map[string]bool{
 	"overview": true, "headroom": true, "domains": true, "createApp": true, "syncApp": true, "syncAll": true, "reloadCaddy": true,
 	"siteOp": true, "siteLogs": true, "syncLog": true, "instructions": true, "setRepo": true, "setLogin": true, "setLimits": true,
-	"envGet": true, "envApply": true, "tokenList": true, "tokenCreate": true, "tokenRevoke": true,
+	"envGet": true, "envApply": true, "tokenList": true, "tokenCreate": true, "tokenRevoke": true, "appTokens": true, "appTokenRevoke": true,
 	"grant": true, "setDefaultDomain": true, "dnsPlan": true, "dnsSet": true, "notFoundGet": true, "notFoundSet": true,
 	"certs": true, "certSet": true, "certRemove": true, "caddyPlugin": true, "caddyUpgrade": true,
 	"store": true, "storeJobs": true, "storeImage": true, "storeInstall": true, "storeUpdate": true, "storePolicy": true,
@@ -631,8 +631,8 @@ var operatorOps = map[string]bool{
 }
 
 // managerRefused is what no manager runs, admin or not: backups' settings (a client's backups go only where the
-// client set them, #111), and taking an app's data off the server.
-var managerRefused = map[string]bool{"backupSetup": true, "appMoveOut": true, "appMoveIn": true, "appMoveBack": true}
+// client set them, #111), taking an app's data off the server, and making an app token, which reads an app's data.
+var managerRefused = map[string]bool{"backupSetup": true, "appMoveOut": true, "appMoveIn": true, "appMoveBack": true, "appTokenCreate": true}
 
 // LinkAllowed says whether a linked server may run op here.
 func LinkAllowed(l Link, op string) error {

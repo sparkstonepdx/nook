@@ -138,10 +138,12 @@ func (u *AppUser) AsAppStream(read func(io.Reader) error, args ...string) error 
 	return rerr
 }
 
+var lockFile = config.LockFile // a var for tests
+
 // Lock serializes everything that edits app state (the same lock the old scripts used).
 func Lock() (func(), error) {
-	os.MkdirAll(filepath.Dir(config.LockFile), 0o755)
-	f, err := os.OpenFile(config.LockFile, os.O_CREATE|os.O_RDWR, 0o600)
+	os.MkdirAll(filepath.Dir(lockFile), 0o755)
+	f, err := os.OpenFile(lockFile, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}

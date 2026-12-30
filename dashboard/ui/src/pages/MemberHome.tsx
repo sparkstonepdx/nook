@@ -1,4 +1,5 @@
 import { Show, onMount } from "solid-js";
+import { AppTokens } from "../apptokens";
 import { api, user } from "../api";
 import { Logo } from "../components";
 import { directory, loadDirectory } from "../directory";
@@ -23,6 +24,7 @@ export default function MemberHome() {
           </Show>
         </Show>
       </section>
+      <AppTokens heading="Tokens" />
       <PasswordSection />
     </main>
   );
