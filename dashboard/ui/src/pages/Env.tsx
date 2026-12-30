@@ -7,17 +7,17 @@ type Env = { vars: { key: string; value: string }[]; running: string[]; affected
 
 const isPreview = (s: string) => /^pr-\d+\./.test(s) || /-pr-\d+$/.test(s);
 const label = (scope: string) => {
-  if (scope === "app") return "Whole app";
-  if (scope === "ci") return "Sent by CI (whole app)";
+  if (scope === "app") return "The whole app";
+  if (scope === "ci") return "Sent by GitHub, for the whole app";
   const [kind, name] = scope.split(":");
-  return { site: `Site: ${name}`, previews: `Previews of ${name}`, deploy: `Sent by deploys: ${name}` }[kind] ?? scope;
+  return { site: `Only ${name}`, previews: `Previews of ${name}`, deploy: `Sent with ${name}'s last deploy` }[kind] ?? scope;
 };
 const explain: Record<string, string> = {
-  app: "Loaded into every running site of this app.",
-  site: "Loaded into this site only, after the app's values, so these win.",
-  previews: "Loaded into every PR preview of this site (not the site itself). Previews never get the site's own values, so production secrets stay out of PR builds unless you put them here or in the whole app.",
-  deploy: "Sent with the latest deploy of this site (or by the env API for this site). Set a value in the site's own scope to override it.",
-  ci: "Sent by CI through the env API, for every site of this app. Your whole-app values load after these, so they win.",
+  app: "Every site of this app gets these.",
+  site: "Only this site gets these. If the whole app has the same name, this value wins.",
+  previews: "Every preview of this site gets these, and the site itself doesn't. Previews never see the site's own values, so its passwords stay out of them.",
+  deploy: "These came with the site's last deploy, so you can't change them here. To use a different value, add one for the site itself.",
+  ci: "GitHub sent these for every site of this app, so you can't change them here. To use a different value, add one for the whole app.",
 };
 
 export default function EnvPage() {
@@ -40,36 +40,36 @@ export default function EnvPage() {
 
   return (
     <>
-      <PageHead title="Environment" back={{ href: "/", label: "Apps" }} detail={params.app} />
+      <PageHead title="Settings" back={{ href: `/apps/${params.app}`, label: params.app! }} />
       <section class="section">
         <div class="card stack">
-          <Field label="Scope">
+          <Field label="For">
             <select class="select" onChange={(e) => setSearch({ scope: e.currentTarget.value === "app" ? undefined : e.currentTarget.value })}>
               <For each={scopes()}>{(s) => <option value={s} selected={s === scope()}>{label(s)}</option>}</For>
             </select>
           </Field>
           <p class="hint">
-            {explain[kind()]} Saving restarts the running sites that load it
-            <Show when={data()?.affected.length} fallback=" (none are running right now)"> ({data()!.affected.join(", ")})</Show>.
+            {explain[kind()]}
+            <Show when={data()?.affected.length}> When you save, {data()!.affected.join(", ")} will restart.</Show>
           </p>
           <details class="hint">
-            <summary>Load order</summary>
-            Later wins: the app's own secrets.env, sent by CI, whole app, services, previews, sent by deploys, site. nook sets PORT, HOST, SITE and SITE_HOST itself.
+            <summary>If a name is set in more than one place</summary>
+            The last of these wins: the app's own secrets.env, sent by GitHub, the whole app, services, previews, sent with a deploy, the site. nook always sets PORT, HOST, SITE and SITE_HOST itself.
           </details>
         </div>
       </section>
       <Show when={data.error}><div class="note note-bad">{String(data.error!.message)}</div></Show>
 
       <section class="section">
-        <h2>Variables</h2>
+        <h2>What's set</h2>
         <ul class="list">
-          <For each={data()?.vars} fallback={<li class="row"><span class="empty">No variables yet.</span></li>}>
+          <For each={data()?.vars} fallback={<li class="row"><span class="empty">Nothing set yet.</span></li>}>
             {(v) => (
               <li class="row">
                 <span class="row-main"><span class="mono">{v.key}</span><small class="mono env-value">{shown().has(v.key) ? v.value : "••••••••"}</small></span>
                 <span class="row-end">
                   <button class="btn btn-ghost btn-sm" onClick={() => toggle(v.key)}>{shown().has(v.key) ? "Hide" : "Show"}</button>
-                  <Show when={!["deploy", "ci"].includes(kind())}><Confirm label="Remove" yes="Remove" ask={`Remove ${v.key}? Running sites restart.`} onYes={() => apply(`Removed ${v.key}`, { unset: [v.key] })} /></Show>
+                  <Show when={!["deploy", "ci"].includes(kind())}><Confirm label="Remove" yes="Remove" ask={`Remove ${v.key}? The sites that use it will restart.`} onYes={() => apply(`Removed ${v.key}`, { unset: [v.key] })} /></Show>
                 </span>
               </li>
             )}
@@ -79,7 +79,7 @@ export default function EnvPage() {
 
       <Show when={!["deploy", "ci"].includes(kind())}>
       <section class="section">
-        <h2>Set a variable</h2>
+        <h2>Add one</h2>
         <form class="card stack" onSubmit={(e) => {
           e.preventDefault();
           const form = e.currentTarget;
@@ -92,12 +92,12 @@ export default function EnvPage() {
             <Field label="Value"><input class="input mono" name="value" type="password" autocomplete="off" placeholder="value" /></Field>
             <button class="btn">Save</button>
           </div>
-          <p class="hint">Setting a name that exists replaces its value.</p>
+          <p class="hint">If the name is already there, this replaces its value.</p>
         </form>
       </section>
 
       <section class="section">
-        <h2>Paste several</h2>
+        <h2>Add several</h2>
         <form class="card stack" onSubmit={(e) => {
           e.preventDefault();
           const form = e.currentTarget;
@@ -108,7 +108,7 @@ export default function EnvPage() {
           }
           if (Object.keys(set).length) apply(`Set ${Object.keys(set).join(", ")}`, { set }).then(() => form.reset());
         }}>
-          <Field label="Lines" hint="KEY=value, like a .env file. Blank lines and # comments are skipped.">
+          <Field label="Lines" hint="One NAME=value on each line, like a .env file.">
             <textarea class="textarea mono" name="lines" rows={5} placeholder={"DATABASE_URL=...\nAPI_KEY=..."} autocomplete="off" spellcheck={false} />
           </Field>
           <button class="btn btn-secondary" style={{ "align-self": "flex-start" }}>Save all</button>

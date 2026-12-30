@@ -176,28 +176,28 @@ img.app-coin { background: var(--surface-2, transparent); }
 .brand-mark { width: 1.15em; height: 1.15em; color: var(--accent-text); transform: translateY(-0.04em); }
 .brand-tile { fill: #e0a43a; }
 
-/* Apps: one row per app, open to see its sites */
-.apps-scope { margin-inline-end: auto; color: var(--muted); font-size: var(--text-sm); font-weight: 600; }
-.apps-tools { display: flex; justify-content: flex-end; align-items: center; gap: var(--space-sm); margin: calc(-1 * var(--space-sm)) 0 var(--space-xs); }
-.apps > li { display: block; }
+/* Apps: one row per app, opening its page */
+.apps-scope { margin: 0 0 var(--space-xs); color: var(--muted); font-size: var(--text-sm); font-weight: 600; }
 .app-row .app-name { font-family: var(--display); font-weight: var(--display-weight); font-size: var(--text-lg); }
-.app-chev { flex: none; width: 1rem; color: var(--muted); font-size: var(--text-lg); transition: transform 150ms ease; }
-.app-open > .app-row .app-chev { transform: rotate(90deg); }
-/* an open app: its sites as flat rows on a light tint inside the same card, lined up under the app's name */
-.app-body { background: color-mix(in oklch, var(--fill) 55%, transparent); border-top: var(--border-width) solid var(--line); padding: var(--space-2xs) 0 var(--space-sm); }
-.app-tools { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); padding: 0 var(--space-sm) 0 calc(var(--space-md) + 1rem + var(--space-sm)); min-height: var(--tap); }
-.app-warn { color: var(--bad); font-size: var(--text-sm); }
-.app-actions { display: flex; gap: var(--space-2xs); margin-inline-start: auto; }
-.site-list { list-style: none; margin: 0; padding: 0; }
-.site-list > li + li { border-top: var(--border-width) solid color-mix(in oklch, var(--line) 70%, transparent); }
-.site-row { display: flex; align-items: center; gap: var(--space-sm); width: 100%; min-height: var(--tap); padding: var(--space-xs) var(--space-md) var(--space-xs) calc(var(--space-md) + 1rem + var(--space-sm)); background: none; border: 0; color: inherit; font: inherit; text-align: start; cursor: pointer; }
-.site-row:hover { background: var(--fill); }
-.site-row:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
-.site-main { flex: 1; min-width: 0; display: grid; }
-.site-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.site-main small { color: var(--muted); font-size: var(--text-sm); }
-.site-row .row-end { display: flex; align-items: center; gap: var(--space-sm); flex: none; }
-@media (prefers-reduced-motion: reduce) { .app-chev { transition: none; } }
+
+/* An app's page: how it's doing beside what you can change. On a phone the columns dissolve into one, in the order
+   people need it: the sites, what to change, then the figures. */
+.app-page { display: flex; flex-direction: column; }
+.app-column { display: contents; }
+.app-column > .section { margin: 0 0 var(--space-xl); }
+.app-page .list > li + li { border-top: var(--border-width) solid var(--line); }
+.app-sites { order: 1; }
+.app-setup { order: 2; }
+.app-care { order: 3; }
+.app-usage { order: 4; }
+.app-output { order: 5; }
+.app-ending { order: 6; }
+.app-title .tile-icon { width: 3rem; height: 3rem; }
+.app-output .page-head { align-items: baseline; }
+@media (min-width: 900px) {
+  .app-page { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--space-2xl); align-items: start; }
+  .app-column { display: block; }
+}
 
 /* the install ask: the app icon beside the words */
 .install-ask { align-items: flex-start; }
@@ -271,8 +271,8 @@ img.app-coin { background: var(--surface-2, transparent); }
 .row-end:has(> .confirm) > :not(.confirm) { display: none; }
 .next-try { font-weight: 600; color: var(--ink); }
 /* Apps under Server (pages/Server.tsx AppTrendRow): memory, its limit, and where it's heading */
-/* an app's memory and disk over the week, inside its row (appcharts.tsx) */
-.app-charts { display: grid; gap: var(--space-md); grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); padding: var(--space-xs) var(--space-md) var(--space-md) calc(var(--space-md) + 1rem + var(--space-sm)); }
+/* an app's memory and disk over the week, on its page (appcharts.tsx) */
+.app-charts { display: grid; gap: var(--space-md); }
 .app-chart { margin: 0; display: grid; gap: var(--space-xs); align-content: start; }
 .app-chart figcaption { display: grid; gap: var(--space-2xs); }
 .app-chart figcaption > span { font-weight: 600; }
@@ -332,3 +332,4 @@ img.app-coin { background: var(--surface-2, transparent); }
 .cmd-row { align-items: center; }
 .cmd { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; padding: var(--space-xs) var(--space-sm); background: var(--surface-2, rgba(0,0,0,.05)); border-radius: var(--radius-sm, 6px); font-size: var(--text-sm); }
 .key-help summary { cursor: pointer; }
+button.link { padding: 0; border: 0; background: none; font: inherit; text-decoration: underline; }

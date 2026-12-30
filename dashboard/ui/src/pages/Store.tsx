@@ -158,7 +158,7 @@ export default function Store() {
               )}
             </For>
           </ul>
-          <p class="hint">Remove an app from its Manage sheet on the Apps page. Its data goes with it.</p>
+          <p class="hint">To remove an app, open it from the Apps page. Removing it deletes its data too.</p>
         </Show>
       </Show>
 
