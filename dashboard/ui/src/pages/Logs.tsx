@@ -63,7 +63,7 @@ export default function Logs() {
   createEffect(() => { shown(); raw(); if (data() && stick) queueMicrotask(() => box && (box.scrollTop = box.scrollHeight)); });
   return (
     <div class="stack">
-      <PageHead title={isSite() ? "Logs" : "Sync log"} back={{ href: "/", label: "Apps" }} detail={isSite() ? data()?.host || params.site : params.app}>
+      <PageHead title={isSite() ? "Logs" : "Deploy history"} back={{ href: `/apps/${params.app}`, label: params.app! }} detail={isSite() ? data()?.host || params.site : undefined}>
         <button class="btn btn-secondary btn-sm" disabled={!data()} onClick={copy}>Copy</button>
         <span class="badge badge-success live-badge" title="New lines show as they're written">Live</span>
         <button class="btn btn-secondary btn-sm" onClick={() => refetch()}>Reload</button>

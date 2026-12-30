@@ -11,6 +11,9 @@ import { watchForUpdates } from "./update";
 import Login from "./pages/Login";
 import Invite from "./pages/Invite";
 import Apps from "./pages/Apps";
+import AppPage from "./pages/App";
+import AppDomains from "./pages/AppDomains";
+import AppServices from "./pages/AppServices";
 import Logs from "./pages/Logs";
 import Domains from "./pages/Domains";
 import Services from "./pages/Services";
@@ -67,6 +70,9 @@ render(() => (
     <Route path="/invite" component={Invite} />
     <Route path="/" component={Authed}>
       <Route path="/" component={Apps} />
+      <Route path="/apps/:app" component={AppPage} />
+      <Route path="/apps/:app/domains" component={AppDomains} />
+      <Route path="/apps/:app/services" component={AppServices} />
       <Route path="/apps/:app/sites/:site/logs" component={Logs} />
       <Route path="/apps/:app/sync-log" component={Logs} />
       <Route path="/apps/:app/env" component={Env} />

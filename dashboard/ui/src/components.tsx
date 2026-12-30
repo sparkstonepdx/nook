@@ -8,8 +8,11 @@ import { applyUpdate, updateReady } from "./update";
 import { api, user, setUser, result, setResult, runCmd, notices, dismiss, say } from "./api";
 export { UpdateBanner, UpdateFooter, sayIfUpdated, useUpdate } from "./updates";
 
+// an app's own pages, /apps/NAME and below, belong to Apps
+const isHere = (href: string, path: string) => (href === "/" ? path === "/" || path.startsWith("/apps/") : path.startsWith(href));
+
 const links = [
-  { href: "/", label: "Apps", end: true },
+  { href: "/", label: "Apps" },
   { href: "/domains", label: "Domains" },
   { href: "/services", label: "Services" },
   { href: "/store", label: "Store" },
@@ -65,7 +68,7 @@ function OverflowNav(props: { class: string; link: string; up?: boolean; max?: n
     while (n > 1 && total(n) + more > room) n--;
     setShown(n);
   };
-  const here = () => links.findIndex((l) => (l.end ? location.pathname === l.href : location.pathname.startsWith(l.href)));
+  const here = () => links.findIndex((l) => isHere(l.href, location.pathname));
   const inBar = createMemo(() => {
     const n = shown(), i = here();
     const idx = links.map((_, k) => k).slice(0, n);
@@ -86,13 +89,13 @@ function OverflowNav(props: { class: string; link: string; up?: boolean; max?: n
   createEffect(() => { location.pathname; setOpen(false); });
   return (
     <nav class={`${props.class} overflow-nav`} aria-label="Sections" ref={nav}>
-      <For each={links}>{(l, i) => <Show when={inBar().has(i())}><A href={l.href} end={l.end} class={props.link} activeClass="nav-active">{l.label}</A></Show>}</For>
+      <For each={links}>{(l, i) => <Show when={inBar().has(i())}><A href={l.href} class={props.link} activeClass="" classList={{ "nav-active": isHere(l.href, location.pathname) }} aria-current={isHere(l.href, location.pathname) ? "page" : undefined}>{l.label}</A></Show>}</For>
       <Show when={inBar().size < links.length}>
         <div class="nav-more">
           <button type="button" class={`${props.link} menu-btn`} aria-label="More sections" aria-haspopup="true" aria-expanded={open() ? "true" : "false"} onClick={() => setOpen(!open())}><MenuIcon /></button>
           <Show when={open()}>
             <div class={`nav-menu${props.up ? " up" : ""}`} role="menu">
-              <For each={links}>{(l, i) => <Show when={!inBar().has(i())}><A href={l.href} role="menuitem" end={l.end} activeClass="nav-active" onClick={() => setOpen(false)}>{l.label}</A></Show>}</For>
+              <For each={links}>{(l, i) => <Show when={!inBar().has(i())}><A href={l.href} role="menuitem" activeClass="" classList={{ "nav-active": isHere(l.href, location.pathname) }} onClick={() => setOpen(false)}>{l.label}</A></Show>}</For>
             </div>
           </Show>
         </div>
@@ -183,6 +186,13 @@ export function Notices() {
 // A sheet slides up from the bottom (centred from 700px). It closes with ×, Escape, Back, or a tap on the
 // backdrop after the first 400 ms. Swipe-to-close is @sparkstone/kit's, which needs Solid 2.
 let sheetIds = 0;
+let steppedBack = Promise.resolve(); // done once a closed sheet's step back in the history is
+
+// For going to another page as a sheet closes: a page pushed while the step back is on its way would be undone by it.
+export function useLeave() {
+  const navigate = useNavigate();
+  return async (to: string) => { await steppedBack; navigate(to); };
+}
 
 // The mark: an arch with an app inside. The window is a hole, so it sits on any background.
 export function Logo() {
@@ -217,7 +227,13 @@ export function Sheet(props: { open: boolean; title: string; onClose: () => void
       document.body.style.overflow = "";
       // Step back over our own history entry, unless something navigated past it: a link in the sheet
       // unmounts the page before the router pushes the new URL, so look once that's happened.
-      if (pushed) setTimeout(() => { if (history.state?.sheet === id) history.back(); });
+      if (pushed) {
+        steppedBack = new Promise((done) => setTimeout(() => {
+          if (history.state?.sheet !== id) return done();
+          window.addEventListener("popstate", () => done(), { once: true });
+          history.back();
+        }));
+      }
       pushed = false;
     });
   });

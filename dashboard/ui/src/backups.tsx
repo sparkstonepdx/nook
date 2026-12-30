@@ -1,11 +1,12 @@
 import { For, Show, createEffect, createResource, createRoot, createSignal } from "solid-js";
+import { A } from "@solidjs/router";
 import { api, attempt, runCmd, say } from "./api";
 import { Confirm, Field, Sheet } from "./components";
 import { bytes } from "./format";
 import { live } from "./live";
 
 // Backups (core/backup.go): set up once with an S3-compatible bucket, then daily, before each update, and on
-// demand. Its own page (/backups); each app's Manage sheet has its own switch and Restore.
+// demand. Its own page (/backups); each app's page has its own switch and Restore.
 type AppBackup = { app: string; snapshot?: string; added: number; size: number; files: number; frozen?: boolean; hooks?: number; error?: string };
 export type BackupStatus = {
   configured: boolean; repo?: string; serverId: string; time: string; keep: string; skip: string[];
@@ -113,31 +114,39 @@ function BackupSetup() {
   );
 }
 
-// In an app's Manage sheet: whether it's backed up, its last snapshot, and Restore.
-export function AppBackupRow(props: { app: string; after: (p?: Promise<unknown>) => void }) {
+// On an app's page: whether it's backed up, its last backup, and restoring one.
+export function appBackupText(app: string) {
   load();
-  const [open, setOpen] = createSignal(false);
-  const s = () => status();
-  const skipped = () => !!s()?.skip.includes(props.app);
-  const last = () => s()?.apps.find((a) => a.app === props.app);
+  const known = status();
+  if (!known) return "Checking…";
+  if (!known.configured) return "Not set up on this server yet";
+  if (known.skip.includes(app)) return "Not being backed up";
+  const last = known.apps.find((backup) => backup.app === app);
+  return last?.snapshot ? `Last backup ${when(known.finished ?? 0)}, ${bytes(last.size)}` : "It will be in the next backup";
+}
+
+export function AppBackupSheet(props: { app: string; open: boolean; onClose: () => void; after: (done?: Promise<unknown>) => void }) {
+  const [restoring, setRestoring] = createSignal(false);
+  const skipped = () => !!status()?.skip.includes(props.app);
+  const change = async (on: boolean) => {
+    await runCmd(on ? `${props.app} is backed up now` : `${props.app} isn't backed up any more`, `/api/apps/${props.app}/backup-skip`, { skip: !on });
+    refetchStatus();
+  };
   return (
-    <Show when={s()?.configured}>
-      <label class="switch-row">
-        <input type="checkbox" role="switch" checked={!skipped()} onChange={async (e) => {
-          const on = e.currentTarget.checked;
-          await runCmd(on ? `${props.app} is backed up` : `${props.app} is left out of backups`, `/api/apps/${props.app}/backup-skip`, { skip: !on });
-          refetchStatus();
-        }} />
-        <span><span>Back up</span><small>
-          <Show when={!skipped()} fallback="Left out: its data isn't in the backups.">
-            <Show when={last()?.snapshot} fallback="In the next backup.">Last backup {when(s()!.finished ?? 0)}, {bytes(last()!.size)}{last()!.frozen ? ", paused while read" : ""}{last()!.hooks ? ", after its backup hook" : ""}.</Show>
-          </Show>
-          {" "}A site's nook.json can leave folders out: {`{"backup": {"skip": ["data/cache"]}}`}.
-        </small></span>
-      </label>
-      <button class="btn btn-secondary btn-sm restore-open" onClick={() => setOpen(true)}>Restore from a backup…</button>
-      <RestoreSheet app={props.app} open={open()} onClose={() => setOpen(false)} after={props.after} />
-    </Show>
+    <>
+      <Sheet open={props.open && !restoring()} title={`${props.app}'s backups`} onClose={props.onClose}>
+        <Show when={status()?.configured} fallback={<p>Backups aren't set up on this server yet. <A class="link" href="/backups">Set them up</A></p>}>
+          <div class="stack">
+            <label class="switch-row">
+              <input type="checkbox" role="switch" checked={!skipped()} onChange={(event) => change(event.currentTarget.checked)} />
+              <span><span>Back up {props.app}</span><small>{appBackupText(props.app)}.</small></span>
+            </label>
+            <div class="actions-row"><button class="btn btn-secondary" onClick={() => setRestoring(true)}>Restore a backup</button></div>
+          </div>
+        </Show>
+      </Sheet>
+      <RestoreSheet app={props.app} open={restoring()} onClose={() => { setRestoring(false); props.onClose(); }} after={props.after} />
+    </>
   );
 }
 
@@ -146,16 +155,16 @@ function RestoreSheet(props: { app: string; open: boolean; onClose: () => void; 
   return (
     <Sheet open={props.open} title={`Restore ${props.app}`} onClose={props.onClose}>
       <div class="stack">
-        <p class="hint">Puts {props.app}'s data folder back as it was in a snapshot and restarts it. The data there now is kept beside it as <span class="mono">data.before-restore-…</span>, so a restore can be undone by hand.</p>
+        <p class="hint">Pick a day. {props.app}'s data goes back to how it was then, and {props.app} restarts. nook keeps a copy of today's data too, in case you pick the wrong day.</p>
         <Show when={!snaps.error} fallback={<div class="note note-bad"><span>{String(snaps.error?.message)}</span></div>}>
-          <Show when={snaps()} fallback={<p class="hint">Reading the snapshots…</p>}>
+          <Show when={snaps()} fallback={<p class="hint">Looking for backups…</p>}>
             <ul class="list">
-              <For each={snaps()} fallback={<li class="row"><span class="empty">No snapshots of {props.app} yet.</span></li>}>
+              <For each={snaps()} fallback={<li class="row"><span class="empty">No backups of {props.app} yet.</span></li>}>
                 {(sn) => (
                   <li class="row">
                     <span class="row-main"><span>{new Date(sn.time).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span><small class="mono">{sn.short_id}</small></span>
                     <span class="row-end">
-                      <Confirm label="Restore" class="btn btn-secondary btn-sm" ask={`Replace ${props.app}'s data with this?`} yes="Restore" onYes={() => { props.onClose(); props.after(runCmd(`Restored ${props.app}`, `/api/apps/${props.app}/restore`, { snapshot: sn.id })); }} />
+                      <Confirm label="Restore" class="btn btn-secondary btn-sm" ask={`Put ${props.app}'s data back to this one?`} yes="Restore" onYes={() => { props.onClose(); props.after(runCmd(`Restored ${props.app}`, `/api/apps/${props.app}/restore`, { snapshot: sn.id })); }} />
                     </span>
                   </li>
                 )}

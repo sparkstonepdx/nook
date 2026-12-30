@@ -17,9 +17,9 @@ Pushing to main publishes the site. Pull requests get a preview until they close
 
 ## Use a domain of its own for a site
 
-1. On **Domains**, press **Allow a domain**.
-2. Choose the app, choose **The domain and its subdomains**, and enter the domain.
-3. Add the DNS records it lists, using the Copy buttons.
+1. On **Apps**, open the app, then **Domains**, and press **Allow an address**.
+2. Choose **This domain and everything under it** and enter the domain.
+3. Add the DNS records listed on **Domains** in the top bar, using the Copy buttons.
 4. In the repo's workflow, set `site:` to the domain, like `client.com`, and push.
 
 The certificate arrives by itself, and `www.client.com` redirects to the site.
@@ -48,13 +48,13 @@ OpenCloud holds the files. Collabora Online opens the documents. Their store lim
 1. From the **Store**, install **Formlify**.
 2. Mark the form in your HTML with `<form formlify>`. Netlify's own `<form netlify>` works too.
 3. Put `{"needs": ["formlify"]}` in the site's `nook.json` and deploy it.
-4. On **Services**, choose Formlify as the provider.
+4. On **Services**, under **Needs you**, press **Connect to formlify**.
 
 Read messages on Formlify's page. For an email each time, also install **Mail relay** and set `NOTIFY_EMAIL`.
 
 ## Give someone access to some apps
 
-1. On **Apps**, open **Manage** for each app they'll use and turn on **Nook login**.
+1. On **Apps**, open each app they'll use, then **Access**, and turn on **Ask for a nook login**.
 2. On **Users**, choose **Only some apps** and tick them.
 3. Press **Make an invite link** and send it. It works once, within 24 hours.
 
@@ -62,7 +62,7 @@ They see those apps and nothing else of the dashboard. Change it later with **Ac
 
 ## Restore an app from a backup
 
-1. On **Apps**, open the app's **Manage** sheet and choose **Restore from a backup**.
+1. On **Apps**, open the app, then **Backups**, and press **Restore a backup**.
 2. Pick a day and confirm.
 
 The app restarts with that day's data. What was there before is kept beside it on the server, in case you picked the wrong day.
