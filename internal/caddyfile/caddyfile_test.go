@@ -260,6 +260,28 @@ func TestOwnTokensRender(t *testing.T) {
 	}
 }
 
+// A site whose tokens nook makes: a client's own headers are dropped on every way in, and nook's answer sets them.
+func TestTokenIssuerRender(t *testing.T) {
+	open := []string{"/health"}
+	out := map[string]string{
+		"token": Render("x", []Site{{Host: "a.example.com", Port: 20001, TokenAuth: true, TokenIssuer: "files/a", Open: open}}, nil, nil),
+		"login": Render("x", []Site{{Host: "a.example.com", Port: 20001, TokenAuth: true, OwnTokens: true, TokenIssuer: "files/a", Open: open, Login: "files", Dashboard: "admin.example.com"}}, nil, nil),
+	}
+	for kind, text := range out {
+		if !strings.Contains(text, "issuer=files/a\n") || !strings.Contains(text, " X-Nook-Token-For X-Nook-Token-Scopes\n") {
+			t.Errorf("%s: the check isn't asked about app tokens:\n%s", kind, text)
+		}
+		for _, header := range []string{"X-Nook-Token-For", "X-Nook-Token-Scopes"} {
+			if strings.Count(text, "request_header -"+header+"\n") != 2 {
+				t.Errorf("%s: a client could send its own %s:\n%s", kind, header, text)
+			}
+		}
+	}
+	if !strings.Contains(out["token"], "token-check?issuer=") || !strings.Contains(out["login"], "&own=1&issuer=") {
+		t.Errorf("the check's address:\n%s\n%s", out["token"], out["login"])
+	}
+}
+
 func grpcSites() []Site {
 	return []Site{
 		{Host: "plain.x.com", Port: 20001, GRPC: true},

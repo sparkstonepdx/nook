@@ -14,6 +14,7 @@ const links = [
   { href: "/services", label: "Services" },
   { href: "/store", label: "Store" },
   { href: "/users", label: "Users" },
+  { href: "/tokens", label: "Tokens" },
   { href: "/backups", label: "Backups" },
 ];
 

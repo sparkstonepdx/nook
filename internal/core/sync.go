@@ -115,7 +115,8 @@ func (h *Host) syncLocked(app string) error {
 	publicTaken := map[PublicPort]string{} // public port -> the site listening on it
 	publicMissing := map[PublicPort]bool{} // asked for and not granted
 	svc := appServices{Needs: map[string][]string{}, Provides: map[string]map[string]ProvideSpec{}}
-	svcKeep := false // a manifest couldn't be read: keep the last record rather than forget its services
+	tokenSpecs := map[string]TokenSpec{} // sites whose tokens nook makes
+	svcKeep := false                     // a manifest couldn't be read: keep the last record rather than forget its services
 	var cronChanged, cronRunNow []string
 	reload := false
 	var restartUnits []string
@@ -275,7 +276,11 @@ func (h *Host) syncLocked(app string) error {
 			if man.Auth == "nook-login" && dash.Host != "" {
 				siteLogin = app
 			}
-			published = append(published, caddyfile.Site{Host: host, Port: port, Folder: s, Version: id, GRPC: man.GRPC, TokenAuth: man.Auth != "", Open: man.Open, OwnTokens: man.OwnTokens && man.Auth != "", Login: siteLogin, Dashboard: dash.Host})
+			tokenIssuer := ""
+			if man.Tokens != nil {
+				tokenSpecs[s], tokenIssuer = *man.Tokens, app+"/"+s
+			}
+			published = append(published, caddyfile.Site{Host: host, Port: port, Folder: s, Version: id, GRPC: man.GRPC, TokenAuth: man.Auth != "", Open: man.Open, OwnTokens: man.OwnTokens && man.Auth != "", TokenIssuer: tokenIssuer, Login: siteLogin, Dashboard: dash.Host})
 		} else {
 			if _, err := os.Stat(filepath.Join("/etc/systemd/system", UnitName(app, s))); err == nil {
 				h.stopUnit(app, s)
@@ -346,6 +351,7 @@ func (h *Host) syncLocked(app string) error {
 	dropRuntimes(app, runtimeSeen)
 	if !svcKeep {
 		recordAsked(app, publicMissing)
+		recordTokenSpecs(app, tokenSpecs)
 	}
 	// apps bound to a runtime that changed restart onto the new files
 	for _, s := range runtimesChanged {

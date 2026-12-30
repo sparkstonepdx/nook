@@ -35,6 +35,9 @@ type Site struct {
 	// the app with it, for the app to check: nook's answer carries it back as X-Nook-Pass, which Caddy puts in
 	// Authorization (empty when it was nook's own token, which never reaches the app).
 	OwnTokens bool
+	// TokenIssuer (nook.json "tokens") is APP/SITE when nook makes tokens for this site. The app gets X-Nook-Token-For
+	// and X-Nook-Token-Scopes for a request with one, which a client can't send its own of.
+	TokenIssuer string
 	// Rules are the static site's _redirects, in order.
 	Rules []redirects.Rule
 	// Login, the app's name, puts the site behind nook's own login (the app's login switch on the dashboard):
@@ -68,8 +71,8 @@ func Render(source string, sites []Site, redirects [][2]string, ownCert func(hos
 		} else if s.Login != "" {
 			login(&b, s, tlsLine(s.Host, ownCert))
 		} else if s.Port > 0 && s.TokenAuth && len(s.Open) > 0 {
-			fmt.Fprintf(&b, "%s {\n%s%s\t@nook_open path %s\n\thandle @nook_open {\n\t\troute {\n\t\t\trequest_header -X-Nook-App\n%s\t\t}\n\t}\n\thandle {\n%s\t}\n}\n",
-				s.Host, tlsLine(s.Host, ownCert), grpcMatcher(s), strings.Join(s.Open, " "), proxyToApp(s, 3, dropAuthorization), indent(tokenAuth(s)))
+			fmt.Fprintf(&b, "%s {\n%s%s\t@nook_open path %s\n\thandle @nook_open {\n\t\troute {\n\t\t\trequest_header -X-Nook-App\n%s%s\t\t}\n\t}\n\thandle {\n%s\t}\n}\n",
+				s.Host, tlsLine(s.Host, ownCert), grpcMatcher(s), strings.Join(s.Open, " "), dropTokenHeaders(s, 3), proxyToApp(s, 3, dropAuthorization), indent(tokenAuth(s)))
 		} else if s.Port > 0 && s.TokenAuth {
 			fmt.Fprintf(&b, "%s {\n%s%s%s}\n", s.Host, tlsLine(s.Host, ownCert), grpcMatcher(s), tokenAuth(s))
 		} else if s.Port > 0 {
@@ -152,8 +155,25 @@ func tokenAuth(s Site) string {
 	if s.OwnTokens {
 		uri, copy, proxy = uri+"?own=1", copy+" X-Nook-Pass>Authorization", proxyToApp(s, 2)
 	}
-	return fmt.Sprintf("\troute {\n\t\trequest_header -X-Nook-App\n\t\tforward_auth %s {\n\t\t\turi %s\n\t\t\tcopy_headers %s\n\t\t}\n%s\t}\n",
-		TokenCheck, uri, copy, proxy)
+	if s.TokenIssuer != "" {
+		separator := "?"
+		if s.OwnTokens {
+			separator = "&"
+		}
+		uri, copy = uri+separator+"issuer="+s.TokenIssuer, copy+copyTokenHeaders
+	}
+	return fmt.Sprintf("\troute {\n\t\trequest_header -X-Nook-App\n%s\t\tforward_auth %s {\n\t\t\turi %s\n\t\t\tcopy_headers %s\n\t\t}\n%s\t}\n",
+		dropTokenHeaders(s, 2), TokenCheck, uri, copy, proxy)
+}
+
+const copyTokenHeaders = " X-Nook-Token-For X-Nook-Token-Scopes"
+
+func dropTokenHeaders(s Site, tabs int) string {
+	if s.TokenIssuer == "" {
+		return ""
+	}
+	margin := strings.Repeat("\t", tabs)
+	return margin + "request_header -X-Nook-Token-For\n" + margin + "request_header -X-Nook-Token-Scopes\n"
 }
 
 func indent(s string) string {
@@ -243,17 +263,21 @@ func login(b *strings.Builder, s Site, tls string) {
 		// when it was nook's); open paths skip the check, so a token there never goes on
 		body = proxy(s.TokenAuth && !s.OwnTokens)
 		if len(s.Open) > 0 {
-			fmt.Fprintf(b, "\t@nook_open path %s\n\thandle @nook_open {\n\t\troute {\n\t\t\trequest_header -X-Nook-App\n\t\t\trequest_header -X-Nook-User\n%s\t\t}\n\t}\n",
-				strings.Join(s.Open, " "), indent(indent(proxy(s.TokenAuth))))
+			fmt.Fprintf(b, "\t@nook_open path %s\n\thandle @nook_open {\n\t\troute {\n\t\t\trequest_header -X-Nook-App\n\t\t\trequest_header -X-Nook-User\n%s%s\t\t}\n\t}\n",
+				strings.Join(s.Open, " "), dropTokenHeaders(s, 3), indent(indent(proxy(s.TokenAuth))))
 		}
 	}
 	own, pass := "", ""
 	if s.OwnTokens {
 		own, pass = "&own=1", " X-Nook-Pass>Authorization"
 	}
-	fmt.Fprintf(b, "\thandle {\n\t\troute {\n\t\t\trequest_header -X-Nook-App\n\t\t\trequest_header -X-Nook-User\n"+
-		"\t\t\tforward_auth %s {\n\t\t\t\turi /api/v1/login-check?app=%s&host=%s&dash=%s%s\n\t\t\t\tcopy_headers X-Nook-App X-Nook-User%s\n\t\t\t}\n%s\t\t}\n\t}\n",
-		TokenCheck, s.Login, s.Host, s.Dashboard, own, pass, indent(indent(body)))
+	issuer := ""
+	if s.TokenIssuer != "" {
+		issuer, pass = "&issuer="+s.TokenIssuer, pass+copyTokenHeaders
+	}
+	fmt.Fprintf(b, "\thandle {\n\t\troute {\n\t\t\trequest_header -X-Nook-App\n\t\t\trequest_header -X-Nook-User\n%s"+
+		"\t\t\tforward_auth %s {\n\t\t\t\turi /api/v1/login-check?app=%s&host=%s&dash=%s%s%s\n\t\t\t\tcopy_headers X-Nook-App X-Nook-User%s\n\t\t\t}\n%s\t\t}\n\t}\n",
+		dropTokenHeaders(s, 3), TokenCheck, s.Login, s.Host, s.Dashboard, own, issuer, pass, indent(indent(body)))
 	if s.Port > 0 {
 		b.WriteString("}\n")
 	} else {

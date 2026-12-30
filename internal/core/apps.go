@@ -169,6 +169,9 @@ func (h *Host) Create(o CreateOpts) (string, error) {
 		return "", err
 	}
 	defer unlock()
+	if err := checkNameFree(o.Name); err != nil {
+		return "", err
+	}
 
 	home := filepath.Join(config.AppsDir, o.Name)
 	if out, err := Run("useradd", "--system", "--home-dir", home, "--create-home", "--shell", "/bin/bash", "--user-group", "nook-"+o.Name); err != nil {
@@ -269,12 +272,16 @@ func (h *Host) Delete(app, confirm string) error {
 	}
 	config.WriteAtomic(config.GrantsFile, []byte(keep.Text()), 0o600)
 	tokensDropApp(app)
+	if err := appTokensDropApp(app); err != nil {
+		h.say("warning: %s's app tokens weren't removed: %v", app, err)
+	}
 	h.dropAppBindings(app)
 	storeForget(app)
 	for _, p := range []string{
 		filepath.Join(config.CaddyAppsDir, app+".caddy"), filepath.Join(config.EnvDir, app+".env"), filepath.Join(config.EnvDir, app+".user.env"),
 		filepath.Join(config.SSHKeysDir, "nook-"+app),
-		loginPath(app),                 // a new app with this name starts open
+		loginPath(app), // a new app with this name starts open
+		tokenSpecsPath(app),
 		portsPath(app), askedPath(app), // nor with its public ports
 	} {
 		os.Remove(p)

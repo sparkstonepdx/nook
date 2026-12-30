@@ -165,6 +165,9 @@ func (srv *Server) loginCheck(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(204)
 		return
 	}
+	if srv.checkAppToken(w, r) {
+		return
+	}
 	if tok, ok := requestToken(r, true); ok {
 		srv.tokenCheck(w, r, tok)
 		return

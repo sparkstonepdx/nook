@@ -45,6 +45,7 @@ type CatalogApp struct {
 	Auth         string              `json:"auth,omitempty"`      // "nook-token": only requests with a deploy token from this server; "nook-login": those or a nook login
 	Open         []string            `json:"open,omitempty"`      // with auth: paths that skip the token check
 	OwnTokens    bool                `json:"ownTokens,omitempty"` // with auth: the app checks tokens that aren't nook's
+	Tokens       *TokenSpec          `json:"tokens,omitempty"`    // with auth: tokens nook makes and checks for the app (apptokens.go)
 	Listen       string              `json:"listen,omitempty"`    // "any": may listen on ports outside nook's app range (CI runners)
 	Ports        []PublicPort        `json:"ports,omitempty"`     // public ports it listens on itself (mail); installing grants them
 	Memory       string              `json:"memory,omitempty"`
@@ -175,6 +176,14 @@ func (a CatalogApp) check() error {
 	}
 	if a.OwnTokens && a.Auth == "" {
 		return fmt.Errorf("catalog entry %s: ownTokens goes with auth", a.ID)
+	}
+	if a.Tokens != nil {
+		if a.Auth == "" {
+			return fmt.Errorf("catalog entry %s: tokens goes with auth", a.ID)
+		}
+		if err := a.Tokens.check(); err != nil {
+			return fmt.Errorf("catalog entry %s: %v", a.ID, err)
+		}
 	}
 	if len(a.Open) > 0 && a.Auth == "" || len(a.Open) > 20 {
 		return fmt.Errorf("catalog entry %s: open needs auth, and at most 20 paths", a.ID)

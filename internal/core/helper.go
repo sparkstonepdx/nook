@@ -557,6 +557,30 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		}
 		log.Printf("%s: revoked deploy token %s of %s", req.By, p["id"], p["app"])
 		return data(struct{}{}, nil)
+	case "appTokens":
+		return data(appTokensView(tokenUserOf(req)))
+	case "appTokenCreate":
+		secret, info, err := appTokenCreate(tokenUserOf(req), AppTokenRequest{App: p["app"], Site: p["site"], Label: p["label"], For: p["for"], Scopes: strings.Fields(p["scopes"])})
+		if err != nil {
+			return data(nil, err)
+		}
+		log.Printf("%s: created app token %s for %s on %s/%s: %s", req.By, info.ID, info.For, info.App, info.Site, strings.Join(info.Scopes, " "))
+		return data(AppTokenMade{Token: secret, Info: info}, nil)
+	case "appTokenRevoke":
+		revoked, err := appTokenRevoke(tokenUserOf(req), p["id"])
+		if err != nil {
+			return data(nil, err)
+		}
+		log.Printf("%s: revoked app token %s of %s/%s", req.By, revoked.ID, revoked.App, revoked.Site)
+		return data(struct{}{}, nil)
+	case "nameRelease":
+		if err := releaseName(p["name"]); err != nil {
+			return data(nil, err)
+		}
+		log.Printf("%s: released the name %s", req.By, p["name"])
+		return data(struct{}{}, nil)
+	case "appTokenCheck":
+		return appTokenCheck(req)
 	case "systemStatus":
 		return data(ReadSystemStatus(), nil)
 	case "systemCheck":
