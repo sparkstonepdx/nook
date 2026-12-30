@@ -193,6 +193,12 @@ func tokenUserOf(req *rpc.Request) tokenUser {
 
 func (user tokenUser) canUse(app string) bool { return !user.member || slices.Contains(user.apps, app) }
 
+// canSee is false for a token that's for an app user has no access to, so its name isn't shown either.
+func (user tokenUser) canSee(found AppToken) bool {
+	kind, name, _ := strings.Cut(found.For, ":")
+	return user.canUse(found.App) && (kind != tokenForApp || user.canUse(name))
+}
+
 // ---- making, listing, revoking ----
 
 // AppTokenRequest is what the dashboard's form sends.
@@ -257,6 +263,9 @@ func (store *appTokenStore) allowFor(kind, name, wanted string, user tokenUser) 
 		}
 		return nil
 	case tokenForApp:
+		if !user.canUse(name) {
+			return fmt.Errorf("your login can't use %s", name)
+		}
 		_, err := LookupApp(name)
 		return err
 	}
@@ -281,7 +290,7 @@ func appTokenRevoke(user tokenUser, id string) (AppToken, error) {
 	var revoked AppToken
 	err := changeAppTokens(func(store *appTokenStore) error {
 		i := slices.IndexFunc(store.Tokens, func(t storedAppToken) bool { return t.ID == id })
-		if i < 0 || !user.canUse(store.Tokens[i].App) {
+		if i < 0 || !user.canSee(store.Tokens[i].AppToken) {
 			return fmt.Errorf("no token %s", id)
 		}
 		revoked = store.Tokens[i].AppToken
@@ -359,12 +368,13 @@ func appTokensView(user tokenUser) (AppTokensView, error) {
 	if err != nil {
 		return AppTokensView{}, err
 	}
-	view := AppTokensView{Issuers: []TokenIssuer{}, Tokens: []AppToken{}, Apps: append([]string{}, Apps()...), Names: append([]string{}, store.Names...)}
+	view := AppTokensView{Issuers: []TokenIssuer{}, Tokens: []AppToken{}, Apps: []string{}, Names: append([]string{}, store.Names...)}
 	domain := config.Load().BaseDomain
-	for _, app := range view.Apps {
+	for _, app := range Apps() {
 		if !user.canUse(app) {
 			continue
 		}
+		view.Apps = append(view.Apps, app)
 		for site, spec := range readTokenSpecs(app) {
 			view.Issuers = append(view.Issuers, TokenIssuer{App: app, Site: site, Host: names.HostOf(site, domain), For: spec.For, Scopes: spec.Scopes})
 		}
@@ -375,7 +385,7 @@ func appTokensView(user tokenUser) (AppTokensView, error) {
 	}
 	used := readAppTokensUsed()
 	for _, stored := range store.Tokens {
-		if user.canUse(stored.App) {
+		if user.canSee(stored.AppToken) {
 			stored.Used = used[stored.ID]
 			view.Tokens = append(view.Tokens, stored.AppToken)
 		}
