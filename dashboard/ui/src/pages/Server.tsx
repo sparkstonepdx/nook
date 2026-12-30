@@ -2,21 +2,20 @@ import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack }
 import { runCmd, server } from "../api";
 import { live } from "../live";
 import { LinkedServers, current, links } from "../links";
-import { StatusBadge } from "../components";
+import { LinkRow, PageHead, StatusBadge } from "../components";
+import { Meters, type Headroom, type Series } from "../headroom";
+import { LimitsSheet } from "../appsheets";
+import type { Overview } from "../apps";
 import { ServerSetup } from "../serversetup";
 import { SystemUpdates } from "../system";
 
-type Resource = { name: string; status: "ok" | "watch" | "tight"; used: number; figure: string; detail: string };
-type Advice = { level: "watch" | "tight"; title: string; detail: string; app?: string };
-type Point = { t: number; v: number };
-type Series = { name: string; unit: string; points: Point[]; max: number };
-type Headroom = { status: "ok" | "watch" | "tight" | "learning"; summary: string; resources: Resource[]; advice: Advice[]; series: Series[]; since?: number; samples: number };
-
-const statusWord = { ok: "plenty", watch: "watch", tight: "tight" } as const;
-
-// The Server section: one sentence on how much room is left, a meter per resource, advice when there's
+// The Server page: one sentence on how much room is left, a meter per resource, advice when there's
 // something to add, and how memory, CPU and disk moved over a day, a week or a month.
-export default function Server(props: { caddy: string; onLimits: (app: string) => void; after: (p?: Promise<unknown>) => void }) {
+export default function Server() {
+  const overview = live<Overview>("overview");
+  const after = async (done?: Promise<unknown>) => { await done; overview.poke(); };
+  const [limits, setLimits] = createSignal("");
+  const webServer = () => overview.data()?.system.caddy ?? "active";
   const [range, setRange] = createSignal<"24h" | "7d" | "30d">("24h");
   const h = live<Headroom>("headroom", () => ({ range: range() }));
   // the range the figures on screen are for: while a new one loads the last stay, dimmed (no flash, no jump)
@@ -27,35 +26,17 @@ export default function Server(props: { caddy: string; onLimits: (app: string) =
   const [hover, setHover] = createSignal<number | null>(null); // a time, shared by the three charts
 
   return (
-    <section class="section server">
-      <div class="page-head">
-        <h2>Server</h2>
-        <Show when={props.caddy !== "active"}><StatusBadge ok={false}>caddy {props.caddy}</StatusBadge></Show>
-        <div class="page-actions">
-          <button class="btn btn-secondary btn-sm" onClick={() => props.after(runCmd("Synced all apps", "/api/sync-all"))}>Sync all</button>
-          <button class="btn btn-secondary btn-sm" onClick={() => props.after(runCmd("Reloaded Caddy", "/api/caddy/reload"))}>Reload Caddy</button>
-        </div>
-      </div>
+    <>
+      <PageHead title="Server" detail={<Show when={webServer() !== "active"}><StatusBadge ok={false}>caddy {webServer()}</StatusBadge></Show>}>
+        <button class="btn btn-secondary btn-sm" onClick={() => after(runCmd("Synced all apps", "/api/sync-all"))}>Sync all</button>
+        <button class="btn btn-secondary btn-sm" onClick={() => after(runCmd("Reloaded Caddy", "/api/caddy/reload"))}>Reload Caddy</button>
+      </PageHead>
       <Show when={view()} fallback={<p class="empty">Measuring…</p>}>
         {(v) => (
           <div class="stack">
             <p class="server-summary"><span class={`status-dot status-${v().status}`} aria-hidden="true" />{v().summary}</p>
 
-            <Show when={v().resources.length}>
-              <ul class="list meters">
-                <For each={v().resources}>
-                  {(r) => (
-                    <li class="row meter-row" title={r.detail}>
-                      <span class="meter-name">{r.name}</span>
-                      <span class={`meter meter-${r.status}`} role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(r.used * 100)} aria-label={`${r.name} ${r.figure}`}>
-                        <span style={{ width: `${Math.min(100, Math.max(1.5, r.used * 100))}%` }} />
-                      </span>
-                      <span class="meter-figure">{r.figure}<Show when={r.status !== "ok"}><StatusBadge warn={r.status === "watch"} ok={r.status === "tight" ? false : undefined}>{statusWord[r.status]}</StatusBadge></Show></span>
-                    </li>
-                  )}
-                </For>
-              </ul>
-            </Show>
+            <Show when={v().resources.length}><Meters resources={v().resources} /></Show>
 
             <Show when={v().advice.length}>
               <ul class="list advice">
@@ -64,7 +45,7 @@ export default function Server(props: { caddy: string; onLimits: (app: string) =
                     <li class="row">
                       <span class={`status-dot status-${a.level}`} aria-hidden="true" />
                       <span class="row-main"><span>{a.title}</span><small>{a.detail}</small></span>
-                      <Show when={a.app}><span class="row-end"><button class="btn btn-secondary btn-sm" onClick={() => props.onLimits(a.app!)}>Change limit</button></span></Show>
+                      <Show when={a.app}><span class="row-end"><button class="btn btn-secondary btn-sm" onClick={() => setLimits(a.app!)}>Change limit</button></span></Show>
                     </li>
                   )}
                 </For>
@@ -87,6 +68,14 @@ export default function Server(props: { caddy: string; onLimits: (app: string) =
           </div>
         )}
       </Show>
+      <section class="section server-settings">
+        <h2>Settings</h2>
+        <ul class="list">
+          <LinkRow href="/backups" label="Backups">Copies of your apps and their data, kept somewhere else</LinkRow>
+          <LinkRow href="/domains" label="Domains">Addresses, DNS records and certificates</LinkRow>
+          <LinkRow href="/services" label="Services">Which apps use each other, like a database</LinkRow>
+        </ul>
+      </section>
       <div class="chart-head system-head"><span class="eyebrow">System</span></div>
       <SystemUpdates />
       <div class="chart-head system-head"><span class="eyebrow">Servers</span></div>
@@ -94,7 +83,8 @@ export default function Server(props: { caddy: string; onLimits: (app: string) =
         <LinkedServers />
         <ServerSetup />
       </Show>
-    </section>
+      <LimitsSheet app={overview.data()?.apps.find((app) => app.name === limits())} onClose={() => setLimits("")} after={after} />
+    </>
   );
 }
 

@@ -19,7 +19,7 @@ Pushing to main publishes the site. Pull requests get a preview until they close
 
 1. On **Apps**, open the app, then **Domains**, and press **Allow an address**.
 2. Choose **This domain and everything under it** and enter the domain.
-3. Add the DNS records listed on **Domains** in the top bar, using the Copy buttons.
+3. Add the DNS records listed on **Server**, under **Domains**, using the Copy buttons.
 4. In the repo's workflow, set `site:` to the domain, like `client.com`, and push.
 
 The certificate arrives by itself, and `www.client.com` redirects to the site.
@@ -29,7 +29,7 @@ The certificate arrives by itself, and `www.client.com` redirects to the site.
 Let's Encrypt limits how many certificates a domain can have each week, and previews use them up. One wildcard certificate covers them all. This needs your DNS at Cloudflare.
 
 1. In Cloudflare, make an API token from the **Edit zone DNS** template, for that domain only.
-2. On **Domains**, under **Certificates**, press **Use a wildcard** beside the domain.
+2. On **Server**, open **Domains**, and under **Certificates**, press **Use a wildcard** beside the domain.
 3. Paste the token and save.
 
 Your sites keep the certificates they have until the wildcard is ready.
@@ -48,14 +48,14 @@ OpenCloud holds the files. Collabora Online opens the documents. Their store lim
 1. From the **Store**, install **Formlify**.
 2. Mark the form in your HTML with `<form formlify>`. Netlify's own `<form netlify>` works too.
 3. Put `{"needs": ["formlify"]}` in the site's `nook.json` and deploy it.
-4. On **Services**, under **Needs you**, press **Connect to formlify**.
+4. On **Apps**, under **Needs you**, press **Connect to formlify**.
 
 Read messages on Formlify's page. For an email each time, also install **Mail relay** and set `NOTIFY_EMAIL`.
 
 ## Give someone access to some apps
 
 1. On **Apps**, open each app they'll use, then **Access**, and turn on **Ask for a nook login**.
-2. On **Users**, choose **Only some apps** and tick them.
+2. On **People**, choose **Only some apps** and tick them.
 3. Press **Make an invite link** and send it. It works once, within 24 hours.
 
 They see those apps and nothing else of the dashboard. Change it later with **Access**, or remove them.
@@ -80,7 +80,7 @@ The first command reads the bucket's secret key and then the backup password fro
 
 ## Let someone manage your server
 
-1. On **Apps**, scroll to **Servers** and press **Link**.
+1. On **Server**, scroll to **Servers** and press **Link**.
 2. Choose **Let someone manage this**, then **Operator** or **Full admin**. [What each can do](/managed-server/)
 3. Press **Make a code** and send it to them privately. It works once, within 24 hours.
 
@@ -100,7 +100,7 @@ Apps get real certificates and only answer on your network. This needs your doma
 
 1. Install nook without forwarding any ports. Use the dashboard at `https://SERVER-IP:8443`, in a browser other than Safari.
 2. In your DNS, point `*.example.com` at the server's address on your network, like `192.168.1.20`.
-3. On **Domains**, set the default domain to `example.com`, then [turn on a wildcard certificate](#use-one-certificate-for-every-app).
+3. On **Server**, open **Domains** and set the default domain to `example.com`, then [turn on a wildcard certificate](#use-one-certificate-for-every-app).
 4. Leave **Dashboard address** empty. It needs a certificate that a private server can't get this way.
 
 Your apps answer at names like `files.example.com` once the wildcard is issued. If a name doesn't resolve at home, your router may be blocking public names that point to private addresses; allow your domain in its DNS rebinding setting. Apps that use the nook login, and deploys from GitHub, need the dashboard to have an address, so they don't work this way.

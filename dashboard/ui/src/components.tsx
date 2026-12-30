@@ -8,18 +8,14 @@ import { applyUpdate, updateReady } from "./update";
 import { api, user, setUser, result, setResult, runCmd, notices, dismiss, say } from "./api";
 export { UpdateBanner, UpdateFooter, sayIfUpdated, useUpdate } from "./updates";
 
-// an app's own pages, /apps/NAME and below, belong to Apps
-const isHere = (href: string, path: string) => (href === "/" ? path === "/" || path.startsWith("/apps/") : path.startsWith(href));
-
+// The four sections, and the pages that belong to each.
 const links = [
-  { href: "/", label: "Apps" },
-  { href: "/domains", label: "Domains" },
-  { href: "/services", label: "Services" },
-  { href: "/store", label: "Store" },
-  { href: "/users", label: "Users" },
-  { href: "/tokens", label: "Tokens" },
-  { href: "/backups", label: "Backups" },
+  { href: "/", label: "Apps", pages: ["/apps/"] },
+  { href: "/store", label: "Store", pages: [] },
+  { href: "/server", label: "Server", pages: ["/backups", "/domains", "/services"] },
+  { href: "/users", label: "People", pages: ["/tokens"] },
 ];
+const isHere = (link: (typeof links)[number], path: string) => path === link.href || (link.href !== "/" && path.startsWith(link.href)) || link.pages.some((page) => path.startsWith(page));
 
 // On a wide screen the sections are in the top bar; on a phone they move to a dock under the thumb.
 export function Nav() {
@@ -68,7 +64,7 @@ function OverflowNav(props: { class: string; link: string; up?: boolean; max?: n
     while (n > 1 && total(n) + more > room) n--;
     setShown(n);
   };
-  const here = () => links.findIndex((l) => isHere(l.href, location.pathname));
+  const here = () => links.findIndex((l) => isHere(l, location.pathname));
   const inBar = createMemo(() => {
     const n = shown(), i = here();
     const idx = links.map((_, k) => k).slice(0, n);
@@ -89,13 +85,13 @@ function OverflowNav(props: { class: string; link: string; up?: boolean; max?: n
   createEffect(() => { location.pathname; setOpen(false); });
   return (
     <nav class={`${props.class} overflow-nav`} aria-label="Sections" ref={nav}>
-      <For each={links}>{(l, i) => <Show when={inBar().has(i())}><A href={l.href} class={props.link} activeClass="" classList={{ "nav-active": isHere(l.href, location.pathname) }} aria-current={isHere(l.href, location.pathname) ? "page" : undefined}>{l.label}</A></Show>}</For>
+      <For each={links}>{(l, i) => <Show when={inBar().has(i())}><A href={l.href} class={props.link} activeClass="" classList={{ "nav-active": isHere(l, location.pathname) }} aria-current={isHere(l, location.pathname) ? "page" : undefined}>{l.label}</A></Show>}</For>
       <Show when={inBar().size < links.length}>
         <div class="nav-more">
           <button type="button" class={`${props.link} menu-btn`} aria-label="More sections" aria-haspopup="true" aria-expanded={open() ? "true" : "false"} onClick={() => setOpen(!open())}><MenuIcon /></button>
           <Show when={open()}>
             <div class={`nav-menu${props.up ? " up" : ""}`} role="menu">
-              <For each={links}>{(l, i) => <Show when={!inBar().has(i())}><A href={l.href} role="menuitem" activeClass="" classList={{ "nav-active": isHere(l.href, location.pathname) }} onClick={() => setOpen(false)}>{l.label}</A></Show>}</For>
+              <For each={links}>{(l, i) => <Show when={!inBar().has(i())}><A href={l.href} role="menuitem" activeClass="" classList={{ "nav-active": isHere(l, location.pathname) }} onClick={() => setOpen(false)}>{l.label}</A></Show>}</For>
             </div>
           </Show>
         </div>
@@ -336,6 +332,10 @@ export function PageHead(props: { title: JSX.Element; back?: { href: string; lab
   );
 }
 
+
+export function LinkRow(props: { href: string; label: string; children?: JSX.Element }) {
+  return <li><A class="row" href={props.href}><span class="row-main"><span>{props.label}</span><small>{props.children}</small></span><span class="row-end"><span class="chev">›</span></span></A></li>;
+}
 
 // A deploy token, shown once: the token with its own Copy, and the gh command that stores it in the repo,
 // apart from the setup instructions (which never contain it).

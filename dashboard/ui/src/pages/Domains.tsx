@@ -11,7 +11,7 @@ export default function DomainsPage() {
 
   return (
     <>
-      <PageHead title="Domains" detail={data()?.baseDomain}>
+      <PageHead back={{ href: "/server", label: "Server" }} title="Domains" detail={data()?.baseDomain}>
         <button class="btn" onClick={() => setAllowing(true)}>Allow an address</button>
       </PageHead>
       <Show when={data.error}><div class="note note-bad">{String(data.error!.message)}</div></Show>

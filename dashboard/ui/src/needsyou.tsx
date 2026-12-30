@@ -1,0 +1,74 @@
+import { A } from "@solidjs/router";
+import { For, Show, type JSX } from "solid-js";
+import { runCmd } from "./api";
+import { siteIssue, watcherStopped, type App, type Site } from "./apps";
+import type { Advice, Headroom } from "./headroom";
+import { WaitingRequests, waitingFor, type createServices } from "./services";
+
+// The first thing on the home page: what's broken or waiting on a person, each with what to do about it.
+
+type Need = { level: "tight" | "watch"; title: string; detail?: string; action: JSX.Element };
+
+const list = new Intl.ListFormat("en", { type: "conjunction" });
+const LinkButton = (props: { href: string; children: JSX.Element }) => <A class="btn btn-secondary btn-sm" href={props.href}>{props.children}</A>;
+
+function siteNeed(app: App, site: Site): Need {
+  const name = site.host || site.name;
+  if (site.host && !site.live) {
+    return { level: "tight", title: `${name} isn't working`, detail: `${app.name} can't use this address.`, action: <LinkButton href={`/apps/${app.name}`}>Find out why</LinkButton> };
+  }
+  const action = <LinkButton href={`/apps/${app.name}/sites/${encodeURIComponent(site.name)}/logs`}>See logs</LinkButton>;
+  if (site.kind === "cron") return { level: "tight", title: `${name} didn't finish its last run`, detail: `It's part of ${app.name}.`, action };
+  if (site.ActiveState === "failed") return { level: "tight", title: `${name} was stopped by an error`, action };
+  return { level: "tight", title: `${name} isn't answering`, detail: site.healthError, action };
+}
+
+function appNeeds(app: App, after: (done: Promise<unknown>) => void): Need[] {
+  const needs = app.sites.filter(siteIssue).map((site) => siteNeed(app, site));
+  if (watcherStopped(app)) {
+    needs.push({ level: "tight", title: `New versions of ${app.name} won't go live`, detail: "nook has stopped watching its files.",
+      action: <button class="btn btn-secondary btn-sm" onClick={() => after(runCmd(`Checked ${app.name} again`, `/api/apps/${app.name}/sync`))}>Check now</button> });
+  }
+  if (app.portsAsk.length) {
+    const ports = app.portsAsk.map(String);
+    needs.push({ level: "watch", title: `${app.name} wants to use ${ports.length === 1 ? "port" : "ports"} ${list.format(ports)}`, detail: "Anyone on the internet could then reach it there.",
+      action: <LinkButton href={`/apps/${app.name}`}>Open {app.name}</LinkButton> });
+  }
+  return needs;
+}
+
+const adviceNeed = (advice: Advice): Need => ({ level: advice.level, title: advice.title, detail: advice.detail,
+  action: advice.app ? <LinkButton href={`/apps/${advice.app}`}>Open {advice.app}</LinkButton> : <LinkButton href="/server">See server</LinkButton> });
+
+const webServerNeed: Need = { level: "tight", title: "Your sites can't be reached", detail: "The web server has stopped.", get action() { return <LinkButton href="/server">See server</LinkButton>; } };
+
+export function NeedsYou(props: { apps: App[]; webServerRunning: boolean; headroom?: Headroom; services: ReturnType<typeof createServices>; after: (done: Promise<unknown>) => void }) {
+  const needs = () => {
+    const all = [
+      ...(props.webServerRunning ? [] : [webServerNeed]),
+      ...props.apps.flatMap((app) => appNeeds(app, props.after)),
+      ...(props.headroom?.advice ?? []).map(adviceNeed),
+    ];
+    return [...all.filter((need) => need.level === "tight"), ...all.filter((need) => need.level === "watch")];
+  };
+  const waiting = () => waitingFor(props.services.view.error ? undefined : props.services.view());
+  return (
+    <Show when={needs().length || waiting().length}>
+      <section class="section needs-you">
+        <h2>Needs you</h2>
+        <ul class="list">
+          <For each={needs()}>
+            {(need) => (
+              <li class="row">
+                <span class={`status-dot status-${need.level}`} aria-hidden="true" />
+                <span class="row-main"><span>{need.title}</span><Show when={need.detail}><small>{need.detail}</small></Show></span>
+                <span class="row-end">{need.action}</span>
+              </li>
+            )}
+          </For>
+          <WaitingRequests services={props.services} dots />
+        </ul>
+      </section>
+    </Show>
+  );
+}
