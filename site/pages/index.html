@@ -1,12 +1,12 @@
 ---
 title: nook: run your business, home lab or studio on your own small server
-description: nook turns one Debian server you own into a home for your websites, files, forms, databases and apps, with a dashboard that works on your phone. Run it yourself, or let someone manage it with permissions you set.
+description: Keep your websites, files, forms and apps together on one small server that belongs to you. nook runs them, backs them up, and gives you one place to look after them. Run it yourself, or have someone do it for you.
 image: /assets/screens/home-desktop.png
 ---
 <div class="wrap">
   <div class="hero">
     <h1>Everything you run, on a server you own.</h1>
-    <p class="lede">nook turns one small Debian server into a home for your websites, files, forms, databases and your own apps. Install what you need from a store, push the rest from GitHub, and look after it from your phone.</p>
+    <p class="lede">Your websites, files, forms and apps live together on one small server that belongs to you. nook runs them, backs them up, and gives you one place to look after them, even from your phone.</p>
     <div class="actions">
       <a class="btn btn-primary" href="/getting-started/">Set up your server</a>
       <a class="btn" href="https://catalog.sparkstonepdx.com">See the apps</a>
@@ -16,10 +16,10 @@ image: /assets/screens/home-desktop.png
   <section id="uses" class="uses">
     <h2>What do you want to run?</h2>
     <div class="grid grid-2">
-      <a class="card card-link" href="/small-business/"><h3>A small business <span aria-hidden="true">→</span></h3><p>Your website, shared files, office documents, forms and visitor numbers in one place, with a login for each person who works there.</p></a>
-      <a class="card card-link" href="/managed-server/"><h3>A server someone else looks after <span aria-hidden="true">→</span></h3><p>You own it. They keep it running, with the permissions you gave them, a record of what they did, and an off switch only you need.</p></a>
-      <a class="card card-link" href="/home-server/"><h3>A home server <span aria-hidden="true">→</span></h3><p>Files, notifications, databases and CI runners on the box in your closet, open to the internet or only to your own network.</p></a>
-      <a class="card card-link" href="/software-studio/"><h3>A software studio <span aria-hidden="true">→</span></h3><p>Deploys, PR previews, Postgres, private packages, CI, push and backups, already wired together for a team of one or a few.</p></a>
+      <a class="card card-link" href="/small-business/"><h3>A small business <span aria-hidden="true">→</span></h3><p>Your website, shared files, documents, forms and visitor numbers in one place. Everyone who works there gets their own login.</p></a>
+      <a class="card card-link" href="/managed-server/"><h3>A server someone else looks after <span aria-hidden="true">→</span></h3><p>You own it, and they keep it running. You choose what they can do, you can see what they did, and you can end it whenever you like.</p></a>
+      <a class="card card-link" href="/home-server/"><h3>A home server <span aria-hidden="true">→</span></h3><p>Files, notifications, databases and CI runners on a computer at home. Let people reach it from anywhere, or keep it to your own network.</p></a>
+      <a class="card card-link" href="/software-studio/"><h3>A software studio <span aria-hidden="true">→</span></h3><p>Publish from GitHub with PR previews, and run your databases, CI runners and private packages on your own server.</p></a>
     </div>
   </section>
 
@@ -29,30 +29,30 @@ image: /assets/screens/home-desktop.png
   </div>
 
   <section>
-    <h2>What every nook does</h2>
+    <h2>What nook does for you</h2>
     <div class="grid">
-      <div class="card"><h3>Installs apps from a store</h3><p>Every download is signed and checked. Most apps go back to the previous version by themselves when an update doesn't come up.</p></div>
-      <div class="card"><h3>Keeps apps apart</h3><p>Each one has its own Linux user, folder, memory and CPU limits and firewall rules, so one app can't read or starve another.</p></div>
-      <div class="card"><h3>Backs up every day</h3><p>Encrypted, to a storage bucket you choose. Bring back one app, or the whole server on a new machine.</p></div>
-      <div class="card"><h3>Gives people their own login</h3><p>Someone can see the whole dashboard, or only the apps you picked for them.</p></div>
-      <div class="card"><h3>Publishes from GitHub</h3><p>Merge and it's live over HTTPS. Each pull request gets a preview at its own address.</p></div>
-      <div class="card"><h3>Tells you what's wrong</h3><p>One sentence says whether the server has room to spare, and what to upgrade when it doesn't.</p></div>
+      <div class="card"><h3>Installs apps from a store</h3><p>nook checks that every download is genuine. If an update goes wrong, most apps go back to the version that worked.</p></div>
+      <div class="card"><h3>Keeps apps apart</h3><p>Each app has its own space and its own limits. One app can't read another's files or use up all the memory.</p></div>
+      <div class="card"><h3>Backs up every day</h3><p>Backups are locked with a password and stored somewhere you choose. You can bring back one app or the whole server.</p></div>
+      <div class="card"><h3>Gives people their own login</h3><p>Let someone see everything, or only the apps you pick for them.</p></div>
+      <div class="card"><h3>Publishes from GitHub</h3><p>Merge a change and it goes live. Before that, each pull request gets a preview at its own address.</p></div>
+      <div class="card"><h3>Tells you what's wrong</h3><p>One sentence says whether your server has room to spare. If it doesn't, nook says what to upgrade.</p></div>
     </div>
   </section>
 
   <section>
     <h2>How it works</h2>
-    <p class="intro">Two Go binaries and Caddy, a web server, on a Debian machine. Each app you install or deploy gets a space of its own, and each site in it gets an address and a certificate. There's no nook account, and nothing runs on our servers.</p>
-    <div class="diagram"><img src="/assets/how-it-works.svg" width="960" height="520" alt="A repo deploys to its own app on one server; Caddy serves every site; the dashboard, store, services and backups run alongside" loading="lazy"></div>
+    <p class="intro">nook is software you install on a computer running Debian, a free operating system. Every app you add gets a space of its own there, and every site gets its own address. You don't need an account with us, and nothing runs on our servers.</p>
+    <div class="diagram"><img src="/assets/how-it-works.svg" width="960" height="520" alt="Code from GitHub goes to its own app on one server. A web server sends visitors to the right site. The dashboard, store and backups run beside them" loading="lazy"></div>
   </section>
 
   <section id="install">
     <h2>Install</h2>
-    <p class="intro">On a fresh Debian 13 server, as root. It ends with a one-time link to make your login.</p>
-<pre class="install"><span class="c"># installs Caddy, swap, both binaries, and the dashboard</span>
+    <p class="intro">Run this on a new Debian 13 server, as the root user. It ends with a link you use once to make your login.</p>
+<pre class="install"><span class="c"># installs nook, its dashboard, and Caddy, the web server</span>
 curl -fsSL https://raw.githubusercontent.com/sparkstonepdx/nook/main/setup-server.sh | sh
 <span class="egg" hidden><span class="c"></span></span><button class="cursor" type="button" aria-label="psst">▍</button></pre>
-    <p><a href="/getting-started/">Getting started</a> covers what to have ready first and what to do after. Questions? <a href="/faq/">The FAQ</a> has the common ones.</p>
+    <p><a href="/getting-started/">Getting started</a> tells you what to have ready and what to do next. <a href="/faq/">The FAQ</a> answers common questions.</p>
   </section>
 </div>
 <script>

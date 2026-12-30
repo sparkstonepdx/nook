@@ -8,19 +8,19 @@ description: Answers about nook: what it costs, what server you need, whether it
 
 ### What is nook?
 
-Software you install on a server you own or rent. It runs websites, store apps and your own programs there, gives each one an address with HTTPS, and gives you a dashboard to look after them. It has nothing to do with the Nook e-reader.
+Software you install on a server you own or rent. It runs your websites, apps from its store and your own programs. Each one gets its own address, and you look after them all from one dashboard. It has nothing to do with the Nook e-reader.
 
 ### Who is it for?
 
-[Small businesses](/small-business/), people with a [home server](/home-server/), and [solo developers and small studios](/software-studio/). If you want the ownership without the upkeep, [someone can manage it for you](/managed-server/).
+[Small businesses](/small-business/), people with a [home server](/home-server/), and [solo developers and small studios](/software-studio/). If you'd rather not look after a server, [someone can manage it for you](/managed-server/).
 
 ### What does it cost?
 
-nook has no subscription, no account and no charge per person. You pay your own providers for the server, the domain and the backup storage.
+nook has no subscription, no account and no charge per person. You pay other companies for the server, the domain and the backup storage.
 
 ### Do I need to know Linux?
 
-To set it up, you need to paste two commands into a server's terminal. After that, most jobs are in the dashboard. Fixing an unusual problem can still take someone who knows Linux, so have a person to call if that isn't you.
+Not for everyday use. To set it up, you paste two commands into the server's terminal. After that, you do most things in the dashboard. An unusual problem may need someone who knows Linux, so have someone you can call.
 
 ### Is the source code public?
 
@@ -30,7 +30,7 @@ Yes, [on GitHub](https://github.com/sparkstonepdx/nook), and so is [the store's 
 
 ### What server do I need?
 
-A fresh Debian 13 machine, amd64 or arm64, that nook has to itself. How much memory depends on your apps: GoatCounter's limit is 128 MB, while OpenCloud's is 1 GB and Collabora's is 2 GB.
+A new Debian 13 machine, amd64 or arm64, with nothing else on it. How much memory it needs depends on your apps: GoatCounter's limit is 128 MB, while OpenCloud's is 1 GB and Collabora's is 2 GB.
 
 ### Can I run it at home?
 
@@ -38,15 +38,15 @@ Yes. Forward ports 80 and 443, or [keep it private to your network](/how-to/#kee
 
 ### Does it run Docker containers?
 
-No. Apps are ordinary programs, kept apart by Linux users and systemd. The Registry app stores container images, but nook doesn't run them.
+No. Apps run as ordinary programs. The Registry app can store container images, but nook doesn't run them.
 
 ### Can it host my email?
 
-It can send email from your apps through a provider like Amazon SES. The store has no mailbox app yet, so keep your inboxes where they are.
+It can send email from your apps through a provider like Amazon SES. The store has no app for inboxes yet, so keep yours where they are.
 
 ### Can I use one login for everything?
 
-For apps that use the nook login, yes. Forms and Files always do, and you can turn it on for your own sites. Others, like OpenCloud and GoatCounter, keep accounts of their own.
+For apps that use the nook login, yes. Forms and Files always do, and you can turn it on for your own sites. Others, like OpenCloud and GoatCounter, have their own logins.
 
 ## Safety
 
@@ -56,30 +56,30 @@ Install nook on a new one, connect it to your backups and [restore everything](/
 
 ### How often does it back up?
 
-Daily, before each nook update, and whenever you ask. It keeps 7 daily, 4 weekly and 6 monthly copies, encrypted before they leave the server.
+Every day, before each nook update, and whenever you ask. It keeps 7 daily, 4 weekly and 6 monthly copies. They're encrypted before they leave the server.
 
 ### Who installs updates?
 
-You choose for each app: never, tell me, fixes only, fixes and features, or every release. If an update doesn't come up, nook puts the previous version back. The exceptions are PostgreSQL and Collabora, which come as Debian packages: nook tells you, and the fix is by hand. Debian's security fixes can install themselves too, if you turn that on.
+You choose for each app. nook can install every update, only fixes, or fixes and features. It can also tell you first, or leave the app alone. If an update doesn't work, nook puts the old version back. PostgreSQL and Collabora are different: nook tells you, but someone has to fix it. Security fixes for Debian can install by themselves too, if you turn that on.
 
 ### Can one app break into another?
 
-nook is built to stop that. Each app runs as its own user, sees only its own folder, and can't connect to another app's port unless you connect them. The [security model](/docs/#security-model) lists the details and the known limits.
+nook is built to stop that. Each app can only see its own files, and can't reach another app's private port unless you connect them. The [security model](/docs/#security-model) lists the details and the known limits.
 
 ### What can someone managing my server see?
 
-Its logs, its apps, and their settings and secrets. They don't get your people's logins, and nook gives them no way to browse apps' files. [See the full list](/managed-server/).
+Your apps, their logs, and their settings and passwords. They can't see your people's logins, and nook doesn't let them look through your files. [See the full list](/managed-server/).
 
 ## Leaving
 
 ### What if I stop using nook?
 
-Your data is ordinary files in ordinary folders on your server, and the backups are in the open restic format. You can read both without nook.
+You keep everything. Your data is in ordinary files and folders on your server, and you can open the backups with restic, a free program.
 
 ### Can I move to a different server?
 
-Yes. nook can [move everything to a new server](/docs/#backups), and you then point your DNS at it.
+Yes. nook can [move everything to a new server](/docs/#backups). Then you change your DNS to point to it.
 
 ### Do my sites depend on Sparkstone being up?
 
-No. They're served by your own server. New versions of nook come from GitHub, and store apps from their own projects.
+No. Your sites run on your own server. New versions of nook come from GitHub, and most store apps come from the projects that make them.

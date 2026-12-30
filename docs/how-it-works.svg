@@ -30,26 +30,26 @@
   <!-- caddy -->
   <rect x="328" y="76" width="584" height="56" rx="12" fill="#3b4f9a"/>
   <text x="348" y="101" font-size="16" font-weight="650" fill="#fffaf0">Caddy</text>
-  <text x="348" y="120" font-size="13" fill="#dfe3f4">HTTPS and certificates for every site, routed by hostname</text>
+  <text x="348" y="120" font-size="13" fill="#dfe3f4">The web server. It sends each visitor to the right site, over HTTPS</text>
 
   <!-- app shop -->
   <rect x="328" y="152" width="280" height="190" rx="12" fill="#fffaf0" stroke="#d9cdbb"/>
   <text x="348" y="180" font-size="16" font-weight="650" fill="#2a2420">app: shop</text>
-  <text x="348" y="199" font-size="12" fill="#6b6258">its own Linux user, folder and limits</text>
+  <text x="348" y="199" font-size="12" fill="#6b6258">its own user, folder and limits</text>
   <rect x="348" y="212" width="240" height="52" rx="8" fill="#f6efe5"/>
   <text x="362" y="234" font-size="13" font-weight="600" fill="#2a2420">shop.example.com</text>
-  <text x="362" y="252" font-size="12" fill="#6b6258">web: a server on its $PORT, sandboxed</text>
+  <text x="362" y="252" font-size="12" fill="#6b6258">a program that runs all the time</text>
   <rect x="348" y="272" width="240" height="52" rx="8" fill="#f6efe5"/>
   <text x="362" y="294" font-size="13" font-weight="600" fill="#2a2420">nightly-report</text>
-  <text x="362" y="312" font-size="12" fill="#6b6258">cron: runs on a schedule</text>
+  <text x="362" y="312" font-size="12" fill="#6b6258">a task that runs on a schedule</text>
 
   <!-- app blog -->
   <rect x="632" y="152" width="280" height="190" rx="12" fill="#fffaf0" stroke="#d9cdbb"/>
   <text x="652" y="180" font-size="16" font-weight="650" fill="#2a2420">app: blog</text>
-  <text x="652" y="199" font-size="12" fill="#6b6258">one folder per site in sites/</text>
+  <text x="652" y="199" font-size="12" fill="#6b6258">can have as many sites as it needs</text>
   <rect x="652" y="212" width="240" height="52" rx="8" fill="#f6efe5"/>
   <text x="666" y="234" font-size="13" font-weight="600" fill="#2a2420">blog.example.com</text>
-  <text x="666" y="252" font-size="12" fill="#6b6258">static files, gzipped, _redirects</text>
+  <text x="666" y="252" font-size="12" fill="#6b6258">a site made of plain files</text>
   <rect x="652" y="272" width="240" height="52" rx="8" fill="#f6efe5"/>
   <text x="666" y="294" font-size="13" font-weight="600" fill="#2a2420">pr-42.blog.example.com</text>
   <text x="666" y="312" font-size="12" fill="#6b6258">a preview, gone when the PR closes</text>
@@ -60,17 +60,17 @@
   <!-- dashboard, services, backups -->
   <rect x="328" y="362" width="184" height="110" rx="12" fill="#fffaf0" stroke="#d9cdbb"/>
   <text x="348" y="390" font-size="16" font-weight="650" fill="#2a2420">Dashboard</text>
-  <text x="348" y="412" font-size="12" fill="#6b6258">apps, logs, env, domains,</text>
-  <text x="348" y="429" font-size="12" fill="#6b6258">users, limits, headroom,</text>
-  <text x="348" y="446" font-size="12" fill="#6b6258">updates; works on a phone</text>
+  <text x="348" y="412" font-size="12" fill="#6b6258">your apps, their settings</text>
+  <text x="348" y="429" font-size="12" fill="#6b6258">and logs, and who can log</text>
+  <text x="348" y="446" font-size="12" fill="#6b6258">in. Works on a phone</text>
   <rect x="528" y="362" width="184" height="110" rx="12" fill="#fffaf0" stroke="#d9cdbb"/>
   <text x="548" y="390" font-size="16" font-weight="650" fill="#2a2420">Store and services</text>
-  <text x="548" y="412" font-size="12" fill="#6b6258">signed catalog apps;</text>
-  <text x="548" y="429" font-size="12" fill="#6b6258">apps bind to a database</text>
-  <text x="548" y="446" font-size="12" fill="#6b6258">and get DATABASE_URL</text>
+  <text x="548" y="412" font-size="12" fill="#6b6258">apps you can install, and</text>
+  <text x="548" y="429" font-size="12" fill="#6b6258">a way for them to use each</text>
+  <text x="548" y="446" font-size="12" fill="#6b6258">other, like a database</text>
   <rect x="728" y="362" width="184" height="110" rx="12" fill="#fffaf0" stroke="#d9cdbb"/>
   <text x="748" y="390" font-size="16" font-weight="650" fill="#2a2420">Backups</text>
-  <text x="748" y="412" font-size="12" fill="#6b6258">daily, encrypted, to any</text>
-  <text x="748" y="429" font-size="12" fill="#6b6258">S3 bucket; restore an app</text>
+  <text x="748" y="412" font-size="12" fill="#6b6258">every day, to storage you</text>
+  <text x="748" y="429" font-size="12" fill="#6b6258">choose. Bring back an app</text>
   <text x="748" y="446" font-size="12" fill="#6b6258">or the whole server</text>
 </svg>
