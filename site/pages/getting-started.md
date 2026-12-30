@@ -52,7 +52,7 @@ Open `https://admin.example.com` and log in there from now on. On a phone, your 
 
 ## 5. Install your first app
 
-1. Open **Store**, then **Install**.
+1. Open **Store**, then **Browse**.
 2. Pick an app. GoatCounter is a small one to try.
 3. Fill in what it asks for and install it.
 

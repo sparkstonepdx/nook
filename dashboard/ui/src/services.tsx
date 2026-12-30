@@ -28,7 +28,7 @@ const parseRenames = (text: string) => {
 const FOLLOW_MOVE_MS = 2000;
 
 // The services nook knows by name, as people say them. Any other keeps the name its provider gave it.
-const plainNames: Record<string, string> = { postgres: "a database", email: "a way to send email", alerts: "a place to send alerts", analytics: "visitor counts", s3: "file storage" };
+const plainNames: Record<string, string> = { postgres: "a database", email: "a way to send email", alerts: "a place to send alerts", notify: "a way to send notifications", analytics: "visitor counts", s3: "file storage" };
 export const serviceName = (name: string) => plainNames[name] ?? name;
 const withVersion = (provider: { id: string; version?: string }) => `${providerName(provider.id)}${provider.version ? ` ${provider.version}` : ""}`;
 const HAS_DATA = "postgres";
