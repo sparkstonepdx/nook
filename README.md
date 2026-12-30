@@ -460,4 +460,4 @@ Go unit tests cover names, grants, the Caddy config, scrypt (RFC 7914 vectors an
 
 ## License
 
-[GPL version 3](LICENSE).
+[AGPL version 3](LICENSE). To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md).
