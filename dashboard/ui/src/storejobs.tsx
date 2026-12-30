@@ -28,11 +28,11 @@ function label(j: StoreJob, step: string) {
   switch (step) {
     case "download":
       return j.total ? `Downloading ${mb(j.bytes ?? 0)} of ${mb(j.total)} MB` : j.bytes ? `Downloading ${mb(j.bytes)} MB` : "Downloading";
-    case "check": return "Checking it against the catalog's hash";
+    case "check": return "Checking the download";
     case "unpack": return "Unpacking";
-    case "deploy": return j.action === "install" ? `Installing as ${j.app}` : `Switching to ${j.to}`;
-    case "health": return "Waiting for it to come up";
-    case "rollback": return `It didn't come up: rolling back to ${j.from}`;
+    case "deploy": return j.action === "install" ? `Installing as ${j.app}` : `Changing to ${j.to}`;
+    case "health": return "Waiting for it to start";
+    case "rollback": return `It didn't start, so going back to ${j.from}`;
   }
   return step;
 }
@@ -74,9 +74,9 @@ export function JobProgress(props: { job?: StoreJob }) {
   );
 }
 
-// A one-line status for a list row: "Updating · 45%", "Installing…", "Rolling back…".
+// A one-line status for a list row: "Updating · 45%", "Installing…", "Going back…".
 export function jobLine(j: StoreJob) {
-  if (j.step === "rollback") return "Rolling back…";
+  if (j.step === "rollback") return "Going back…";
   const verb = j.action === "install" ? "Installing" : "Updating";
   if (j.step === "download" && j.total) return `${verb} · ${Math.round(((j.bytes ?? 0) / j.total) * 100)}%`;
   return `${verb}…`;

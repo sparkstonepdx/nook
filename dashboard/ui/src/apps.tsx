@@ -67,3 +67,5 @@ export const cpuPct = (q: string) => {
 const units: Record<string, string> = { K: "KB", M: "MB", G: "GB" };
 /** "512M" as people write it: "512 MB". */
 export const memoryText = (limit: string) => limit.replace(/^(\d+)([KMG])$/, (_, amount, unit) => `${amount} ${units[unit]}`);
+
+export const capitalized = (text: string) => text.slice(0, 1).toUpperCase() + text.slice(1);

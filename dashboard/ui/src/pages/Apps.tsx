@@ -1,7 +1,7 @@
 import { A } from "@solidjs/router";
 import { For, Show, createSignal, onMount } from "solid-js";
 import { api, onServer, server, setResult, type CmdResult } from "../api";
-import { appIssues, mainSiteOf, siteIssue, siteState, sortedSites, watcherStopped, type App, type Overview } from "../apps";
+import { appIssues, capitalized, mainSiteOf, siteIssue, siteState, sortedSites, watcherStopped, type App, type Overview } from "../apps";
 import { Field, PageHead, Sheet, TokenBox } from "../components";
 import { loadDirectory } from "../directory";
 import { ago } from "../format";
@@ -63,8 +63,6 @@ export default function Apps() {
     </>
   );
 }
-
-const capitalized = (text: string) => text.slice(0, 1).toUpperCase() + text.slice(1);
 
 // One app: the card opens its page here, the arrow opens its site.
 function AppCard(props: { app: App; waitingOn?: string; usedBy: number }) {

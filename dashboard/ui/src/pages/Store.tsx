@@ -1,7 +1,10 @@
 import { For, Show, createEffect, createResource, createSignal, on } from "solid-js";
 import { A, useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router";
 import { api, attempt, say, type PublicPort } from "../api";
+import { capitalized, memoryText } from "../apps";
 import { Field, PageHead, Sheet, StatusBadge, Confirm, useLeave } from "../components";
+import { listOf } from "../format";
+import { serviceName } from "../services";
 import { JobProgress, jobFor, jobLine, jobs, running, watchJobs } from "../storejobs";
 
 // Requests this page has in flight, so polling runs every second from the click, before the job file exists.
@@ -16,14 +19,14 @@ type CatalogInfo = { id: string; name: string; repo?: string; url: string; offic
 type View = { catalog: CatalogApp[]; catalogs: CatalogInfo[]; fetchedAt: string; error?: string; installed: Row[]; taken?: string[] };
 
 function Experimental() {
-  return <span class="badge badge-warning" title="New or little tested">Experimental</span>;
+  return <span class="badge badge-warning" title="It's new, or hasn't been tested much">Experimental</span>;
 }
 
 // Where an app comes from: a green check for the official catalog, the catalog's name for any other.
 export function Origin(props: { official?: boolean; name: string }) {
   return (
-    <Show when={props.official} fallback={<span class="badge badge-warning" title={`From the community catalog ${props.name}. nook doesn't review it.`}>{props.name}</span>}>
-      <span class="badge badge-success verified" title="From the official nook catalog"><span aria-hidden="true">✓</span> Verified</span>
+    <Show when={props.official} fallback={<span class="badge badge-warning" title={`From ${props.name}. nook doesn't check its apps.`}>{props.name}</span>}>
+      <span class="badge badge-success verified" title="Checked by the people who make nook"><span aria-hidden="true">✓</span> Verified</span>
     </Show>
   );
 }
@@ -41,18 +44,26 @@ function AppIcon(props: { app: CatalogApp; big?: boolean }) {
 }
 
 const policyLabel: Record<string, string> = {
-  off: "Never",
-  notify: "Tell me",
-  patch: "Fixes only",
-  minor: "Fixes and features",
-  all: "Every release",
+  off: "Don't update",
+  notify: "Tell me first",
+  patch: "Install fixes",
+  minor: "Install fixes and features",
+  all: "Install everything",
 };
 const policyHint: Record<string, string> = {
-  off: "No checks for this app.",
-  notify: "A notification when there's a new version; you update it here.",
-  patch: "Installs bug-fix releases by itself (1.2.x).",
-  minor: "Installs anything that isn't a major version by itself.",
-  all: "Installs every release by itself, major versions too.",
+  off: "nook won't look for new versions.",
+  notify: "You get a notification when there's a new version, and update it here.",
+  patch: "nook installs bug fixes by itself, like 1.2.3 to 1.2.4.",
+  minor: "nook installs new versions by itself, except big ones, like 1.9 to 2.0.",
+  all: "nook installs every new version by itself. Big ones can change how the app works.",
+};
+
+const updatesText: Record<string, string> = {
+  off: "doesn't update",
+  notify: "tells you about updates",
+  patch: "fixes install by themselves",
+  minor: "fixes and features install by themselves",
+  all: "every update installs by itself",
 };
 
 export default function Store() {
@@ -91,7 +102,7 @@ export default function Store() {
     const a = d.catalog.find((x) => x.catalog === cat.id && x.id === app);
     if (a?.needsNewerNook) { navigate(appPath(a), { replace: true }); return; }
     if (a) setPicked(a);
-    else say(`${app} isn't in ${cat.official ? "the official catalog" : cat.name}`, { kind: "error", detail: "Refresh the catalog, or check the link." });
+    else say(`${app} isn't in ${cat.official ? "the Store" : cat.name}`, { kind: "error", detail: "Check for new apps, or check the link." });
     setParams({ app: undefined, catalog: undefined, source: undefined }, { replace: true });
   });
   const addOffered = async () => {
@@ -99,7 +110,7 @@ export default function Store() {
     setOffer(null);
     const ok = await attempt("Couldn't add that catalog", async () => {
       const r = await api<{ name: string; fingerprint: string }>("/api/store/catalogs", { source });
-      say(`Added ${r.name}`, { kind: "success", detail: `Its key is ${r.fingerprint}.` });
+      say(`Added ${r.name}`, { kind: "success", detail: `Its signing key is ${r.fingerprint}.` });
       handled = false;
       setRefresh(true); refetch();
     });
@@ -108,7 +119,7 @@ export default function Store() {
 
   return (
     <Show when={!loc.pathname.startsWith("/store/apps/")} fallback={
-      <Show when={detail()} fallback={<Show when={data()}><PageHead title="Not in your catalogs" back={{ href: "/store/install", label: "Install" }} /><p class="lede">Refresh the catalog, or check the link.</p></Show>}>
+      <Show when={detail()} fallback={<Show when={data()}><PageHead title="That app isn't in the Store" back={{ href: "/store/install", label: "Browse" }} /><p class="lede">Go back and check for new apps, or check the link.</p></Show>}>
         {(a) => <>
           <AppDetail app={a()} all={data()?.catalog ?? []} installed={installedIDs().has(`${a().catalog}/${a().id}`)} onInstall={() => setPicked(a())} />
           <InstallSheet app={picked()} onClose={() => setPicked(null)} onDone={() => { refetch(); leave("/store"); }} taken={installedIDs()} used={new Set(data()?.taken ?? [])} poll={pollNow} />
@@ -117,14 +128,14 @@ export default function Store() {
     }>
     <>
       <PageHead title="Store">
-        <button class="btn btn-ghost btn-sm" onClick={() => { setRefresh(true); refetch(); }}>Refresh catalog</button>
+        <button class="btn btn-ghost btn-sm" onClick={() => { setRefresh(true); refetch(); }}>Check for new apps</button>
       </PageHead>
-      <p class="lede">Each app installs as its own nook app, with its own user, folder and limits. Updates roll back by themselves if the new version doesn't come up.</p>
+      <p class="lede">Apps you can put on your server. Each one is kept apart from the others, and if an update doesn't work, nook goes back to the version before it.</p>
       <Show when={data.error || data()?.error}><div class="note note-bad">{String(data.error?.message ?? data()?.error)}</div></Show>
 
       <nav class="tabs" role="tablist">
         <A href="/store" end class="tab" activeClass="tab-active" role="tab">Installed<Show when={data()?.installed.length}> ({data()!.installed.length})</Show></A>
-        <A href="/store/install" class="tab" activeClass="tab-active" role="tab">Install</A>
+        <A href="/store/install" class="tab" activeClass="tab-active" role="tab">Browse</A>
         <A href="/store/catalogs" class="tab" activeClass="tab-active" role="tab">Catalogs</A>
       </nav>
 
@@ -135,23 +146,23 @@ export default function Store() {
               {(j) => (
                 <li class="row job-row">
                   <span class="row-main"><span>{j.app}</span><small>{j.name} <span class="mono">{j.to}</span></small></span>
-                  <span class="row-end"><Show when={j.error} fallback={<StatusBadge warn>{jobLine(j)}</StatusBadge>}><StatusBadge ok={false} title={j.error}>install failed</StatusBadge></Show></span>
+                  <span class="row-end"><Show when={j.error} fallback={<StatusBadge warn>{jobLine(j)}</StatusBadge>}><StatusBadge ok={false} title={j.error}>didn't install</StatusBadge></Show></span>
                 </li>
               )}
             </For>
           </ul>
         </Show>
-        <Show when={data()?.installed.length} fallback={<Show when={data() && !installing().length}><p class="empty">Nothing from the store yet. <A class="link" href="/store/install">Install an app</A></p></Show>}>
+        <Show when={data()?.installed.length} fallback={<Show when={data() && !installing().length}><p class="empty">You haven't installed anything from the Store yet. <A class="link" href="/store/install">Browse apps</A></p></Show>}>
           <ul class="list">
             <For each={data()!.installed}>
               {(r) => (
                 <li><button class="row" onClick={() => setOpen(r.app)}>
-                  <span class="row-main"><span>{r.app}</span><small>{r.name} <span class="mono">{r.version}</span> · updates: {policyLabel[r.policy]?.toLowerCase()}{r.experimental ? " · experimental" : ""}</small></span>
+                  <span class="row-main"><span>{r.app}</span><small>{r.name} <span class="mono">{r.version}</span> · {updatesText[r.policy]}{r.experimental ? " · experimental" : ""}</small></span>
                   <span class="row-end">
                     <Show when={running(jobFor(r.app))} fallback={<>
                       <Origin official={r.official} name={r.catalogName} />
-                      <Show when={r.lastError}><StatusBadge ok={false} title={r.lastError}>rolled back</StatusBadge></Show>
-                      <Show when={r.available}><StatusBadge warn>{r.latest}</StatusBadge></Show>
+                      <Show when={r.lastError}><StatusBadge ok={false} title={r.lastError}>update failed</StatusBadge></Show>
+                      <Show when={r.available}><StatusBadge warn>{r.latest} is out</StatusBadge></Show>
                     </>}><StatusBadge warn>{jobLine(jobFor(r.app)!)}</StatusBadge></Show>
                     <span class="chev">›</span>
                   </span>
@@ -159,13 +170,13 @@ export default function Store() {
               )}
             </For>
           </ul>
-          <p class="hint">To remove an app, open it from the Apps page. Removing it deletes its data too.</p>
+          <p class="hint">To delete an app and its data, open it on Apps.</p>
         </Show>
       </Show>
 
       <Show when={browsing()}>
         <ul class="list">
-          <For each={data()?.catalog} fallback={<Show when={data()}><li class="row"><span class="empty">The catalog is empty.</span></li></Show>}>
+          <For each={data()?.catalog} fallback={<Show when={data()}><li class="row"><span class="empty">There are no apps here yet.</span></li></Show>}>
             {(a) => (
               <li><A class="row" href={appPath(a)}>
                 <AppIcon app={a} />
@@ -179,12 +190,12 @@ export default function Store() {
             )}
           </For>
         </ul>
-        <Show when={data()?.fetchedAt}><p class="hint">Catalogs checked {new Date(data()!.fetchedAt).toLocaleString()}.</p></Show>
+        <Show when={data()?.fetchedAt}><p class="hint">Last checked for new apps {new Date(data()!.fetchedAt).toLocaleString()}.</p></Show>
       </Show>
 
       <Show when={managing()}>
         <div class="page-head sub-head">
-          <p class="hint">Apps from the official catalog are checked by nook's maintainers and signed with nook's key. A community catalog is run by someone else: its apps are signed with its own key, pinned when you add it.</p>
+          <p class="hint">A catalog is a list of apps you can install. The people who make nook check every app in the official one. Anyone can run a community catalog, and nook doesn't check those.</p>
           <div class="page-actions"><button class="btn" onClick={() => setAdding(true)}>Add a catalog</button></div>
         </div>
         <ul class="list">
@@ -193,14 +204,14 @@ export default function Store() {
               <li class="row">
                 <span class="row-main">
                   <span>{c.official ? "Official catalog" : c.name} <Origin official={c.official} name="Community" /></span>
-                  <small>{c.apps} {c.apps === 1 ? "app" : "apps"} · key <span class="mono">{c.fingerprint}</span><Show when={c.repo && !c.official}> · <a class="link" href={`https://github.com/${c.repo}`} target="_blank" rel="noopener">{c.repo}</a></Show></small>
+                  <small>{c.apps} {c.apps === 1 ? "app" : "apps"} · signing key <span class="mono">{c.fingerprint}</span><Show when={c.repo && !c.official}> · <a class="link" href={`https://github.com/${c.repo}`} target="_blank" rel="noopener">{c.repo}</a></Show></small>
                   <Show when={c.error}><small class="text-error">{c.error}</small></Show>
                 </span>
                 <span class="row-end">
                   <Show when={!c.official}>
                     <Confirm label="Remove" yes="Remove" ask={(() => {
                       const using = (data()?.installed ?? []).filter((r) => r.catalog === c.id).map((r) => r.app);
-                      return `Remove ${c.name}?${using.length ? ` ${using.join(", ")} keep running but stop getting updates.` : ""}`;
+                      return `Remove ${c.name}?${using.length ? ` ${listOf(using)} will keep running, but won't get updates.` : ""}`;
                     })()} onYes={async () => {
                       await attempt("Couldn't remove it", async () => { await api(`/api/store/catalogs/${encodeURIComponent(c.id)}/remove`, {}); say(`Removed ${c.name}`, { kind: "success" }); });
                       refetch();
@@ -221,20 +232,20 @@ export default function Store() {
           setAdding(false);
           await attempt("Couldn't add that catalog", async () => {
             const r = await api<{ name: string; fingerprint: string }>("/api/store/catalogs", { source });
-            say(`Added ${r.name}`, { kind: "success", detail: `Its key is ${r.fingerprint}. Check that with whoever runs it.` });
+            say(`Added ${r.name}`, { kind: "success", detail: `Its signing key is ${r.fingerprint}. Check that with whoever runs it.` });
             setRefresh(true); refetch();
           });
         }}>
-          <div class="note note-warn">nook doesn't review community catalogs. An app from one runs as its own user like any other, but only add catalogs from people you trust.</div>
-          <Field label="GitHub repo or URL" hint="A repo publishes its catalog to its dist branch. A URL is where index.json, index.json.sig and catalog.pub are."><input class="input mono" name="source" required placeholder="owner/nook-catalog" autocomplete="off" /></Field>
+          <div class="note note-warn">nook doesn't check what's in a community catalog. Only add one from people you trust.</div>
+          <Field label="GitHub repo or web address" hint="Whoever runs the catalog can give you this."><input class="input mono" name="source" required placeholder="owner/nook-catalog" autocomplete="off" /></Field>
         </form>
       </Sheet>
 
       <Sheet open={!!offer()} title="Add a community catalog?" onClose={() => { setOffer(null); setParams({ app: undefined, source: undefined }, { replace: true }); }}
         footer={<><button class="btn btn-secondary" onClick={() => { setOffer(null); setParams({ app: undefined, source: undefined }, { replace: true }); }}>Cancel</button><button class="btn" onClick={addOffered}>Add and continue</button></>}>
         <div class="stack">
-          <p><strong class="mono">{offer()}</strong> isn't one of your catalogs yet. Adding it pins its signing key, then opens the install.</p>
-          <div class="note note-warn"><span>It's a community catalog, not the official one. nook doesn't review it, so add it only if you trust whoever runs it.</span></div>
+          <p><strong class="mono">{offer()}</strong> isn't one of your catalogs yet. Add it to install this app.</p>
+          <div class="note note-warn"><span>It's a community catalog, and nook doesn't check what's in it. Only add it if you trust whoever runs it.</span></div>
         </div>
       </Sheet>
       <InstallSheet app={picked()} onClose={() => setPicked(null)} onDone={() => { refetch(); leave("/store"); }} taken={installedIDs()} used={new Set(data()?.taken ?? [])} poll={pollNow} />
@@ -244,7 +255,9 @@ export default function Store() {
   );
 }
 
-const kindLabel: Record<string, string> = { web: "A website at its own address", service: "A service other apps use", cron: "Runs on a schedule", runtime: "Something other apps run, like a language" };
+const kindLabel: Record<string, string> = { web: "A website with its own address", service: "Something your other apps use", cron: "A task that runs on a schedule", runtime: "A language other apps are written in" };
+
+const hasAddress = (app: CatalogApp) => (app.kind || "web") === "web";
 
 // A need's service name without "?" or a version ("email?", "postgres>=16"); a list as "a, b or c".
 const serviceOf = (n: string) => n.replace(/[?<>=~^].*$/, "");
@@ -263,8 +276,8 @@ function AppDetail(props: { app: CatalogApp; all: CatalogApp[]; installed: boole
   const arches = () => Object.keys(a().artifacts ?? {}).join(", ");
   return (
     <>
-      <PageHead title={<span class="app-title"><AppIcon app={a()} big />{a().name}</span>} back={{ href: "/store/install", label: "Install" }}>
-        <button class="btn" disabled={a().needsNewerNook} onClick={props.onInstall}>{props.installed ? "Add another" : "Install"}</button>
+      <PageHead title={<span class="app-title"><AppIcon app={a()} big />{a().name}</span>} back={{ href: "/store/install", label: "Browse" }}>
+        <button class="btn" disabled={a().needsNewerNook} onClick={props.onInstall}>{props.installed ? "Install another" : "Install"}</button>
       </PageHead>
       <p class="cmd-line"><Origin official={a().official} name={a().catalogName} /> <Show when={a().experimental}><Experimental /></Show> <span class="mono text-secondary">{a().version}</span></p>
       <p class="lede">{a().description}</p>
@@ -281,42 +294,41 @@ function AppDetail(props: { app: CatalogApp; all: CatalogApp[]; installed: boole
         <dl class="facts card">
           <dt>Kind</dt><dd>{kindLabel[a().kind || "web"]}</dd>
           <Show when={a().license}><dt>License</dt><dd>{a().license}</dd></Show>
-          <Show when={a().memory}><dt>Memory</dt><dd>up to {a().memory}</dd></Show>
+          <Show when={a().memory}><dt>Memory</dt><dd>Up to {memoryText(a().memory!)}</dd></Show>
           <Show when={arches()}><dt>Runs on</dt><dd>{arches()}</dd></Show>
-          <Show when={a().serverPackages?.length}><dt>On the server</dt><dd>Installs {a().serverPackages!.join(", ")} from the distro, for every app to use</dd></Show>
-          <Show when={a().ports?.length}><dt>Public ports</dt><dd>{a().ports!.join(", ")}: it listens on these itself, and installing it allows that</dd></Show>
+          <Show when={a().serverPackages?.length}><dt>Also installs</dt><dd>{listOf(a().serverPackages!)}, from Debian, which every app can use</dd></Show>
+          <Show when={a().ports?.length}><dt>Open to the internet</dt><dd>Ports {listOf(a().ports!.map(String))}, as soon as you install it</dd></Show>
         </dl>
       </section>
       <Show when={provided().length}>
         <section class="section">
-          <h2>It provides</h2>
-          <p class="hint">Your other apps and sites can use these once it's installed.</p>
+          <h2>What it gives your other apps</h2>
           <ul class="list">
-            <For each={provided()}>{(p) => <li class="row"><span class="row-main"><span class="mono">{p.name}</span><Show when={p.desc}><small>{p.desc}</small></Show><Show when={users(p.name).length}><small>Used by {appLinks(users(p.name))}</small></Show></span></li>}</For>
+            <For each={provided()}>{(p) => <li class="row"><span class="row-main"><span>{capitalized(serviceName(p.name))}</span><Show when={p.desc}><small>{capitalized(p.desc!)}</small></Show><Show when={users(p.name).length}><small>Used by {appLinks(users(p.name))}</small></Show></span></li>}</For>
           </ul>
         </section>
       </Show>
       <Show when={a().needs?.length}>
         <section class="section">
-          <h2>It uses</h2>
+          <h2>What it needs</h2>
           <ul class="list">
-            <For each={a().needs}>{(n) => <li class="row"><span class="row-main"><span class="mono">{serviceOf(n)}</span><small>{n.endsWith("?") ? "Optional. " : "Required. "}<Show when={providers(n).length} fallback="No app in your catalogs provides it yet.">From {appLinks(providers(n))}</Show></small></span></li>}</For>
+            <For each={a().needs}>{(n) => <li class="row"><span class="row-main"><span>{capitalized(serviceName(serviceOf(n)))}</span><small>{n.endsWith("?") ? "Optional. " : ""}<Show when={providers(n).length} fallback="No app in the Store provides it yet.">{appLinks(providers(n))} can provide it</Show></small></span></li>}</For>
           </ul>
         </section>
       </Show>
       <Show when={a().env?.length}>
         <section class="section">
-          <h2>It asks for</h2>
+          <h2>What it asks you for</h2>
           <ul class="list">
-            <For each={a().env}>{(f) => <li class="row"><span class="row-main"><span class="mono">{f.key}</span><small>{f.desc}<Show when={f.default}> · default <span class="mono">{f.default}</span></Show></small></span></li>}</For>
+            <For each={a().env}>{(f) => <li class="row"><span class="row-main"><span class="mono">{f.key}</span><small>{f.desc}<Show when={f.default}> · <span class="mono">{f.default}</span> unless you change it</Show></small></span></li>}</For>
           </ul>
         </section>
       </Show>
       <Show when={a().homepage || a().repo}>
         <section class="section">
-          <h2>The original</h2>
+          <h2>Where it comes from</h2>
           <ul class="list">
-            <Show when={a().homepage}><li><a class="row" href={a().homepage} target="_blank" rel="noopener"><span class="row-main"><span>Homepage</span><small class="mono">{a().homepage!.replace(/^https:\/\//, "")}</small></span><span class="row-end"><span class="chev">↗</span></span></a></li></Show>
+            <Show when={a().homepage}><li><a class="row" href={a().homepage} target="_blank" rel="noopener"><span class="row-main"><span>Website</span><small class="mono">{a().homepage!.replace(/^https:\/\//, "")}</small></span><span class="row-end"><span class="chev">↗</span></span></a></li></Show>
             <Show when={a().repo}><li><a class="row" href={a().repo} target="_blank" rel="noopener"><span class="row-main"><span>Source code</span><small class="mono">{a().repo!.replace(/^https:\/\//, "")}</small></span><span class="row-end"><span class="chev">↗</span></span></a></li></Show>
           </ul>
         </section>
@@ -364,31 +376,31 @@ function InstalledSheet(props: { row?: Row; onClose: () => void; onDone: () => v
             <div class="stack">
               <p class="update-versions"><span class="mono">{job()?.from ?? r().version}</span> <span aria-hidden="true">→</span> <strong class="mono">{job()?.to ?? target()}</strong></p>
               <JobProgress job={job()?.to === (target() || job()?.to) ? job() : undefined} />
-              <Show when={ended()}><p class="note">{r().app} is on {job()?.to ?? target()}.</p></Show>
+              <Show when={ended()}><p class="note">{r().app} is now on {job()?.to ?? target()}.</p></Show>
               <Show when={phase() === "failed" && out()}><pre class="output">{out()}</pre></Show>
-              <Show when={running(job()) || phase() === "running"}><p class="hint">You can close this; it keeps going, and the Store list shows where it is.</p></Show>
+              <Show when={running(job()) || phase() === "running"}><p class="hint">You can close this. It keeps going, and the Store shows how far it is.</p></Show>
             </div>
           }>
           <div class="stack">
             <dl class="facts">
               <dt>App</dt><dd>{r().name}</dd>
               <dt>From</dt><dd><Origin official={r().official} name={r().catalogName} /> <Show when={r().experimental}><Experimental /></Show></dd>
-              <dt>Version</dt><dd class="mono">{r().version}<Show when={r().available}> · {r().latest} available</Show></dd>
-              <dt>Site</dt><dd><Show when={r().url} fallback={<span class="mono">{r().site}</span>}><a class="link" href={r().url} target="_blank" rel="noopener">{r().site}</a></Show></dd>
+              <dt>Version</dt><dd class="mono">{r().version}<Show when={r().available}> · {r().latest} is out</Show></dd>
+              <dt>{r().url ? "Address" : "Site"}</dt><dd><Show when={r().url} fallback={<span class="mono">{r().site}</span>}><a class="link" href={r().url} target="_blank" rel="noopener">{r().site}</a></Show></dd>
               <Show when={r().serverPackages?.length}>
-                <dt>On the server</dt>
-                <dd class="pkg-list"><For each={r().serverPackages}>{(p) => <span class={`badge ${p.installed ? "badge-success" : "badge-error"}`}><span class="mono">{p.name}</span> {p.installed ? "installed" : "missing"}</span>}</For></dd>
+                <dt>Also uses</dt>
+                <dd class="pkg-list"><For each={r().serverPackages}>{(p) => <span class={`badge ${p.installed ? "badge-success" : "badge-error"}`}><span class="mono">{p.name}</span> {p.installed ? "installed" : "not installed"}</span>}</For></dd>
               </Show>
             </dl>
             <Show when={r().serverPackages?.some((p) => !p.installed)}>
-              <div class="note note-warn"><span>{r().name} needs packages that aren't on the server. nook installs them with the app and on its updates, or now with Install missing.</span></div>
+              <div class="note note-warn"><span>{r().name} needs some Debian packages that aren't on this server.</span></div>
             </Show>
             <Show when={r().available && r().needsNook}><NeedsNook name={`${r().name} ${r().latest}`} version={r().needsNook!} /></Show>
-            <Show when={r().lastError}><div class="note note-bad">The last update didn't come up, so it was rolled back: {r().lastError}</div></Show>
+            <Show when={r().lastError}><div class="note note-bad">The last update didn't work, so nook went back to {r().version}. What went wrong: {r().lastError}</div></Show>
             <Field label="Updates" hint={policyHint[r().policy]}>
               <select class="select" onChange={async (e) => {
                 const p = e.currentTarget.value;
-                await attempt("Couldn't change updates", async () => { await api(`/api/store/${r().app}/policy`, { policy: p }); say(`${r().app}: ${policyLabel[p].toLowerCase()}`, { kind: "success" }); });
+                await attempt("Couldn't change updates", async () => { await api(`/api/store/${r().app}/policy`, { policy: p }); say(`${r().app} ${updatesText[p]}`, { kind: "success" }); });
                 props.onDone();
               }}>
                 <For each={Object.keys(policyLabel)}>{(p) => <option value={p} selected={p === r().policy}>{policyLabel[p]}</option>}</For>
@@ -408,7 +420,7 @@ function InstalledSheet(props: { row?: Row; onClose: () => void; onDone: () => v
                   });
                   setInstallingPkgs(false);
                   props.onDone();
-                }}>{installingPkgs() ? "Installing…" : "Install missing"}</button>
+                }}>{installingPkgs() ? "Installing…" : "Install packages"}</button>
               </Show>
               <A class="btn btn-secondary" href={`/apps/${r().app}/env`}>Settings</A>
             </div>
@@ -455,9 +467,9 @@ function InstallSheet(props: { app: CatalogApp | null; onClose: () => void; onDo
             <div class="stack">
               <p class="update-versions"><strong>{name()}</strong> <span class="mono">{a().version}</span></p>
               <JobProgress job={job()} />
-              <Show when={phase() === "done"}><p class="note">Installed. It's on the Installed tab, and on the Apps page as {name()}.</p></Show>
+              <Show when={phase() === "done"}><p class="note">{props.app!.name} is installed. You'll find it on Apps as {name()}.</p></Show>
               <Show when={phase() === "failed" && out()}><pre class="output">{out()}</pre></Show>
-              <Show when={phase() === "running"}><p class="hint">You can close this; it keeps going, and the Store list shows where it is.</p></Show>
+              <Show when={phase() === "running"}><p class="hint">You can close this. It keeps going, and the Store shows how far it is.</p></Show>
             </div>
           }>
           <form id="store-install" onSubmit={async (e) => {
@@ -471,24 +483,24 @@ function InstallSheet(props: { app: CatalogApp | null; onClose: () => void; onDo
             await run("/api/store/install", body, props.poll, guard(setPhaseNow), guard(setOutNow));
           }}>
             <Show when={a().official} fallback={
-              <div class="note note-warn"><span>From the community catalog <strong>{a().catalogName}</strong>, not the official one. nook doesn't review it, so install it only if you trust whoever runs that catalog.</span></div>
+              <div class="note note-warn"><span>This is from <strong>{a().catalogName}</strong>, a community catalog. nook doesn't check its apps, so only install it if you trust whoever runs it.</span></div>
             }>
-              <p class="cmd-line"><Origin official name="" /> <span class="hint">From the official nook catalog.</span></p>
+              <p class="cmd-line"><Origin official name="" /> <span class="hint">Checked by the people who make nook.</span></p>
             </Show>
             <Show when={a().experimental}>
-              <div class="note note-warn"><span>{a().name} is experimental: new or little tested. Don't rely on it for anything important yet.</span></div>
+              <div class="note note-warn"><span>{a().name} is new, or hasn't been tested much. Don't rely on it for anything important yet.</span></div>
             </Show>
             <p class="hint">{a().description}<Show when={!a().versions?.length}> Version <span class="mono">{a().version}</span>.</Show></p>
             <Show when={a().versions?.length}>
-              <Field label="Version" hint="Each version runs as its own app, so two can sit side by side. Updates within it come from apt.">
+              <Field label="Version" hint="Each version is an app of its own, so you can run two side by side.">
                 <select class="select" onChange={(e) => setMajor(e.currentTarget.value)}><For each={[...(a().versions ?? [])].reverse()}>{(v) => <option value={v} selected={v === pick()}>{a().name} {v}</option>}</For></select>
               </Field>
             </Show>
             <div class="field-row">
-              <Field label="App name"><input class="input mono" name="app" value={defaultName(a())} pattern="[a-z][a-z0-9\-]{1,23}" required /></Field>
-              <Field label="Site"><input class="input mono" name="site" value={defaultSite(a())} required /></Field>
+              <Field label="Name"><input class="input mono" name="app" value={defaultName(a())} pattern="[a-z][a-z0-9\-]{1,23}" required /></Field>
+              <Field label={hasAddress(a()) ? "Address" : "Site name"}><input class="input mono" name="site" value={defaultSite(a())} required /></Field>
             </div>
-            <p class="hint">{a().kind === "cron" || a().kind === "service" || a().kind === "runtime" ? "It has no hostname." : "A subdomain, or a hostname the app is allowed."}</p>
+            <p class="hint">{hasAddress(a()) ? "The address can be one word, which goes under your default domain, or a whole address the app may use." : "It has no web address of its own."}</p>
             <Field label="Updates">
               <select class="select" name="policy"><For each={Object.keys(policyLabel)}>{(p) => <option value={p} selected={p === "minor"}>{policyLabel[p]}</option>}</For></select>
             </Field>
