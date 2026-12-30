@@ -37,7 +37,7 @@ export function ServerSetup() {
       <ul class="list">
         <Show when={job()} fallback={
           <li class="row">
-            <span class="row-main"><span>Set up a new server</span><small>Give a fresh Debian VPS's address and its root login (or a user with passwordless sudo): nook installs itself there, and can move this server onto it.</small></span>
+            <span class="row-main"><span>Set up a new server</span><small>Rent a server with Debian on it and nook installs itself there. It can also move everything from this server to it.</small></span>
             <span class="row-end"><button class="btn btn-secondary btn-sm" onClick={() => setOpen(true)}>Set up</button></span>
           </li>
         }>

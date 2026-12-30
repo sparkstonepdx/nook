@@ -26,13 +26,13 @@ The certificate arrives by itself, and `www.client.com` redirects to the site.
 
 ## Use one certificate for every app
 
-Let's Encrypt limits how many certificates a domain can have each week, and previews use them up. One wildcard certificate covers them all. This needs your DNS at Cloudflare.
+Let's Encrypt limits how many certificates a domain can have each week, and previews use them up. One shared certificate, called a wildcard, covers them all. This needs your DNS at Cloudflare.
 
 1. In Cloudflare, make an API token from the **Edit zone DNS** template, for that domain only.
-2. On **Server**, open **Domains**, and under **Certificates**, press **Use a wildcard** beside the domain.
+2. On **Server**, open **Certificates** and press **Share one certificate** beside the domain.
 3. Paste the token and save.
 
-Your sites keep the certificates they have until the wildcard is ready.
+Your sites keep the certificates they have until the shared one is ready.
 
 ## Share files and edit office documents
 
@@ -80,7 +80,7 @@ The first command reads the bucket's secret key and then the backup password fro
 
 ## Let someone manage your server
 
-1. On **Server**, scroll to **Servers** and press **Link**.
+1. On **Server**, go to **Other servers** and press **Link**.
 2. Choose **Let someone manage this**, then **Operator** or **Full admin**. [What each can do](/managed-server/)
 3. Press **Make a code** and send it to them privately. It works once, within 24 hours.
 
@@ -89,7 +89,7 @@ To end it, press **Unlink** beside their name. **What managers did here** lists 
 ## Manage a client's server
 
 1. Ask your client for a code, made with the steps above.
-2. On your own dashboard, scroll to **Servers** and press **Link**.
+2. On your own dashboard, open **Server**, go to **Other servers** and press **Link**.
 3. Paste the code and enter the client's name.
 
 Choose their server in the picker at the top to act on it. To set up a new server for a client, use **Set up a new server** in the same place, and turn off **Keep this server's key there**.
@@ -100,7 +100,7 @@ Apps get real certificates and only answer on your network. This needs your doma
 
 1. Install nook without forwarding any ports. Use the dashboard at `https://SERVER-IP:8443`, in a browser other than Safari.
 2. In your DNS, point `*.example.com` at the server's address on your network, like `192.168.1.20`.
-3. On **Server**, open **Domains** and set the default domain to `example.com`, then [turn on a wildcard certificate](#use-one-certificate-for-every-app).
+3. On **Server**, set the **Default domain** to `example.com`, then [share one certificate](#use-one-certificate-for-every-app).
 4. Leave **Dashboard address** empty. It needs a certificate that a private server can't get this way.
 
-Your apps answer at names like `files.example.com` once the wildcard is issued. If a name doesn't resolve at home, your router may be blocking public names that point to private addresses; allow your domain in its DNS rebinding setting. Apps that use the nook login, and deploys from GitHub, need the dashboard to have an address, so they don't work this way.
+Your apps answer at names like `files.example.com` once the shared certificate is ready. If a name doesn't resolve at home, your router may be blocking public names that point to private addresses; allow your domain in its DNS rebinding setting. Apps that use the nook login, and deploys from GitHub, need the dashboard to have an address, so they don't work this way.

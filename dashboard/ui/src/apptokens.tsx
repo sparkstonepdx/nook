@@ -30,7 +30,7 @@ export function AppTokens(props: { heading?: string }) {
       <ErrorAlert error={view.error && String(view.error.message)} />
       <Show when={!view.error && view()}>
         <section class="section stack">
-          <Show when={props.heading}><h2>{props.heading}</h2></Show>
+          <Show when={props.heading}><div><h2>{props.heading}</h2><p class="hint">Let a script, a device or another project use one of your apps.</p></div></Show>
           <Show when={issuer()} fallback={<p class="empty">None of your apps take tokens. One that does says so in its <span class="mono">nook.json</span>, and shows up here.</p>} keyed>
             {(current) => (
               <NewToken issuer={current} issuers={view()!.issuers} apps={view()!.apps} names={view()!.names} onIssuer={setPicked}
@@ -40,7 +40,7 @@ export function AppTokens(props: { heading?: string }) {
           <Show when={made()}>
             {(fresh) => (
               <div class="card stack">
-                <div class="note note-warn"><span>Shown once: the server keeps only its hash.</span></div>
+                <div class="note note-warn"><span>Copy it now. nook can't show it again.</span></div>
                 <Field label={`Token for ${fresh().info.label}`}>
                   <div class="field-row">
                     <input class="input mono" readonly value={fresh().token} onFocus={(event) => event.currentTarget.select()} />
@@ -54,7 +54,7 @@ export function AppTokens(props: { heading?: string }) {
 
         <Show when={view()!.tokens.length}>
           <section class="section">
-            <h2>Made so far</h2>
+            <h2>Tokens in use</h2>
             <ul class="list">
               <For each={view()!.tokens}>
                 {(token) => (

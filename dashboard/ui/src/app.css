@@ -174,14 +174,25 @@ img.app-coin { background: var(--surface-2, transparent); }
 .brand-mark { width: 1.15em; height: 1.15em; color: var(--accent-text); transform: translateY(-0.04em); }
 .brand-tile { fill: #e0a43a; }
 
+/* Server: how full it is beside everything to set. On a phone it's one column, with the history last. */
+.server-page { display: flex; flex-direction: column; }
+.server-column { display: contents; }
+.server-page .section { margin: 0 0 var(--space-xl); }
+.server-history { order: 1; }
+.server-history .page-head { align-items: center; }
+.server-history .charts { grid-template-columns: 1fr; }
+@media (min-width: 1000px) {
+  .server-page { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--space-2xl); align-items: start; }
+  .server-column { display: block; min-width: 0; }
+}
+
 /* Home: what needs you and every app, with the server's meters beside them (under them on a phone) */
 .home > .home-main > .section { margin: 0 0 var(--space-xl); }
-.server-settings { margin: var(--space-xl) 0; }
 /* a button drops under its text on a phone instead of squeezing it */
-.needs-you .row { flex-wrap: wrap; }
-.needs-you .row-main { flex: 1 1 14rem; min-width: 0; }
-.needs-you .row-end { margin-left: auto; }
-.home .list > li + li, .server-settings .list > li + li { border-top: var(--border-width) solid var(--line); }
+.needs-you .row, .people .row { flex-wrap: wrap; }
+.needs-you .row-main, .people .row-main { flex: 1 1 14rem; min-width: 0; }
+.needs-you .row-end, .people .row-end { margin-left: auto; }
+.home .list > li + li, .server-page .list > li + li { border-top: var(--border-width) solid var(--line); }
 .home-server { margin: 0; }
 .home-server .page-head { align-items: baseline; }
 .home-server .meter-row { grid-template-columns: 1fr auto; row-gap: var(--space-xs); }

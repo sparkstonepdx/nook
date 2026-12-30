@@ -1,6 +1,8 @@
 import { For, Show, createResource, createSignal } from "solid-js";
 import { api, attempt, say } from "../api";
-import { Field, LinkRow, PageHead, Confirm, Sheet } from "../components";
+import { listOf } from "../format";
+import { AppTokens } from "../apptokens";
+import { Field, PageHead, Confirm, Sheet } from "../components";
 
 type User = { name: string; created: string; invitedBy: string; me: boolean; admin: boolean; apps: string[] };
 type Users = { users: User[]; inviteHours: number };
@@ -11,7 +13,7 @@ function Access(props: { apps: string[]; admin: boolean; picked: string[]; onCha
   return (
     <div class="stack">
       <div class="seg" role="group" aria-label="Access">
-        <button type="button" classList={{ on: props.admin }} aria-pressed={props.admin} onClick={() => props.onChange(true, props.picked)}>Admin</button>
+        <button type="button" classList={{ on: props.admin }} aria-pressed={props.admin} onClick={() => props.onChange(true, props.picked)}>Everything</button>
         <button type="button" classList={{ on: !props.admin }} aria-pressed={!props.admin} onClick={() => props.onChange(false, props.picked)}>Only some apps</button>
       </div>
       <Show when={!props.admin}>
@@ -25,10 +27,15 @@ function Access(props: { apps: string[]; admin: boolean; picked: string[]; onCha
             </For>
           </div>
         </Show>
-        <p class="hint">They see these apps' sites and nothing of the dashboard. An app's sites only ask for a login when its Nook login switch is on, under Access on the app's page.</p>
+        <p class="hint">They can open these apps' sites, but not this dashboard. An app only asks for a login if you turn that on, under Access on its page.</p>
       </Show>
     </div>
   );
+}
+
+function accessText(person: User) {
+  if (person.admin) return "Can do everything";
+  return person.apps.length ? `Can use ${listOf(person.apps)}` : "Can't use any apps yet";
 }
 
 export default function UsersPage() {
@@ -37,21 +44,28 @@ export default function UsersPage() {
   const [link, setLink] = createSignal("");
   const [inv, setInv] = createSignal<{ admin: boolean; picked: string[] }>({ admin: true, picked: [] });
   const [editing, setEditing] = createSignal<{ name: string; admin: boolean; picked: string[] } | null>(null);
+  const [inviting, setInviting] = createSignal(false);
+  const closeInvite = () => { setInviting(false); setLink(""); setInv({ admin: true, picked: [] }); };
   const act = async (fn: () => Promise<unknown>, ok: string) => {
     if (await attempt("That didn't work", fn)) { say(ok, { kind: "success" }); refetch(); }
   };
   return (
     <>
-      <PageHead title="People" />
-      <section class="section">
+      <PageHead title="People">
+        <button class="btn" onClick={() => setInviting(true)}>Invite someone</button>
+      </PageHead>
+      <section class="section people">
         <ul class="list">
           <For each={data()?.users}>
-            {(u) => (
+            {(person) => (
               <li class="row">
-                <span class="row-main"><span>{u.name}<Show when={u.me}> <span class="badge">you</span></Show> <span class="badge">{u.admin ? "admin" : u.apps.length ? u.apps.join(", ") : "no apps"}</span></span><small>since {u.created.slice(0, 10)} · invited by {u.invitedBy || "the setup link"}</small></span>
-                <span class="row-end"><Show when={!u.me}>
-                  <button class="btn btn-ghost btn-sm" onClick={() => setEditing({ name: u.name, admin: u.admin, picked: u.apps })}>Access</button>
-                  <Confirm label="Remove" yes="Remove" ask={`Remove ${u.name}? They're logged out right away, apps included.`} onYes={() => act(() => api(`/api/users/${encodeURIComponent(u.name)}/remove`, {}), `Removed ${u.name}`)} />
+                <span class="row-main">
+                  <span>{person.name}<Show when={person.me}> <span class="badge">you</span></Show></span>
+                  <small>{accessText(person)}. Joined {new Date(person.created).toLocaleDateString()}{person.invitedBy ? `, invited by ${person.invitedBy}` : ""}.</small>
+                </span>
+                <span class="row-end"><Show when={!person.me}>
+                  <button class="btn btn-ghost btn-sm" onClick={() => setEditing({ name: person.name, admin: person.admin, picked: person.apps })}>Change access</button>
+                  <Confirm label="Remove" yes="Remove" ask={`Remove ${person.name}? They're logged out of everything right away.`} onYes={() => act(() => api(`/api/users/${encodeURIComponent(person.name)}/remove`, {}), `Removed ${person.name}`)} />
                 </Show></span>
               </li>
             )}
@@ -59,24 +73,24 @@ export default function UsersPage() {
         </ul>
       </section>
 
-      <section class="section">
-        <h2>Invite someone</h2>
-        <div class="card stack">
-          <p class="hint">A one-time link, good for {data()?.inviteHours ?? 24} hours. Whoever opens it picks a name and password.</p>
-          <Show when={!link()}>
+      <Sheet open={inviting()} title="Invite someone" onClose={closeInvite}>
+        <Show when={link()} fallback={
+          <div class="stack">
             <Access apps={apps() ?? []} admin={inv().admin} picked={inv().picked} onChange={(admin, picked) => setInv({ admin, picked })} />
-          </Show>
-          <Show when={link()} fallback={<button class="btn" style={{ "align-self": "flex-start" }} disabled={!inv().admin && !inv().picked.length} onClick={() => act(async () => setLink((await api<{ link: string }>("/api/users/invite", { admin: inv().admin, apps: inv().picked })).link), "Invite link made. Send it privately.")}>Make an invite link</button>}>
+            <div class="actions-row"><button class="btn" disabled={!inv().admin && !inv().picked.length} onClick={() => act(async () => setLink((await api<{ link: string }>("/api/users/invite", { admin: inv().admin, apps: inv().picked })).link), "Invite link made")}>Make an invite link</button></div>
+          </div>
+        }>
+          <div class="stack">
+            <p>Send this link to them privately. They pick a name and password when they open it. It works once, within {data()?.inviteHours ?? 24} hours.</p>
             <div class="field-row">
               <input class="input mono" readonly value={link()} aria-label="Invite link" onFocus={(e) => e.currentTarget.setSelectionRange(0, e.currentTarget.value.length)} />
               <button class="btn btn-secondary" onClick={() => { navigator.clipboard?.writeText(link()); say("Invite link copied"); }}>Copy</button>
             </div>
-            <button class="btn btn-ghost btn-sm" style={{ "align-self": "flex-start" }} onClick={() => { setLink(""); setInv({ admin: true, picked: [] }); }}>Make another</button>
-          </Show>
-        </div>
-      </section>
+          </div>
+        </Show>
+      </Sheet>
 
-      <TokensLink />
+      <AppTokens heading="Tokens" />
       <PasswordSection />
 
       <Sheet open={!!editing()} title={editing() ? `${editing()!.name}'s access` : ""} onClose={() => setEditing(null)}
@@ -89,15 +103,6 @@ export default function UsersPage() {
         </Show>
       </Sheet>
     </>
-  );
-}
-
-function TokensLink() {
-  return (
-    <section class="section">
-      <h2>Not a person</h2>
-      <ul class="list"><LinkRow href="/tokens" label="Tokens">Let a script, a device or another project use one of your apps</LinkRow></ul>
-    </section>
   );
 }
 
@@ -116,7 +121,7 @@ export function PasswordSection() {
           <Field label="Again"><input class="input" name="password2" type="password" autocomplete="new-password" minlength={12} required /></Field>
           <button class="btn btn-secondary">Change</button>
         </div>
-        <p class="hint">At least 12 characters. Your other sessions are logged out, apps included.</p>
+        <p class="hint">Use at least 12 characters. You'll be logged out everywhere else.</p>
       </form>
     </section>
   );

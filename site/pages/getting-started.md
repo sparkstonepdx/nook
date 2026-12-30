@@ -43,10 +43,10 @@ Safari doesn't stay logged in at the IP address. Use another browser until step 
 
 ## 4. Set your addresses
 
-On the dashboard, open **Server**, then **Domains**:
+On the dashboard, open **Server**. Under **Settings**:
 
-1. **Default domain:** press Change and enter `example.com`. An app named `blog` will be at `blog.example.com`.
-2. **Dashboard address:** enter `admin.example.com` and save.
+1. **Default domain:** enter `example.com` and press **Change**. An app named `blog` will be at `blog.example.com`.
+2. **Dashboard address:** enter `admin.example.com` and press **Save**.
 
 Open `https://admin.example.com` and log in there from now on. On a phone, your browser can install it to the home screen.
 

@@ -31,6 +31,17 @@ export { status as backupStatus, refetchStatus };
 
 const when = (unix: number) => new Date(unix * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
 
+/** The Server page's line about them. */
+export function serverBackupText() {
+  load();
+  const known = status();
+  if (!known) return "Checking…";
+  if (!known.configured) return "Not set up yet. Without them, your data is only on this server";
+  if (known.running) return "Backing up now";
+  if (!known.finished) return `The first one runs at ${known.time}`;
+  return known.ok ? `Last one ${when(known.finished)}` : `The last one failed, ${when(known.finished)}`;
+}
+
 export function Backups() {
   load();
   return (
@@ -52,9 +63,9 @@ function BackupState(props: { s: BackupStatus }) {
   return (
     <div class="stack">
       <Show when={s().running} fallback={
-        <Show when={s().finished} fallback={<p>Set up. The first backup runs at {s().time}, or now.</p>}>
+        <Show when={s().finished} fallback={<p>The first backup runs at {s().time}. You can also run one now.</p>}>
           <Show when={s().ok} fallback={<div class="note note-bad"><span>The last backup failed ({when(s().finished!)}): {s().error}</span></div>}>
-            <p>Last backup {when(s().finished!)}: {s().apps.length + 1} snapshots, {bytes(added())} new. Next at {s().time}.</p>
+            <p>Last backup {when(s().finished!)}: {s().apps.length} {s().apps.length === 1 ? "app" : "apps"} and nook's own settings, {bytes(added())} new. The next one is at {s().time}.</p>
           </Show>
         </Show>
       }>
@@ -75,7 +86,7 @@ function BackupSetup() {
   return (
     <Show when={!password()} fallback={
       <div class="stack">
-        <div class="note note-warn"><span>Backups are set up. This is their password, shown once: keep it somewhere other than this server, like a password manager. Without it nobody can read the backups, you included.</span></div>
+        <div class="note note-warn"><span>Backups are set up. This is their password, shown once: keep it somewhere other than this server, like a password manager. Without it, nobody can read the backups, not even you.</span></div>
         <div class="field-row">
           <input class="input mono" readonly value={password()} onFocus={(e) => e.currentTarget.select()} />
           <button type="button" class="btn btn-secondary" onClick={() => { navigator.clipboard?.writeText(password()); say("Password copied"); }}>Copy</button>
@@ -93,7 +104,7 @@ function BackupSetup() {
         } catch (err) { setError((err as Error).message); }
         setBusy(false);
       }}>
-        <p class="hint">Daily, before each nook update, and when you ask: nook's settings, users and certificates, and each app's folder, encrypted, to an S3-compatible bucket (Cloudflare R2, Backblaze B2, any S3).</p>
+        <p class="hint">nook copies your apps, their data and its own settings to storage you rent elsewhere, encrypted. It does this every day and before each nook update. Any S3-compatible storage works, like Cloudflare R2 or Backblaze B2.</p>
         <Field label="Destination" hint="s3:https://ENDPOINT/BUCKET/PATH. For R2: s3:https://ACCOUNT_ID.r2.cloudflarestorage.com/BUCKET/nook">
           <input class="input mono" name="repo" required placeholder="s3:https://…r2.cloudflarestorage.com/backups/nook" autocomplete="off" />
         </Field>
@@ -104,9 +115,9 @@ function BackupSetup() {
         <Field label="Daily at" hint="Server time"><input class="input" name="time" type="time" value="03:17" required /></Field>
         <label class="switch-row">
           <input type="checkbox" role="switch" checked={existing()} onChange={(e) => setExisting(e.currentTarget.checked)} />
-          <span><span>Use an existing backup repository</span><small>Another server's, or this one's from before a reinstall. Needs its password.</small></span>
+          <span><span>Use backups you already have</span><small>From another server, or from this one before you reinstalled it. You'll need their password.</small></span>
         </label>
-        <Show when={existing()}><Field label="Its password"><input class="input mono" name="password" type="password" required autocomplete="off" /></Field></Show>
+        <Show when={existing()}><Field label="Their password"><input class="input mono" name="password" type="password" required autocomplete="off" /></Field></Show>
         <Show when={error()}><div class="note note-bad"><span>{error()}</span></div></Show>
         <div class="actions-row"><button class="btn" disabled={busy()}>{busy() ? "Setting up…" : "Set up backups"}</button></div>
       </form>

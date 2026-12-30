@@ -1,16 +1,19 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
-import { runCmd, server } from "../api";
+import { For, Show, createEffect, createMemo, createResource, createSignal, onCleanup, untrack } from "solid-js";
+import { api, runCmd, server } from "../api";
 import { live } from "../live";
 import { LinkedServers, current, links } from "../links";
-import { LinkRow, PageHead, StatusBadge } from "../components";
+import { LinkRow, PageHead, SheetRow, StatusBadge } from "../components";
 import { Meters, type Headroom, type Series } from "../headroom";
 import { LimitsSheet } from "../appsheets";
 import type { Overview } from "../apps";
+import { serverBackupText } from "../backups";
+import type { Domains } from "../domaingrants";
+import { DashboardAddressSheet, DefaultDomainSheet } from "../serveraddress";
+import { createServices } from "../services";
 import { ServerSetup } from "../serversetup";
 import { SystemUpdates } from "../system";
 
-// The Server page: one sentence on how much room is left, a meter per resource, advice when there's
-// something to add, and how memory, CPU and disk moved over a day, a week or a month.
+// The Server page: how much room is left and how that moved on one side, everything to set or fix on the other.
 export default function Server() {
   const overview = live<Overview>("overview");
   const after = async (done?: Promise<unknown>) => { await done; overview.poke(); };
@@ -25,65 +28,121 @@ export default function Server() {
   const view = createMemo<Headroom | undefined>((prev) => data() ?? prev);
   const [hover, setHover] = createSignal<number | null>(null); // a time, shared by the three charts
 
+  const [domains, { refetch: refetchDomains }] = createResource(() => api<Domains>("/api/domains"));
+  const knownDomains = () => (domains.error ? undefined : domains());
+  const afterDomains = async (done?: Promise<unknown>) => { await done; refetchDomains(); };
+  const [open, setOpen] = createSignal<"" | "defaultDomain" | "dashboardAddress">("");
+  const services = createServices();
+  const connections = () => (services.view.error ? undefined : services.view()?.bindings.length);
+  const enoughHistory = () => (view()?.series[0]?.points.length ?? 0) > 1;
+
   return (
     <>
-      <PageHead title="Server" detail={<Show when={webServer() !== "active"}><StatusBadge ok={false}>caddy {webServer()}</StatusBadge></Show>}>
-        <button class="btn btn-secondary btn-sm" onClick={() => after(runCmd("Synced all apps", "/api/sync-all"))}>Sync all</button>
-        <button class="btn btn-secondary btn-sm" onClick={() => after(runCmd("Reloaded Caddy", "/api/caddy/reload"))}>Reload Caddy</button>
-      </PageHead>
-      <Show when={view()} fallback={<p class="empty">Measuring…</p>}>
-        {(v) => (
-          <div class="stack">
-            <p class="server-summary"><span class={`status-dot status-${v().status}`} aria-hidden="true" />{v().summary}</p>
-
-            <Show when={v().resources.length}><Meters resources={v().resources} /></Show>
-
-            <Show when={v().advice.length}>
-              <ul class="list advice">
-                <For each={v().advice}>
-                  {(a) => (
-                    <li class="row">
-                      <span class={`status-dot status-${a.level}`} aria-hidden="true" />
-                      <span class="row-main"><span>{a.title}</span><small>{a.detail}</small></span>
-                      <Show when={a.app}><span class="row-end"><button class="btn btn-secondary btn-sm" onClick={() => setLimits(a.app!)}>Change limit</button></span></Show>
-                    </li>
-                  )}
-                </For>
-              </ul>
-            </Show>
-
-            <Show when={v().series.length && v().series[0].points.length > 1}>
-              <div class="chart-head">
-                <span class="eyebrow">History</span>
-                <div class="seg" role="group" aria-label="Range">
-                  <For each={["24h", "7d", "30d"] as const}>{(r) => <button type="button" aria-pressed={range() === r} classList={{ on: range() === r }} onClick={() => setRange(r)}>{{ "24h": "Day", "7d": "Week", "30d": "Month" }[r]}</button>}</For>
+      <PageHead title="Server" detail={<Show when={webServer() !== "active"}><StatusBadge ok={false}>web server {webServer()}</StatusBadge></Show>} />
+      <div class="server-page">
+        <div class="server-column">
+          <section class="section server-room">
+            <h2>How full it is</h2>
+            <Show when={view()} fallback={<p class="empty">Measuring…</p>}>
+              {(current) => (
+                <div class="stack">
+                  <p class="server-summary"><span class={`status-dot status-${current().status}`} aria-hidden="true" />{current().summary}</p>
+                  <Show when={current().resources.length}><Meters resources={current().resources} /></Show>
+                  <Show when={current().advice.length}>
+                    <ul class="list advice">
+                      <For each={current().advice}>
+                        {(advice) => (
+                          <li class="row">
+                            <span class={`status-dot status-${advice.level}`} aria-hidden="true" />
+                            <span class="row-main"><span>{advice.title}</span><small>{advice.detail}</small></span>
+                            <Show when={advice.app}><span class="row-end"><button class="btn btn-secondary btn-sm" onClick={() => setLimits(advice.app!)}>Change limit</button></span></Show>
+                          </li>
+                        )}
+                      </For>
+                    </ul>
+                  </Show>
                 </div>
-              </div>
-              <div class="charts" classList={{ loading: data.loading }}>
-                <For each={v().series}>{(s) => <LineChart series={s} hover={hover()} setHover={setHover} range={range()} />}</For>
-              </div>
-              <ChartTable series={v().series} />
+              )}
             </Show>
-            <Show when={v().status !== "learning" && v().samples < 12}><p class="hint">The graph fills in as nook takes a reading every 5 minutes.</p></Show>
-          </div>
-        )}
-      </Show>
-      <section class="section server-settings">
-        <h2>Settings</h2>
-        <ul class="list">
-          <LinkRow href="/backups" label="Backups">Copies of your apps and their data, kept somewhere else</LinkRow>
-          <LinkRow href="/domains" label="Domains">Addresses, DNS records and certificates</LinkRow>
-          <LinkRow href="/services" label="Services">Which apps use each other, like a database</LinkRow>
-        </ul>
-      </section>
-      <div class="chart-head system-head"><span class="eyebrow">System</span></div>
-      <SystemUpdates />
-      <div class="chart-head system-head"><span class="eyebrow">Servers</span></div>
-      <Show when={!server} fallback={<p class="hint">Linking servers and setting up new ones is on each server's own dashboard. You're acting on {current()?.name} from {links()?.self?.name}.</p>}>
-        <LinkedServers />
-        <ServerSetup />
-      </Show>
+          </section>
+
+          <Show when={view()}>
+            {(current) => (
+              <section class="section server-history">
+                <div class="page-head">
+                  <h2>History</h2>
+                  <div class="page-actions">
+                    <div class="seg" role="group" aria-label="Range">
+                      <For each={["24h", "7d", "30d"] as const}>{(r) => <button type="button" aria-pressed={range() === r} classList={{ on: range() === r }} onClick={() => setRange(r)}>{{ "24h": "Day", "7d": "Week", "30d": "Month" }[r]}</button>}</For>
+                    </div>
+                  </div>
+                </div>
+                <Show when={enoughHistory()} fallback={<p class="empty">It fills in as nook takes a reading every 5 minutes.</p>}>
+                  <div class="charts" classList={{ loading: data.loading }}>
+                    <For each={current().series}>{(s) => <LineChart series={s} hover={hover()} setHover={setHover} range={range()} />}</For>
+                  </div>
+                  <ChartTable series={current().series} />
+                </Show>
+              </section>
+            )}
+          </Show>
+        </div>
+
+        <div class="server-column">
+          <section class="section">
+            <h2>Updates</h2>
+            <SystemUpdates />
+          </section>
+
+          <section class="section">
+            <h2>Settings</h2>
+            <ul class="list">
+              <LinkRow href="/backups" label="Backups">{serverBackupText()}</LinkRow>
+              <LinkRow href="/domains" label="Domains">Which addresses your apps can use, and their DNS records</LinkRow>
+              <Show when={knownDomains()}>
+                {(known) => (<>
+                  <SheetRow label="Default domain" onOpen={() => setOpen("defaultDomain")}>{known().baseDomain}</SheetRow>
+                  <SheetRow label="Dashboard address" onOpen={() => setOpen("dashboardAddress")}>{known().dashboardHost || `Only the IP address, ${known().ip}`}</SheetRow>
+                </>)}
+              </Show>
+              <LinkRow href="/certificates" label="Certificates">Give your sites https</LinkRow>
+              <LinkRow href="/services" label="Services">{connections() ? `${connections()} connected` : "Let apps use each other, like a database"}</LinkRow>
+              <LinkRow href="/not-found" label="Page not found">What visitors see at a path that doesn't exist</LinkRow>
+            </ul>
+          </section>
+
+          <section class="section">
+            <h2>Other servers</h2>
+            <Show when={!server} fallback={<p class="hint">You're looking at {current()?.name}. To link or set up servers, open that server's own dashboard, or go back to {links()?.self?.name}.</p>}>
+              <div class="stack">
+                <LinkedServers />
+                <ServerSetup />
+              </div>
+            </Show>
+          </section>
+
+          <section class="section">
+            <h2>If something looks stuck</h2>
+            <ul class="list">
+              <li class="row">
+                <span class="row-main"><span>Check every app for new versions</span><small>nook normally does this as soon as files arrive.</small></span>
+                <span class="row-end"><button class="btn btn-secondary btn-sm" onClick={() => after(runCmd("Checked every app", "/api/sync-all"))}>Check now</button></span>
+              </li>
+              <li class="row">
+                <span class="row-main"><span>Reload the web server</span><small>Your sites stay up while it reloads.</small></span>
+                <span class="row-end"><button class="btn btn-secondary btn-sm" onClick={() => after(runCmd("Reloaded the web server", "/api/caddy/reload"))}>Reload</button></span>
+              </li>
+            </ul>
+          </section>
+        </div>
+      </div>
       <LimitsSheet app={overview.data()?.apps.find((app) => app.name === limits())} onClose={() => setLimits("")} after={after} />
+      <Show when={knownDomains()}>
+        {(known) => (<>
+          <DefaultDomainSheet domains={known()} open={open() === "defaultDomain"} onClose={() => setOpen("")} after={afterDomains} />
+          <DashboardAddressSheet domains={known()} open={open() === "dashboardAddress"} onClose={() => setOpen("")} after={afterDomains} />
+        </>)}
+      </Show>
     </>
   );
 }

@@ -12,7 +12,7 @@ export { UpdateBanner, UpdateFooter, sayIfUpdated, useUpdate } from "./updates";
 const links = [
   { href: "/", label: "Apps", pages: ["/apps/"] },
   { href: "/store", label: "Store", pages: [] },
-  { href: "/server", label: "Server", pages: ["/backups", "/domains", "/services"] },
+  { href: "/server", label: "Server", pages: ["/backups", "/certificates", "/domains", "/not-found", "/services"] },
   { href: "/users", label: "People", pages: ["/tokens"] },
 ];
 const isHere = (link: (typeof links)[number], path: string) => path === link.href || (link.href !== "/" && path.startsWith(link.href)) || link.pages.some((page) => path.startsWith(page));
@@ -335,6 +335,10 @@ export function PageHead(props: { title: JSX.Element; back?: { href: string; lab
 
 export function LinkRow(props: { href: string; label: string; children?: JSX.Element }) {
   return <li><A class="row" href={props.href}><span class="row-main"><span>{props.label}</span><small>{props.children}</small></span><span class="row-end"><span class="chev">›</span></span></A></li>;
+}
+
+export function SheetRow(props: { label: string; onOpen: () => void; children?: JSX.Element }) {
+  return <li><button class="row" onClick={props.onOpen}><span class="row-main"><span>{props.label}</span><small>{props.children}</small></span><span class="row-end"><span class="chev">›</span></span></button></li>;
 }
 
 // A deploy token, shown once: the token with its own Copy, and the gh command that stores it in the repo,
