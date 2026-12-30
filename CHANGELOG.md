@@ -1,5 +1,11 @@
 # nook
 
+## 1.71.0
+
+### Minor Changes
+
+- 6253306: The Store is in plainer words, and its Install tab is now Browse, so it isn't mistaken for Installed.
+
 ## 1.70.0
 
 ### Minor Changes
