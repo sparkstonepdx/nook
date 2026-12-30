@@ -4,7 +4,7 @@ import { Confirm, StatusBadge } from "./components";
 import { ago } from "./format";
 
 type Pkg = { name: string; from: string; to: string; security: boolean; app?: string };
-type SystemStatus = {
+export type SystemStatus = {
   os: string; kernel: string; packages: Pkg[]; security: number; restart: boolean; restartWhy?: string; auto: boolean;
   checkedAt?: string; updatedAt?: string; error?: string; upSince?: string; held?: string[]; stale: string[];
 };
