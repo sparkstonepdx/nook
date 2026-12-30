@@ -187,3 +187,25 @@ func TestManagersCantMakeAppTokens(t *testing.T) {
 		t.Error("a linked server could try tokens here")
 	}
 }
+
+func TestMembersSeeOnlyTheirAppsTokens(t *testing.T) {
+	setUpAppTokens(t)
+	member := tokenUser{name: "mo", member: true, apps: []string{"files", "almanac"}}
+	writeAppTokens(appTokenStore{Tokens: []storedAppToken{
+		{"a", AppToken{ID: "theirs", App: "files", For: "app:almanac"}},
+		{"b", AppToken{ID: "hidden", App: "files", For: "app:trellis"}},
+	}})
+	view, err := appTokensView(member)
+	if err != nil || len(view.Tokens) != 1 || view.Tokens[0].ID != "theirs" {
+		t.Errorf("%+v %v", view.Tokens, err)
+	}
+	if slices.Contains(view.Apps, "trellis") {
+		t.Error("sees an app they weren't given")
+	}
+	if _, err := appTokenRevoke(member, "hidden"); err == nil {
+		t.Error("revoked a token they can't see")
+	}
+	if _, _, err := appTokenCreate(member, filesRequest("app:trellis", "read")); err == nil || !strings.Contains(err.Error(), "your login can't use") {
+		t.Errorf("a token for an app they weren't given: %v", err)
+	}
+}
