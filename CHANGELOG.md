@@ -1,5 +1,23 @@
 # nook
 
+## 1.73.0
+
+### Minor Changes
+
+- e1f0e61: The dashboard's app list shows sooner, above all on a phone: its files are sent compressed, the other pages load after the list, and nook asks the server about all your apps at once. The list also stays still under your finger while it updates.
+
+## 1.72.2
+
+### Patch Changes
+
+- 0ea298c: The backup password stays on screen until you say you've saved it. Before, it could disappear within a second of setting up backups.
+
+## 1.72.1
+
+### Patch Changes
+
+- 8f45852: The dashboard no longer says your sites can't be reached while the web server is only loading a change. A site that isn't live says why: the real reason it may not use its address, or that nook is still working on earlier changes. Failed deploys say the same. The deploy history notes when the web server is slow to load a change, or doesn't.
+
 ## 1.72.0
 
 ### Minor Changes

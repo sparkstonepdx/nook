@@ -358,6 +358,9 @@ func Dispatch(req *rpc.Request) rpc.Response {
 	case "caddyUpgrade":
 		return command("nook-admin certs upgrade-caddy", func(h *Host) error { return h.UpgradeCaddy() })
 	case "headroom":
+		if p["charts"] == "none" {
+			return data(HeadroomStatus(), nil)
+		}
 		return data(Headroom(p["range"]), nil)
 	case "setLimits":
 		return command("nook-admin limits "+p["app"], func(h *Host) error { return h.SetLimits(p["app"], p["memory"], p["cpu"], p["tasks"]) })

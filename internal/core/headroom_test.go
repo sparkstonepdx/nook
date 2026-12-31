@@ -1,6 +1,7 @@
 package core
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -163,5 +164,22 @@ func TestMemoryHigh(t *testing.T) {
 	}
 	if s := sliceText("blog", "infinity", "50%", "256"); strings.Contains(s, "MemoryHigh") {
 		t.Fatal(s)
+	}
+}
+
+// HeadroomStatus reads a week of samples, not all of them: what it says has to be the same.
+func TestHeadroomLooksBackAWeek(t *testing.T) {
+	now := time.Now()
+	var all []Sample
+	for at := now.Add(-20 * 24 * time.Hour); at.Before(now); at = at.Add(time.Hour) {
+		age := uint64(now.Sub(at).Hours())
+		all = append(all, Sample{T: at.Unix(), MemTotal: 4 << 30, MemAvail: 1 << 30, CPUs: 2,
+			Disks: []DiskSample{{Path: "/", Total: 80 << 30, Free: 20<<30 + age<<26}},
+			Apps:  map[string]AppSample{"fern": {Mem: 240<<20 - age<<18, MemMax: 256 << 20, OOM: 1}}})
+	}
+	want, got := analyse(all, now), analyse(since(all, now, adviceLooksBack), now)
+	want.Samples, got.Samples = 0, 0
+	if len(want.Advice) == 0 || !reflect.DeepEqual(got, want) {
+		t.Fatalf("a week: %+v\nall: %+v", got, want)
 	}
 }

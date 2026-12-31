@@ -1,5 +1,5 @@
 import { A } from "@solidjs/router";
-import { For, Show, createResource, type JSX } from "solid-js";
+import { For, Show, createMemo, createResource, type JSX } from "solid-js";
 import { api, runCmd } from "./api";
 import { Confirm } from "./components";
 import { siteIssue, watcherStopped, type App, type MoveState, type Site } from "./apps";
@@ -17,7 +17,8 @@ const LinkButton = (props: { href: string; children: JSX.Element }) => <A class=
 function siteNeed(app: App, site: Site): Need {
   const name = site.host || site.name;
   if (site.host && !site.live) {
-    return { level: "tight", title: `${name} isn't working`, detail: `${app.name} can't use this address.`, action: <LinkButton href={`/apps/${app.name}`}>Find out why</LinkButton> };
+    if (site.refused) return { level: "tight", title: `${name} isn't working`, detail: `${app.name}: ${site.refused}.`, action: <LinkButton href={`/apps/${app.name}/domains`}>See domains</LinkButton> };
+    return { level: "watch", title: `${name} isn't live yet`, detail: "nook is still working on earlier changes. If this doesn't clear, the deploy history says why.", action: <LinkButton href={`/apps/${app.name}/sync-log`}>See history</LinkButton> };
   }
   const action = <LinkButton href={`/apps/${app.name}/sites/${encodeURIComponent(site.name)}/logs`}>See logs</LinkButton>;
   if (site.kind === "cron") return { level: "tight", title: `${name} didn't finish its last run`, detail: `It's part of ${app.name}.`, action };
@@ -78,10 +79,10 @@ const webServerNeed: Need = { level: "tight", title: "Your sites can't be reache
 export function NeedsYou(props: { apps: App[]; move?: MoveState; webServerRunning: boolean; headroom?: Headroom; services: ReturnType<typeof createServices>; after: (done: Promise<unknown>) => void }) {
   const [system] = createResource(() => api<SystemStatus>("/api/system"));
   const systemStatus = () => (system.error ? undefined : system());
-  const appsOrMoveNeeds = () => {
-    const move = props.move ?? "serving";
-    return move === "serving" ? props.apps.flatMap((app) => appNeeds(app, props.after)) : [moveNeed(move, props.after)];
-  };
+  // one row for as long as the state stays, so its question isn't closed by the next live update
+  const move = createMemo(() => props.move ?? "serving");
+  const heldNeed = createMemo(() => { const state = move(); return state === "serving" ? undefined : moveNeed(state, props.after); });
+  const appsOrMoveNeeds = () => { const held = heldNeed(); return held ? [held] : props.apps.flatMap((app) => appNeeds(app, props.after)); };
   const needs = () => {
     const status = systemStatus();
     const all = [
