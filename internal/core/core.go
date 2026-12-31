@@ -56,6 +56,10 @@ func systemctl(args ...string) error { _, err := Run("systemctl", args...); retu
 // UnitProps reads `systemctl show` properties.
 func UnitProps(unit string, props ...string) map[string]string {
 	out, _ := Run("systemctl", "show", unit, "-p", strings.Join(props, ","))
+	return parseProps(out)
+}
+
+func parseProps(out string) map[string]string {
 	m := map[string]string{}
 	for _, l := range strings.Split(out, "\n") {
 		if i := strings.IndexByte(l, '='); i > 0 {
@@ -69,6 +73,24 @@ func UnitProps(unit string, props ...string) map[string]string {
 type AppUser struct {
 	Name, Home string
 	UID, GID   int
+}
+
+// UnitsProps is UnitProps for many units with one systemctl: starting it costs far more than asking about a unit.
+func UnitsProps(units []string, props ...string) map[string]map[string]string {
+	out, _ := Run("systemctl", append([]string{"show", "-p", strings.Join(append([]string{"Names"}, props...), ",")}, units...)...)
+	all := map[string]map[string]string{}
+	for _, block := range strings.Split(out, "\n\n") {
+		found := parseProps(block)
+		for _, name := range strings.Fields(found["Names"]) {
+			all[name] = found
+		}
+	}
+	for _, unit := range units { // systemctl stops at a unit it can't read: the ones after it are asked by themselves
+		if all[unit] == nil {
+			all[unit] = UnitProps(unit, props...)
+		}
+	}
+	return all
 }
 
 func LookupApp(app string) (*AppUser, error) {
