@@ -775,16 +775,6 @@ func (h *Host) startArrived(record appMoveRecord) (refused string, err error) {
 	if err := h.Sync(record.App); err != nil {
 		return "", err
 	}
-	// a sync that was killed part way can have left a unit in place that nothing enabled or started, and the next one
-	// sees nothing to change
-	for _, site := range RunningSites(record.App) {
-		systemctl("enable", UnitName(record.App, site))
-		systemctl("start", UnitName(record.App, site))
-	}
-	for _, job := range CronJobs(record.App) {
-		systemctl("enable", CronUnit(record.App, job)+".timer")
-		systemctl("start", CronUnit(record.App, job)+".timer")
-	}
 	published, _ := publishing.Read(record.App)
 	var notAllowed []string
 	for _, site := range record.Sites {
