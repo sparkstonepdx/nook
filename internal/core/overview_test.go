@@ -56,7 +56,7 @@ func TestOverviewUnitsReachTheirSites(t *testing.T) {
 	apps := []AppInfo{{Name: "fern", Sites: []SiteInfo{
 		{Name: "www", Kind: "web", Running: true}, {Name: "nightly", Kind: "cron"}, {Name: "docs", Kind: "static"},
 	}}}
-	want := []string{"nook-fern.slice", "nook-sync@fern.path", "nook-site-fern--www.service", "nook-cron-fern--nightly.timer", "nook-cron-fern--nightly.service"}
+	want := []string{"nook-fern.slice", "nook-site-fern--www.service", "nook-cron-fern--nightly.timer", "nook-cron-fern--nightly.service"}
 	if got := overviewUnits(apps); !reflect.DeepEqual(got, want) {
 		t.Fatalf("units: %q", got)
 	}
@@ -67,7 +67,7 @@ func TestOverviewUnitsReachTheirSites(t *testing.T) {
 		"nook-cron-fern--nightly.service": {"ActiveState": "inactive", "Result": "exit-code"},
 	})
 	app, web, cron := apps[0], apps[0].Sites[0], apps[0].Sites[1]
-	if app.Memory != "50M" || app.MemoryMax != "256M" || app.CPU != "500ms" || app.Tasks != "7" || app.TasksMax != "256" || app.Watcher != "?" {
+	if app.Memory != "50M" || app.MemoryMax != "256M" || app.CPU != "500ms" || app.Tasks != "7" || app.TasksMax != "256" {
 		t.Fatalf("app: %+v", app)
 	}
 	if web.Active != "failed" || web.Sub != "failed" || web.PID != "0" || web.Restarts != "3" {

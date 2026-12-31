@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/sparkstonepdx/nook/internal/names"
+	"github.com/sparkstonepdx/nook/internal/publishing"
 	"github.com/sparkstonepdx/nook/internal/token"
 )
 
@@ -131,6 +132,7 @@ func apiMain(tok string) {
 	var res struct {
 		Output  string `json:"output"`
 		Problem string `json:"problem"`
+		State   string `json:"state"` // empty from a nook that didn't tell "not yet" from "refused" and "failed"
 		URL     string `json:"url"`
 		Health  string `json:"health"`
 		Healthy *bool  `json:"healthy"`
@@ -139,6 +141,13 @@ func apiMain(tok string) {
 	switch {
 	case code == 200:
 		fmt.Println(res.Output)
+	case code == 409 && publishing.Answer(res.State) == publishing.AnswerWaiting:
+		fmt.Println(res.Output)
+		if res.URL != "" {
+			url = res.URL
+		}
+		sent(site, name, host, url, pr, res.Problem)
+		return
 	case code == 409:
 		fmt.Println(res.Output)
 		if res.Problem == "" { // a nook from before it said why
@@ -154,20 +163,7 @@ func apiMain(tok string) {
 	if res.Healthy != nil && !*res.Healthy {
 		fail("%s is deployed but isn't healthy: %s didn't answer under 400 within 60 s. Its logs are on the dashboard.", host, res.Health)
 	}
-	waitHTTPS(url)
-	appendFile("GITHUB_OUTPUT", "url="+url)
-	appendFile("GITHUB_OUTPUT", "site="+name)
-	note := ""
-	if pr > 0 {
-		note = fmt.Sprintf(" (preview for #%d)", pr)
-		sha := os.Getenv("GITHUB_SHA")
-		if len(sha) > 7 {
-			sha = sha[:7]
-		}
-		comment(site, pr, fmt.Sprintf("Preview: %s\n\n<sub>Updated for %s</sub>", url, sha))
-	}
-	appendFile("GITHUB_STEP_SUMMARY", fmt.Sprintf("Deployed **[%s](%s)**%s", host, url, note))
-	fmt.Println("Live at " + url)
+	live(site, name, host, url, pr)
 }
 
 // previewInfo reads the PR number (0 on a push, or when previews are off) and whether the PR just closed.

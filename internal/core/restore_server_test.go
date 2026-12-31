@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sparkstonepdx/nook/internal/config"
 )
 
 func TestRestoreServer(t *testing.T) {
@@ -14,6 +16,9 @@ func TestRestoreServer(t *testing.T) {
 	}
 	log := fakeRestic(t)
 	root := t.TempDir()
+	unwatched, state := config.UnwatchedDir, config.StateDir
+	config.UnwatchedDir, config.StateDir = t.TempDir(), t.TempDir()
+	t.Cleanup(func() { config.UnwatchedDir, config.StateDir = unwatched, state })
 	bin := resticBin
 	// restore: the server snapshot, or one app's folder with --include
 	os.WriteFile(bin, []byte(`#!/bin/sh

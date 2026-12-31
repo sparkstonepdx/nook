@@ -56,6 +56,12 @@ func ServeHelper() error {
 			log.Print(err)
 		}
 	}()
+	if WatchSites() {
+		go retirePathUnits()
+	}
+	if _, err := FollowUpdates(log.Writer()); err != nil {
+		log.Printf("couldn't follow the Store's updates: %v", err)
+	}
 	go WatchWildcards()
 	go WatchAppTLS()
 	go WatchOwnDNS()
@@ -197,7 +203,7 @@ func Dispatch(req *rpc.Request) rpc.Response {
 	case "deleteApp":
 		return command("nook-admin delete "+p["app"], func(h *Host) error { return h.Delete(p["app"], p["confirm"]) })
 	case "syncApp":
-		return command("nook-admin sync "+p["app"], func(h *Host) error { return h.Sync(p["app"]) })
+		return command("nook-admin sync "+p["app"], func(h *Host) error { return h.CheckNow(p["app"]) })
 	case "syncAll":
 		return command("nook-admin sync --all", func(h *Host) error { return h.SyncAll() })
 	case "reloadCaddy":
@@ -496,7 +502,8 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		}
 		return command("nook-admin store install "+p["id"]+from+" --app "+p["app"]+" --site "+p["site"], func(h *Host) error {
 			h.By = req.By
-			return h.StoreInstall(InstallOpts{Catalog: p["catalog"], ID: p["id"], App: p["app"], Site: p["site"], Policy: p["policy"], Version: p["version"], Env: req.Set})
+			_, err := h.StoreInstall(InstallOpts{Catalog: p["catalog"], ID: p["id"], App: p["app"], Site: p["site"], Policy: p["policy"], Version: p["version"], Env: req.Set})
+			return err
 		})
 	case "catalogAdd":
 		s, err := AddCatalog(p["source"])

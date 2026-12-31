@@ -49,9 +49,12 @@ type Installed struct {
 	Installed string `json:"installed"`
 	Updated   string `json:"updated,omitempty"`
 	Notified  string `json:"notified,omitempty"`  // last version we told you about
-	LastError string `json:"lastError,omitempty"` // last failed (rolled back) update
+	LastError string `json:"lastError,omitempty"` // how the last update went wrong
 	Failed    string `json:"failed,omitempty"`    // version that failed: not retried automatically
 	Major     string `json:"major,omitempty"`     // an apt app's major (17): its identity; apt updates within it
+	Package   string `json:"package,omitempty"`   // this version's file in storeDir; empty in records from before it had a name of its own
+
+	Update *pendingUpdate `json:"update,omitempty"` // an update whose outcome isn't known yet (store_update.go)
 }
 
 func readInstalled() map[string]Installed {
@@ -110,17 +113,18 @@ type InstallOpts struct {
 	Env                            map[string]string
 }
 
-// StoreInstall installs a catalog app as a new nook app.
-func (h *Host) StoreInstall(o InstallOpts) (err error) {
+// StoreInstall installs a catalog app as a new nook app, and says which. It returns once the app is there. The
+// helper checks that it works (store_update.go), and one that doesn't stays installed with a warning.
+func (h *Host) StoreInstall(o InstallOpts) (app string, err error) {
 	if o.Catalog == "" {
 		o.Catalog = OfficialCatalog
 	}
 	a, err := findCatalogApp(o.Catalog, o.ID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if a.NeedsNewerNook {
-		return a.newerNookError()
+		return "", a.newerNookError()
 	}
 	major := ""
 	if len(a.Versions) > 0 { // each major is its own app: postgres-17 beside postgres-16
@@ -129,7 +133,7 @@ func (h *Host) StoreInstall(o InstallOpts) (err error) {
 			major = a.Versions[len(a.Versions)-1]
 		}
 		if !slices.Contains(a.Versions, major) {
-			return fmt.Errorf("%s comes in %s, not %s", a.Name, strings.Join(a.Versions, ", "), major)
+			return "", fmt.Errorf("%s comes in %s, not %s", a.Name, strings.Join(a.Versions, ", "), major)
 		}
 		a = a.withVersion(major)
 		if o.App == "" {
@@ -139,7 +143,7 @@ func (h *Host) StoreInstall(o InstallOpts) (err error) {
 			o.Site = o.App
 		}
 	} else if o.Version != "" {
-		return fmt.Errorf("%s has no versions to pick from", a.Name)
+		return "", fmt.Errorf("%s has no versions to pick from", a.Name)
 	}
 	if o.App == "" {
 		o.App = a.ID
@@ -151,17 +155,17 @@ func (h *Host) StoreInstall(o InstallOpts) (err error) {
 		o.Policy = "minor"
 	}
 	if !policies[o.Policy] {
-		return fmt.Errorf("policy must be off, notify, patch, minor or all")
+		return "", fmt.Errorf("policy must be off, notify, patch, minor or all")
 	}
 	if !names.App(o.App) || !names.Site(o.Site) {
-		return fmt.Errorf("bad app or site name")
+		return "", fmt.Errorf("bad app or site name")
 	}
 	if _, err := LookupApp(o.App); err == nil {
-		return fmt.Errorf("app %s already exists; pick another name", o.App)
+		return "", fmt.Errorf("app %s already exists; pick another name", o.App)
 	}
 	for _, other := range Apps() { // a second copy of an app needs its own site too
 		if slices.Contains(SiteNames(other), o.Site) {
-			return fmt.Errorf("the site %s is app %s's already; pick another, like %s-2", o.Site, other, o.Site)
+			return "", fmt.Errorf("the site %s is app %s's already; pick another, like %s-2", o.Site, other, o.Site)
 		}
 	}
 	env := map[string]string{}
@@ -171,7 +175,7 @@ func (h *Host) StoreInstall(o InstallOpts) (err error) {
 			v = f.Default
 		}
 		if v == "" && f.Required {
-			return fmt.Errorf("%s needs %s (%s)", a.Name, f.Key, f.Desc)
+			return "", fmt.Errorf("%s needs %s (%s)", a.Name, f.Key, f.Desc)
 		}
 		if v != "" {
 			dash := ""
@@ -186,23 +190,28 @@ func (h *Host) StoreInstall(o InstallOpts) (err error) {
 	}
 	h.say("getting %s %s", a.Name, cmp.Or(major, a.Version))
 	j := startJob(o.App, "install", a.Name, "", cmp.Or(major, a.Version))
-	defer func() { j.finish(err) }()
+	handedOver := false // from there the helper finishes the job
+	defer func() {
+		if !handedOver || err != nil {
+			j.finish(err)
+		}
+	}()
 	if a.Apt != nil {
 		j.step(StepDownload)
 		if err := h.aptInstall(a, catalogRepos(o.Catalog), false); err != nil {
-			return err
+			return "", err
 		}
 	}
 	if err := h.serverPackages(a); err != nil {
-		return err
+		return "", err
 	}
 	pkg, done, err := pkgFor(a, j)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer done()
 	if _, err := h.Create(CreateOpts{Name: o.App, Memory: a.Memory, CPU: a.CPU, Tasks: a.Tasks}); err != nil {
-		return err
+		return "", err
 	}
 	// a failed install removes the app it just made, so the same name can be tried again
 	defer func() {
@@ -215,31 +224,30 @@ func (h *Host) StoreInstall(o InstallOpts) (err error) {
 	}()
 	if len(env) > 0 {
 		if err := h.EnvApply(o.App, Scope{"site", o.Site}, env, nil, false); err != nil {
-			return err
+			return "", err
 		}
 	}
 	if len(a.Ports) > 0 { // installing it is the admin's yes to the ports the entry lists
 		if err := h.GrantPorts(o.App, a.Ports, false); err != nil {
-			return err
+			return "", err
 		}
 	}
 	h.say("installing %s as app %s, site %s", a.Name, o.App, o.Site)
 	j.step(StepDeploy)
-	out, err := deployPackage(o.App, o.Site, pkg)
-	h.say("%s", out)
-	if err != nil && !strings.Contains(out, "(cron job)") && !strings.Contains(out, "(service)") && !strings.Contains(out, "(runtime)") {
-		return fmt.Errorf("deploy: %v", err)
+	saved, err := copyPackage(o.App, a.Version, pkg)
+	if err != nil {
+		return "", err
 	}
-	savePackage(o.App, a.Version, pkg)
-	m := readInstalled()
-	now := time.Now().UTC().Format(time.RFC3339)
-	rec := Installed{App: o.App, Catalog: o.Catalog, ID: a.ID, Version: a.Version, Site: o.Site, Policy: o.Policy, Installed: now, Major: major}
+	version, err := placeNewApp(o.App, o.Site, saved)
+	if err != nil {
+		return "", fmt.Errorf("deploy: %v", err)
+	}
+	rec := Installed{App: o.App, Catalog: o.Catalog, ID: a.ID, Version: a.Version, Site: o.Site, Policy: o.Policy, Installed: time.Now().UTC().Format(time.RFC3339), Major: major, Package: saved}
 	if a.Apt != nil {
 		rec.Version = cmp.Or(aptVersion(a), major)
 	}
-	m[o.App] = rec
-	if err := writeInstalled(m); err != nil {
-		return err
+	if err := changeInstalled(func(installed map[string]Installed) error { installed[o.App] = rec; return nil }); err != nil {
+		return "", err
 	}
 	for _, s := range a.Needs {
 		n, _ := parseNeed(s) // checked with the catalog entry
@@ -253,22 +261,25 @@ func (h *Host) StoreInstall(o InstallOpts) (err error) {
 			h.say("%s needs %s: nothing provides it yet; grant it on the Services page", a.Name, s)
 		}
 	}
-	j.step(StepHealth)
-	if err := healthy(o.App, o.Site, a); err != nil {
-		h.say("warning: %v (it's installed; check its logs)", err)
-	} else {
-		h.say("%s %s is up", a.Name, a.Version)
+	if err := beginUpdate(o.App, pendingUpdate{State: updateWaiting, Install: true, To: rec.Version, Package: saved, Version: version, Kind: a.kind(), Health: a.Health}); err != nil {
+		h.say("%s is installed, but nook couldn't check that it works: %v", a.Name, err)
+		return o.App, nil
 	}
-	return nil
+	handedOver = true
+	h.say("%s is installed. nook is checking that it works", a.Name)
+	return o.App, nil
 }
 
-// StoreUpdate moves an installed app to the catalog's version, rolling back if it doesn't come up.
+// StoreUpdate starts moving an installed app to the catalog's version. It returns once the new version's package is
+// ready; the helper takes the update to its end (store_update.go), and goes back if the new version doesn't work.
 // force reinstalls even when the version is the same.
 func (h *Host) StoreUpdate(app string, force bool) (err error) {
-	m := readInstalled()
-	rec, ok := m[app]
+	rec, ok := readInstalled()[app]
 	if !ok {
 		return fmt.Errorf("%s wasn't installed from the store", app)
+	}
+	if rec.Update != nil {
+		return stillUpdating(rec)
 	}
 	a, err := findCatalogApp(rec.Catalog, rec.ID)
 	if err != nil {
@@ -278,16 +289,31 @@ func (h *Host) StoreUpdate(app string, force bool) (err error) {
 		return a.newerNookError()
 	}
 	if a.Apt != nil {
-		return h.aptUpdate(app, rec, a)
-	}
-	if !force && !versionNewer(a.Version, rec.Version) {
+		if rec.Major == "" {
+			return fmt.Errorf("%s has no recorded major version", app)
+		}
+		a = a.withVersion(rec.Major)
+	} else if !force && !versionNewer(a.Version, rec.Version) {
 		h.say("%s is up to date (%s)", app, rec.Version)
+		startJob(app, "update", a.Name, rec.Version, a.Version).finish(nil) // so whoever follows it sees it end
 		return nil
+	}
+	u, err := LookupApp(app)
+	if err != nil {
+		return err
 	}
 	h.say("updating %s: %s → %s", app, rec.Version, a.Version)
 	j := startJob(app, "update", a.Name, rec.Version, a.Version)
-	defer func() { j.finish(err) }()
-	if err := h.serverPackages(a); err != nil {
+	defer func() {
+		if err != nil {
+			j.finish(err)
+		}
+	}()
+	if a.Apt != nil { // apt can't go back a version, so what an apt app can go back to is its own files
+		if err := h.aptInstall(a, catalogRepos(rec.Catalog), true); err != nil {
+			return err
+		}
+	} else if err := h.serverPackages(a); err != nil {
 		return err
 	}
 	pkg, done, err := pkgFor(a, j)
@@ -295,37 +321,18 @@ func (h *Host) StoreUpdate(app string, force bool) (err error) {
 		return err
 	}
 	defer done()
+	pending := pendingUpdate{State: updatePlacing, Apt: a.Apt != nil, To: cmp.Or(aptVersion(a), a.Version), Kind: a.kind(), Health: a.Health}
+	if pending.Previous, err = previousPackage(u, rec, pending.Apt); err != nil {
+		return fmt.Errorf("couldn't keep a copy of %s to go back to: %v", rec.Version, err)
+	}
+	if pending.Package, err = copyPackage(app, pending.To, pkg); err != nil {
+		return err
+	}
 	j.step(StepDeploy)
-	out, derr := deployPackage(app, rec.Site, pkg)
-	h.say("%s", out)
-	herr := derr
-	if herr == nil {
-		j.step(StepHealth)
-		herr = healthy(app, rec.Site, a)
+	if err := beginUpdate(app, pending); err != nil {
+		os.Remove(filepath.Join(storeDir(app), pending.Package))
+		return err
 	}
-	if herr != nil {
-		h.say("%s %s didn't come up (%v); rolling back to %s", app, a.Version, herr, rec.Version)
-		j.step(StepRollback)
-		old, lerr := loadPackage(app, rec.Version)
-		if lerr != nil {
-			return fmt.Errorf("update failed (%v) and there's no saved %s to roll back to: %v", herr, rec.Version, lerr)
-		}
-		if out, err := deployPackage(app, rec.Site, old); err != nil {
-			return fmt.Errorf("update failed (%v) and the rollback failed too: %s %v", herr, out, err)
-		}
-		rec.LastError, rec.Failed = fmt.Sprintf("%s: %v (rolled back)", a.Version, herr), a.Version
-		m[app] = rec
-		writeInstalled(m)
-		update.Notify("nook: "+app+" update rolled back", fmt.Sprintf("%s %s didn't come up (%v); it's back on %s.", app, a.Version, herr, rec.Version))
-		return fmt.Errorf("%s %s didn't come up; rolled back to %s", app, a.Version, rec.Version)
-	}
-	prev := rec.Version
-	savePackage(app, a.Version, pkg)
-	prunePackages(app, a.Version, prev)
-	rec.Version, rec.Updated, rec.LastError, rec.Failed = a.Version, time.Now().UTC().Format(time.RFC3339), "", ""
-	m[app] = rec
-	writeInstalled(m)
-	h.say("%s is on %s", app, a.Version)
 	return nil
 }
 
@@ -334,23 +341,21 @@ func StoreSetPolicy(app, policy string) error {
 	if !policies[policy] {
 		return fmt.Errorf("policy must be off, notify, patch, minor or all")
 	}
-	m := readInstalled()
-	rec, ok := m[app]
-	if !ok {
-		return fmt.Errorf("%s wasn't installed from the store", app)
-	}
-	rec.Policy = policy
-	m[app] = rec
-	return writeInstalled(m)
+	return changeInstalled(func(installed map[string]Installed) error {
+		rec, ok := installed[app]
+		if !ok {
+			return fmt.Errorf("%s wasn't installed from the store", app)
+		}
+		rec.Policy = policy
+		installed[app] = rec
+		return nil
+	})
 }
 
 // storeForget drops a deleted app's record and packages.
 func storeForget(app string) {
-	m := readInstalled()
-	if _, ok := m[app]; ok {
-		delete(m, app)
-		writeInstalled(m)
-	}
+	changeInstalled(func(installed map[string]Installed) error { delete(installed, app); return nil })
+	os.Remove(jobPath(app))
 	os.RemoveAll(storeDir(app))
 }
 
@@ -364,6 +369,9 @@ func (h *Host) StoreCheck() error {
 		}
 	}
 	for app, rec := range readInstalled() {
+		if rec.Update != nil { // the helper is still on the last one
+			continue
+		}
 		a, err := findCatalogApp(rec.Catalog, rec.ID)
 		if err == nil && a.Apt != nil { // apt's updates within the major, if the policy takes updates at all
 			if rec.Policy != "off" && rec.Policy != "notify" {
@@ -387,15 +395,16 @@ func (h *Host) StoreCheck() error {
 		}
 		msg := fmt.Sprintf("%s %s is available (installed: %s). Update it on the dashboard's Store page.", a.Name, a.Version, rec.Version)
 		if rec.Failed == a.Version {
-			msg = fmt.Sprintf("%s %s failed its health check and was rolled back to %s; it won't be retried automatically. %s", a.Name, a.Version, rec.Version, rec.LastError)
+			msg = fmt.Sprintf("%s %s didn't work, so nook won't try it again by itself. %s", a.Name, a.Version, rec.LastError)
 		}
 		update.Notify("nook: update for "+app, msg)
-		m := readInstalled() // fresh: StoreUpdate may have written in the meantime
-		if r, ok := m[app]; ok {
-			r.Notified = a.Version
-			m[app] = r
-			writeInstalled(m)
-		}
+		changeInstalled(func(installed map[string]Installed) error {
+			if rec, ok := installed[app]; ok {
+				rec.Notified = a.Version
+				installed[app] = rec
+			}
+			return nil
+		})
 	}
 	if len(errs) > 0 {
 		return errors.New(strings.Join(errs, "; "))
@@ -549,46 +558,4 @@ func StoreOverview(refresh bool) StoreView {
 	}
 	sort.Slice(v.Installed, func(i, j int) bool { return v.Installed[i].App < v.Installed[j].App })
 	return v
-}
-
-// aptUpdate takes apt's updates within an apt app's major, refreshes its files (run, scripts) from the catalog, and
-// restarts it. apt can't reliably go back a version, so a failed health check is reported, not rolled back.
-func (h *Host) aptUpdate(app string, rec Installed, a CatalogApp) error {
-	if rec.Major == "" {
-		return fmt.Errorf("%s has no recorded major version", app)
-	}
-	a = a.withVersion(rec.Major)
-	if err := h.aptInstall(a, catalogRepos(rec.Catalog), true); err != nil {
-		return err
-	}
-	pkg, done, err := pkgFor(a, &job{})
-	if err != nil {
-		return err
-	}
-	defer done()
-	out, err := deployPackage(app, rec.Site, pkg)
-	h.say("%s", out)
-	if err != nil && !strings.Contains(out, "(service)") && !strings.Contains(out, "(cron job)") && !strings.Contains(out, "(runtime)") {
-		return fmt.Errorf("deploy: %v", err)
-	}
-	h.restartSites(app, RunningSites(app))
-	v := cmp.Or(aptVersion(a), rec.Version)
-	herr := healthy(app, rec.Site, a)
-	m := readInstalled()
-	r := m[app]
-	if v != r.Version {
-		r.Updated = time.Now().UTC().Format(time.RFC3339)
-	}
-	r.Version, r.LastError = v, ""
-	if herr != nil {
-		r.LastError = fmt.Sprintf("%s: %v (apt can't roll back; check its logs)", v, herr)
-		update.Notify("nook: "+app+" isn't healthy after its update", r.LastError)
-	}
-	m[app] = r
-	writeInstalled(m)
-	if herr != nil {
-		return fmt.Errorf("%s %s didn't come up: %v", app, v, herr)
-	}
-	h.say("%s is on %s", app, v)
-	return nil
 }

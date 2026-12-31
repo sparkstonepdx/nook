@@ -4,6 +4,7 @@ package core
 // O_NOFOLLOW, so an app can't swap a folder for a link to somewhere it shouldn't reach while nook reads it.
 
 import (
+	"io"
 	"os"
 	"sort"
 	"syscall"
@@ -61,6 +62,7 @@ func (d *dirFD) lstatIn(name, child string) (*syscall.Stat_t, error) {
 func (d *dirFD) names() []string {
 	f := os.NewFile(uintptr(dupFD(d.fd)), "dir")
 	defer f.Close()
+	f.Seek(0, io.SeekStart) // the copy shares its place with d.fd, which an earlier call left at the end
 	list, _ := f.Readdirnames(-1)
 	sort.Strings(list)
 	return list

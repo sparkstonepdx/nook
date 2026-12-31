@@ -17,14 +17,18 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sparkstonepdx/nook/internal/caddyfile"
 	"github.com/sparkstonepdx/nook/internal/config"
 	"github.com/sparkstonepdx/nook/internal/gate"
 	"github.com/sparkstonepdx/nook/internal/names"
+	"github.com/sparkstonepdx/nook/internal/publishing"
 	"github.com/sparkstonepdx/nook/internal/tarx"
 )
 
 var version = "dev"
+
+// deployWait is how long a deploy stays to say how it went. It goes live by itself after that too.
+// (A var for tests.)
+var deployWait = 30 * time.Second
 
 const usage = `nook: deploy and manage this app's sites.
 
@@ -92,6 +96,21 @@ func main() {
 		if err := unpack(os.Args[2], os.Stdin, max); err != nil {
 			die("%v", err)
 		}
+	case "internal-stage": // run by nook-admin as this app's user: a store package (tar.gz on stdin), ready to swap in; prints its version
+		if len(os.Args) != 4 || !names.Site(os.Args[2]) {
+			os.Exit(2)
+		}
+		max, _ := strconv.ParseInt(os.Args[3], 10, 64)
+		version, err := stageUpdate(os.Args[2], os.Stdin, max)
+		if err != nil {
+			die("%v", err)
+		}
+		fmt.Println(version)
+	case "internal-swap": // run by nook-admin as this app's user: the staged VERSION in place of BEFORE ("" for none)
+		if len(os.Args) != 5 || !names.Site(os.Args[2]) {
+			os.Exit(2)
+		}
+		os.Exit(swapUpdate(os.Args[2], os.Args[3], os.Args[4]))
 	case "internal-read-manifest": // run by nook-admin as this app's user: sites/SITE/nook.json
 		if len(os.Args) != 3 || !names.Site(os.Args[2]) {
 			os.Exit(2)
@@ -177,6 +196,7 @@ func site(args []string) int {
 			die("%s isn't a folder", src)
 		}
 		next, old := filepath.Join(sites, ".new-"+s), filepath.Join(sites, ".old-"+s)
+		unlock := lockSites(sites)
 		os.RemoveAll(next)
 		os.RemoveAll(old)
 		if move {
@@ -195,6 +215,7 @@ func site(args []string) int {
 			die("%v", err)
 		}
 		os.RemoveAll(old)
+		unlock()
 		kind := "static"
 		var man struct {
 			Kind string `json:"kind"`
@@ -216,22 +237,13 @@ func site(args []string) int {
 				}
 			}
 		}
-		if kind == "cron job" || kind == "service" || kind == "runtime" { // no hostname to wait for; sync picks it up from sites/
+		status := publishing.Await(appName(), dst, deployWait)
+		if status.State.Answer() == publishing.AnswerLive {
 			fmt.Printf("deployed %s (%s)\n", s, kind)
-			return 0
+		} else {
+			fmt.Printf("deployed %s (%s), but %s: %s\n", s, kind, map[bool]string{true: "it isn't live yet", false: "it isn't live"}[status.State.Answer() == publishing.AnswerWaiting], status.Reason())
 		}
-		var ino uint64
-		if fi, err := os.Stat(dst); err == nil {
-			if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-				ino = st.Ino
-			}
-		}
-		if waitLive(s, ino) {
-			fmt.Printf("deployed %s (%s)\n", s, kind)
-			return 0
-		}
-		fmt.Printf("deployed %s (%s), but it isn't live yet\n", s, kind)
-		return 2
+		return status.State.Answer().ExitCode()
 	case "rm":
 		if len(args) != 2 {
 			die("usage: nook site rm SITE")
@@ -294,20 +306,6 @@ func site(args []string) int {
 		return 2
 	}
 	return 0
-}
-
-// waitLive waits until the sites/ watcher has published this exact deploy: the app's Caddy file records
-// each site folder's inode, which changes with every atomic swap.
-func waitLive(s string, ino uint64) bool {
-	file := filepath.Join(config.CaddyAppsDir, appName()+".caddy")
-	want := strconv.FormatUint(ino, 10)
-	for i := 0; i < 30; i++ {
-		if b, err := os.ReadFile(file); err == nil && caddyfile.Version(string(b), s) == want {
-			return true
-		}
-		time.Sleep(time.Second)
-	}
-	return false
 }
 
 // sshGate is every app user's SSH session (sshd ForceCommand): rsync uploads into builds/ and `nook site`.

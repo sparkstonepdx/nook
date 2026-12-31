@@ -1,15 +1,16 @@
 package core
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/sparkstonepdx/nook/internal/caddyfile"
 	"github.com/sparkstonepdx/nook/internal/config"
@@ -17,6 +18,7 @@ import (
 	"github.com/sparkstonepdx/nook/internal/grants"
 	"github.com/sparkstonepdx/nook/internal/names"
 	"github.com/sparkstonepdx/nook/internal/precompress"
+	"github.com/sparkstonepdx/nook/internal/publishing"
 	"github.com/sparkstonepdx/nook/internal/redirects"
 	"github.com/sparkstonepdx/nook/internal/tarx"
 )
@@ -28,13 +30,7 @@ func (h *Host) SyncAll() error {
 		return err
 	}
 	defer unlock()
-	var firstErr error
-	for _, a := range Apps() {
-		if err := h.syncLocked(a); err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	return firstErr
+	return h.publish(Apps())
 }
 
 // Sync regenerates one app's routes and services.
@@ -44,7 +40,59 @@ func (h *Host) Sync(app string) error {
 		return err
 	}
 	defer unlock()
-	return h.syncLocked(app)
+	return h.publish([]string{app})
+}
+
+// publish writes each app's config, has Caddy load it all at once, and says how that went. An address one of them
+// stops using goes to the app that was refused it. Needs the lock.
+func (h *Host) publish(apps []string) error {
+	h.noticeCaddyRestart()
+	var firstErr error
+	note := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	var written []string
+	namesChanged := false
+	for i := 0; i < len(apps); i++ {
+		change, err := h.writeApp(apps[i])
+		note(err)
+		if err == nil && !slices.Contains(written, apps[i]) {
+			written = append(written, apps[i])
+		}
+		namesChanged = namesChanged || change.config
+		for _, waiting := range refusedOver(change.freed) {
+			if !slices.Contains(apps[i+1:], waiting) {
+				apps = append(apps, waiting)
+			}
+		}
+	}
+	refreshNested() // a host two levels under a wildcard domain gets a wildcard for its parent
+	note(h.loadCaddy())
+	if namesChanged {
+		KickOwnDNS() // a new name may need its record
+	}
+	for _, app := range written {
+		h.sayServed(app)
+	}
+	return firstErr
+}
+
+func (h *Host) sayServed(app string) {
+	record, _ := publishing.Read(app)
+	hosts, redirects := caddyfile.Hosts(appConfig(app))
+	if len(hosts) == 0 {
+		h.say("%s: no sites", app)
+	}
+	for _, host := range hosts {
+		if slices.Contains(record.Serving, host) {
+			h.say("%s: live https://%s", app, host)
+		}
+	}
+	for _, redirect := range redirects {
+		h.say("%s: redirect https://%s", app, redirect)
+	}
 }
 
 func otherCaddyFiles(app string) map[string]string {
@@ -74,11 +122,52 @@ func claimedByOther(others map[string]string, host string) string {
 	return ""
 }
 
-func (h *Host) syncLocked(app string) error {
+// startSync notes which version of each site this sync is about, before any slow work, and returns the versions.
+func startSync(record publishing.Record, sites *dirFD) map[string]string {
+	versions := map[string]string{}
+	if sites != nil {
+		versions = siteVersions(sites)
+	}
+	for site := range record.Sites {
+		if versions[site] == "" {
+			delete(record.Sites, site)
+		}
+	}
+	for site, version := range versions {
+		record.Move(site, publishing.Event{Name: publishing.SyncStarted, Version: version})
+	}
+	return versions
+}
+
+// siteVersions is the version of every folder in sites/ that nook publishes.
+func siteVersions(sites *dirFD) map[string]string {
+	versions := map[string]string{}
+	for _, name := range sites.names() {
+		if st, err := sites.lstat(name); err != nil || !isDir(st) || !names.Site(name) {
+			continue
+		}
+		if version, err := publishing.FolderVersion(sites.fd, name); err == nil {
+			versions[name] = version
+		}
+	}
+	return versions
+}
+
+const restartMark = ".restart-" // sites/.restart-SITE asks for a restart; sync removes it
+
+// appChange is what writing an app's config changed for others: its config at all, and addresses it stopped using.
+type appChange struct {
+	config bool
+	freed  []string
+}
+
+// writeApp brings one app's files, services and Caddy config in step with its sites/ folder, up to Caddy's own
+// check. publish has Caddy load it.
+func (h *Host) writeApp(app string) (appChange, error) {
 	u, err := LookupApp(app)
 	if err != nil {
 		h.say("%s: %v", app, err)
-		return err
+		return appChange{}, err
 	}
 	h.S = config.Load()
 	dash := config.LoadDashboard()
@@ -96,8 +185,6 @@ func (h *Host) syncLocked(app string) error {
 	os.Chown(logDir, 0, u.GID)
 	os.Chmod(logDir, 0o750)
 
-	envChanged := h.importUserEnv(u)
-
 	sitesPath := filepath.Join(u.Home, "sites")
 	sites, err := openDirNoFollow(sitesPath)
 	if err != nil {
@@ -108,19 +195,52 @@ func (h *Host) syncLocked(app string) error {
 		defer sites.close()
 	}
 
+	record, _ := publishing.Read(app)
+	lastOneDied := record.Unfinished != nil
+	reload := len(record.Unfinished) > 0
+	record.Begin()
+	versions := startSync(record, sites)
+	saveRecord := func() {
+		if err := publishing.Write(app, u.GID, record); err != nil {
+			h.say("%s: couldn't note how far publishing is: %v", app, err)
+		}
+	}
+	saveRecord()
+	need := func(work publishing.UnitWork, units ...string) {
+		if record.Need(work, units...) {
+			saveRecord()
+		}
+	}
+	var notStopped error
+	stopUnit := func(site string) {
+		need(publishing.Removed, UnitName(app, site))
+		notStopped = errors.Join(notStopped, h.stopUnit(app, site))
+	}
+	stopCron := func(site string) {
+		need(publishing.Removed, cronTimer(app, site), cronService(app, site))
+		notStopped = errors.Join(notStopped, h.stopCron(app, site))
+	}
+	h.importUserEnv(u, func() { need(publishing.Restart, runningUnits(app)...) })
+	leaveAsIs := map[string]bool{} // units of sites that failed
+	siteFailed := func(site string, err error) {
+		for _, unit := range []string{UnitName(app, site), cronTimer(app, site), cronService(app, site)} {
+			leaveAsIs[unit] = true
+		}
+		h.say("%s: %s: %v", app, site, err)
+		record.Move(site, publishing.Event{Name: publishing.StepFailed, Why: err.Error()})
+	}
+	var withoutAddress []string // cron jobs, services and runtimes: live once their units are in place
+
 	others := otherCaddyFiles(app)
 	var published []caddyfile.Site
 	hosts := map[string]bool{}
 	seen, cronSeen, runtimeSeen := map[string]bool{}, map[string]bool{}, map[string]bool{}
-	var runtimesChanged []string
+	boundTo := map[string]*boundApp{}      // apps bound to a runtime that changed
 	publicTaken := map[PublicPort]string{} // public port -> the site listening on it
 	publicMissing := map[PublicPort]bool{} // asked for and not granted
 	svc := appServices{Needs: map[string][]string{}, Provides: map[string]map[string]ProvideSpec{}}
 	tokenSpecs := map[string]TokenSpec{} // sites whose tokens nook makes
 	svcKeep := false                     // a manifest couldn't be read: keep the last record rather than forget its services
-	var cronChanged, cronRunNow []string
-	reload := false
-	var restartUnits []string
 
 	var entries []string
 	if sites != nil {
@@ -128,8 +248,8 @@ func (h *Host) syncLocked(app string) error {
 	}
 	restartMarks := map[string]bool{}
 	for _, name := range entries {
-		if strings.HasPrefix(name, ".restart-") {
-			restartMarks[strings.TrimPrefix(name, ".restart-")] = true
+		if strings.HasPrefix(name, restartMark) {
+			restartMarks[strings.TrimPrefix(name, restartMark)] = true
 		}
 	}
 	for _, s := range entries {
@@ -150,6 +270,14 @@ func (h *Host) syncLocked(app string) error {
 			h.say("%s: '%s' is not a valid subdomain or hostname, skipped", app, s)
 			continue
 		}
+		if versions[s] == "" { // it arrived since this sync started
+			version, err := publishing.FolderVersion(sites.fd, s)
+			if err != nil {
+				continue
+			}
+			versions[s] = version
+			record.Move(s, publishing.Event{Name: publishing.SyncStarted, Version: version})
+		}
 		run, rerr := sites.lstatIn(s, "run")
 		runs := rerr == nil && isFile(run) && run.Mode&0o111 != 0
 		kind := "static"
@@ -159,12 +287,23 @@ func (h *Host) syncLocked(app string) error {
 		if !runs {
 			staticMan, staticErr = u.readManifest(s)
 			if m, err := staticMan, staticErr; err == nil && m.Kind == "runtime" {
-				changed, err := h.publishRuntime(u, s, st, m)
-				if err != nil {
-					h.say("%s: %s: %v", app, s, err)
-				} else if changed {
-					runtimesChanged = append(runtimesChanged, s)
+				restartBoundApps := func() {
+					for _, b := range readBindings() {
+						switch {
+						case b.Provider != "app:"+app+"/"+s || boundTo[b.App] != nil:
+						case b.App == app:
+							need(publishing.Restart, runningUnits(app)...)
+						default:
+							if bound := h.needRestart(b.App); bound != nil {
+								boundTo[b.App] = bound
+							}
+						}
+					}
 				}
+				if err := h.publishRuntime(u, s, st, versions[s], m, restartBoundApps); err != nil {
+					siteFailed(s, err)
+				}
+				withoutAddress = append(withoutAddress, s)
 				seen[s], runtimeSeen[s] = true, true
 				if len(m.Provides) > 0 {
 					svc.Provides[s] = m.Provides
@@ -176,7 +315,7 @@ func (h *Host) syncLocked(app string) error {
 		if runs {
 			m, err := u.readManifest(s)
 			if err != nil {
-				h.say("%s: %s: %v; left as it was", app, s, err)
+				siteFailed(s, fmt.Errorf("%w; left as it was", err))
 				seen[s], cronSeen[s] = true, true // keep whatever runs now
 				svcKeep = true
 				continue
@@ -189,58 +328,69 @@ func (h *Host) syncLocked(app string) error {
 				svc.Provides[s] = m.Provides
 			}
 		}
-		if kind != "cron" && fileExists(filepath.Join("/etc/systemd/system", CronUnit(app, s)+".timer")) {
-			h.stopCron(app, s)
-			reload = true
+		if kind != "cron" && fileExists(filepath.Join(config.UnitsDir, CronUnit(app, s)+".timer")) {
+			stopCron(s)
+		}
+		restart := func() { need(publishing.Restart, UnitName(app, s)) }
+		startCurrent := func(unitChanged bool) {
+			idFile := filepath.Join(config.StateDir, app+"--"+s+".id")
+			started, _ := os.ReadFile(idFile)
+			halfRemoved := record.Unfinished[UnitName(app, s)] == publishing.Removed
+			if unitChanged || !publishing.SameVersion(string(started), versions[s]) || restartMarks[s] || halfRemoved {
+				restart()
+				os.WriteFile(idFile, []byte(versions[s]), 0o600)
+			}
 		}
 		switch kind {
 		case "cron":
-			if _, err := os.Stat(filepath.Join("/etc/systemd/system", UnitName(app, s))); err == nil {
-				h.stopUnit(app, s)
+			if hasUnit(app, s) {
+				stopUnit(s)
 			}
-			changed, err := h.writeCron(u, s, man)
+			schedule := func() { need(publishing.Restart, cronTimer(app, s)) }
+			if record.Unfinished[cronTimer(app, s)] == publishing.Removed { // half removed
+				schedule()
+			}
+			changed, err := h.writeCron(u, s, man, schedule)
+			reload = reload || changed
 			if err != nil {
-				h.say("%s: %s: %v", app, s, err)
+				siteFailed(s, err)
 				continue
 			}
 			seen[s], cronSeen[s] = true, true
-			if changed {
-				cronChanged = append(cronChanged, s)
-			}
 			if restartMarks[s] {
-				cronRunNow = append(cronRunNow, s)
+				need(publishing.Run, cronService(app, s))
 			}
+			withoutAddress = append(withoutAddress, s)
 			h.say("%s: cron %s (%s)", app, s, man.calendar)
 			continue
 		case "service":
 			port, err := h.allocPort(app, s)
 			if err != nil {
-				h.say("%s: %s: %v", app, s, err)
+				siteFailed(s, err)
 				continue
 			}
 			if man.TLS {
 				h.say("%s: %s: \"tls\" needs a hostname; a service has none, so it gets no certificate of its own", app, s)
 			}
-			changed, err := h.writeUnit(u, s, "", port, man.Health, man.Listen == "any", man.strict(), h.openPorts(app, s, man.Ports, publicTaken, publicMissing), tlsLines("", portHostsFor(gl, app, man)))
+			changed, err := h.writeUnit(u, s, "", port, man.Health, man.Listen == "any", man.strict(), h.openPorts(app, s, man.Ports, publicTaken, publicMissing), tlsLines("", portHostsFor(gl, app, man)), restart)
 			if err != nil {
-				h.say("%s: %s: %v", app, s, err)
+				siteFailed(s, err)
 				continue
 			}
 			seen[s] = true
 			reload = reload || changed
-			idFile := filepath.Join(config.StateDir, app+"--"+s+".id")
-			id := strconv.FormatUint(st.Ino, 10)
-			old, _ := os.ReadFile(idFile)
-			if changed || string(old) != id || restartMarks[s] || envChanged {
-				restartUnits = append(restartUnits, UnitName(app, s))
-				os.WriteFile(idFile, []byte(id), 0o600)
-			}
+			startCurrent(changed)
+			withoutAddress = append(withoutAddress, s)
 			h.say("%s: service %s on port %d (no hostname)", app, s, port)
 			continue
 		}
 		host := names.HostOf(s, h.S.BaseDomain)
+		status := record.Sites[s]
+		status.Host = host
+		record.Sites[s] = status
 		if why := h.refuse(app, host, dash.Host, gl, others); why != "" {
 			h.say("%s: %s, skipped", app, why)
+			record.Move(s, publishing.Event{Name: publishing.AddressRefused, Why: why})
 			continue
 		}
 		// a real site beats another app's automatic redirect
@@ -255,22 +405,16 @@ func (h *Host) syncLocked(app string) error {
 		if runs {
 			port, err := h.allocPort(app, s)
 			if err != nil {
-				h.say("%s: %s: %v", app, s, err)
+				siteFailed(s, err)
 				continue
 			}
-			changed, err := h.writeUnit(u, s, host, port, man.Health, man.Listen == "any", man.strict(), h.openPorts(app, s, man.Ports, publicTaken, publicMissing), tlsLines(map[bool]string{true: host}[man.TLS], portHostsFor(gl, app, man)))
+			changed, err := h.writeUnit(u, s, host, port, man.Health, man.Listen == "any", man.strict(), h.openPorts(app, s, man.Ports, publicTaken, publicMissing), tlsLines(map[bool]string{true: host}[man.TLS], portHostsFor(gl, app, man)), restart)
 			if err != nil {
-				h.say("%s: %s: %v", app, s, err)
+				siteFailed(s, err)
 				continue
 			}
 			reload = reload || changed
-			idFile := filepath.Join(config.StateDir, app+"--"+s+".id")
-			id := strconv.FormatUint(st.Ino, 10)
-			old, _ := os.ReadFile(idFile)
-			if changed || string(old) != id || restartMarks[s] || envChanged {
-				restartUnits = append(restartUnits, UnitName(app, s))
-				os.WriteFile(idFile, []byte(id), 0o600)
-			}
+			startCurrent(changed)
 			// "nook-login" asks for the login switch whatever it's set to; with no dashboard address to log in at
 			// it stays token-only, so the site is never open by accident
 			siteLogin := login
@@ -281,11 +425,10 @@ func (h *Host) syncLocked(app string) error {
 			if man.Tokens != nil {
 				tokenSpecs[s], tokenIssuer = *man.Tokens, app+"/"+s
 			}
-			published = append(published, caddyfile.Site{Host: host, Port: port, Folder: s, Version: id, GRPC: man.GRPC, TokenAuth: man.Auth != "", Open: man.Open, OwnTokens: man.OwnTokens && man.Auth != "", TokenIssuer: tokenIssuer, Login: siteLogin, Dashboard: dash.Host})
+			published = append(published, caddyfile.Site{Host: host, Port: port, Folder: s, Version: versions[s], GRPC: man.GRPC, TokenAuth: man.Auth != "", Open: man.Open, OwnTokens: man.OwnTokens && man.Auth != "", TokenIssuer: tokenIssuer, Login: siteLogin, Dashboard: dash.Host})
 		} else {
-			if _, err := os.Stat(filepath.Join("/etc/systemd/system", UnitName(app, s))); err == nil {
-				h.stopUnit(app, s)
-				reload = true
+			if hasUnit(app, s) {
+				stopUnit(s)
 			}
 			root := filepath.Join(config.WWWDir, app, s)
 			// static sites read nook.json for cors and services; a bad file publishes the site without them
@@ -299,8 +442,8 @@ func (h *Host) syncLocked(app string) error {
 				svc.Needs[s] = m.Needs
 			}
 			pubs := sitePublishers(app, m.Needs)
-			if err := h.snapshot(u, s, st, pubs); err != nil {
-				h.say("%s: %s: %v", app, s, err)
+			if err := h.snapshot(u, s, st, versions[s], pubs); err != nil {
+				siteFailed(s, err)
 				if _, e := os.Stat(root); e != nil {
 					continue
 				}
@@ -310,12 +453,12 @@ func (h *Host) syncLocked(app string) error {
 				h.say("%s: %s: %s", app, s, note)
 			}
 			rules := readRules(root, func(why string) { h.say("%s: %s: _redirects %s, skipped", app, s, why) })
-			published = append(published, caddyfile.Site{Host: host, Root: root, Folder: s, Version: strconv.FormatUint(st.Ino, 10), CORS: m.CORS, Rules: rules, Login: login, Dashboard: dash.Host, PostTo: postTo, App: app})
+			published = append(published, caddyfile.Site{Host: host, Root: root, Folder: s, Version: versions[s], CORS: m.CORS, Rules: rules, Login: login, Dashboard: dash.Host, PostTo: postTo, App: app})
 		}
 	}
 	if sites != nil {
 		for s := range restartMarks {
-			sites.unlink(".restart-" + s)
+			sites.unlink(restartMark + s)
 		}
 	}
 
@@ -333,11 +476,11 @@ func (h *Host) syncLocked(app string) error {
 	// running sites whose folder is gone
 	for _, s := range RunningSites(app) {
 		if !seen[s] || runtimeSeen[s] {
-			h.stopUnit(app, s)
-			reload = true
+			stopUnit(s)
 		}
 	}
-	if !svcKeep && recordServices(app, svc) {
+	offerChanged := !svcKeep && recordServices(app, svc)
+	if offerChanged || lastOneDied {
 		// a provider's offer changed: refresh what its consumers see
 		for _, bd := range readBindings() {
 			if pa, _ := splitAppProvider(bd.Provider); pa == app {
@@ -354,19 +497,10 @@ func (h *Host) syncLocked(app string) error {
 		recordAsked(app, publicMissing)
 		recordTokenSpecs(app, tokenSpecs)
 	}
-	// apps bound to a runtime that changed restart onto the new files
-	for _, s := range runtimesChanged {
-		for _, b := range readBindings() {
-			if b.Provider == "app:"+app+"/"+s {
-				h.restartSites(b.App, RunningSites(b.App))
-			}
-		}
-	}
 	// cron jobs whose folder is gone
 	for _, s := range CronJobs(app) {
 		if !cronSeen[s] {
-			h.stopCron(app, s)
-			reload = true
+			stopCron(s)
 		}
 	}
 	// static copies whose site is gone or now runs
@@ -378,19 +512,25 @@ func (h *Host) syncLocked(app string) error {
 			}
 		}
 	}
-	if reload || len(cronChanged) > 0 {
-		systemctl("daemon-reload")
+	err = notStopped
+	if err == nil {
+		err = workOnUnits(app, &record, reload, leaveAsIs, saveRecord)
 	}
-	for _, s := range cronChanged {
-		systemctl("enable", CronUnit(app, s)+".timer")
-		systemctl("restart", CronUnit(app, s)+".timer")
+	if err == nil {
+		err = h.restartBound(boundTo)
 	}
-	for _, s := range cronRunNow {
-		systemctl("start", "--no-block", CronUnit(app, s)+".service")
+	if err != nil {
+		h.say("%s: %v", app, err)
+		record.MoveAll(publishing.Event{Name: publishing.SyncEnded, Why: syncStopped})
+		saveRecord()
+		return appChange{}, err
 	}
-	for _, unit := range restartUnits {
-		systemctl("enable", unit)
-		systemctl("restart", unit)
+	for _, s := range withoutAddress {
+		wasLive := record.Sites[s].State == publishing.Live
+		record.Move(s, publishing.Event{Name: publishing.SetUp})
+		if !wasLive {
+			h.replaceLegacyPreview(u, s)
+		}
 	}
 
 	// hostnames for its own ports: Caddy keeps their certificates for them (apptls.go)
@@ -411,8 +551,14 @@ func (h *Host) syncLocked(app string) error {
 	text := caddyfile.Render(sitesPath, published, redirects, OwnCert())
 	old, oldErr := os.ReadFile(out)
 	os.MkdirAll(config.CaddyAppsDir, 0o755)
+	rejected := func(why string) {
+		record.MoveAll(publishing.Event{Name: publishing.ConfigRejected, Why: why})
+		record.End()
+		saveRecord()
+	}
 	if err := config.WriteAtomic(out, []byte(text), 0o644); err != nil {
-		return err
+		rejected("nook couldn't write the web server's settings: " + err.Error())
+		return appChange{}, err
 	}
 	if msg, err := caddyValidate(); err != nil {
 		if oldErr == nil {
@@ -421,40 +567,13 @@ func (h *Host) syncLocked(app string) error {
 			os.Remove(out)
 		}
 		h.say("%s: generated Caddy config failed to validate; kept the previous one\n%s", app, lastLines(msg, 5))
-		return fmt.Errorf("caddy validate failed")
+		rejected("the web server didn't accept the new settings, so nook kept the ones before them. The app's deploy history on the dashboard says why")
+		return appChange{}, fmt.Errorf("caddy validate failed")
 	}
-	// a reload drops every live websocket on Caddy before 2.7 (and starts their close timer after), so only when
-	// Caddy's config really changed: a redeploy changes just the "# site" lines
-	if oldErr != nil || !caddyfile.SameConfig(string(old), text) {
-		h.reloadCaddy(app)
-		KickOwnDNS() // a new name may need its record
-	}
-	refreshNested() // a host two levels under a wildcard domain gets a wildcard for its parent
-	live, red := caddyfile.Hosts(text)
-	if len(live) == 0 {
-		h.say("%s: no sites", app)
-	}
-	for _, l := range live {
-		h.say("%s: live https://%s", app, l)
-	}
-	for _, r := range red {
-		h.say("%s: redirect https://%s", app, r)
-	}
-	return nil
-}
-
-// slowReload is when a reload is worth a line in the deploy history: every other change waits for it.
-const slowReload = 5 * time.Second
-
-func (h *Host) reloadCaddy(app string) {
-	started := time.Now()
-	out, err := Run("systemctl", "reload", "caddy")
-	took := time.Since(started)
-	if err != nil {
-		h.say("%s: the web server didn't load the change after %s: %s", app, took.Round(time.Second), lastLines(out, 3))
-	} else if took > slowReload {
-		h.say("%s: the web server took %s to load the change", app, took.Round(time.Second))
-	}
+	record.MoveAll(publishing.Event{Name: publishing.ConfigAccepted})
+	record.End()
+	saveRecord()
+	return appChange{config: oldErr != nil || !caddyfile.SameConfig(string(old), text), freed: hostsGone(string(old), text)}, nil
 }
 
 func (h *Host) refuse(app, host, dashHost string, gl grants.List, others map[string]string) string {
@@ -476,25 +595,25 @@ func (h *Host) refuse(app, host, dashHost string, gl grants.List, others map[str
 }
 
 // importUserEnv copies the app's own secrets.env (written by its deploys) into a root-owned file,
-// reading it as the app user. Returns true when it changed.
-func (h *Host) importUserEnv(u *AppUser) bool {
+// reading it as the app user. before runs ahead of a change.
+func (h *Host) importUserEnv(u *AppUser, before func()) {
 	data, _ := u.AsApp(64<<10, "internal-read-env")
 	v := envfile.Filter(envfile.Parse(string(data)))
 	path := filepath.Join(config.EnvDir, u.Name+".user.env")
 	old, oldErr := os.ReadFile(path)
 	if v.Len() == 0 {
 		if oldErr == nil {
+			before()
 			os.Remove(path)
-			return true
 		}
-		return false
+		return
 	}
 	text := envfile.Format(v, "copied by nook-admin from "+u.Home+"/secrets.env; edit that file (or use nook-admin env), not this one")
 	if oldErr == nil && string(old) == text {
-		return false
+		return
 	}
+	before()
 	config.WriteAtomic(path, []byte(text), 0o600)
-	return true
 }
 
 // snapshot makes the root-owned copy Caddy serves. `nook internal-pack` runs as the app user and resolves
@@ -522,15 +641,22 @@ func readRules(root string, skipped func(string)) []redirects.Rule {
 	return rules
 }
 
-func (h *Host) snapshot(u *AppUser, site string, st *syscall.Stat_t, pubs []publisher) error {
+// sameCopy says whether a copy recorded as recorded is of this version, with nothing changed since.
+func sameCopy(recorded, version, changed string) bool {
+	recordedVersion, same := strings.CutSuffix(recorded, changed)
+	return same && publishing.SameVersion(recordedVersion, version)
+}
+
+func (h *Host) snapshot(u *AppUser, site string, st *syscall.Stat_t, version string, pubs []publisher) error {
 	app := u.Name
 	dst := filepath.Join(config.WWWDir, app, site)
 	idFile := filepath.Join(config.StateDir, app+"--"+site+".static")
-	id := fmt.Sprintf("%d:%d", st.Ino, st.Mtim.Sec)
+	changed := fmt.Sprintf(":%d", st.Mtim.Sec)
 	if p := publishID(pubs); p != "" {
-		id += " " + p
+		changed += " " + p
 	}
-	if old, err := os.ReadFile(idFile); err == nil && string(old) == id {
+	id := version + changed
+	if old, err := os.ReadFile(idFile); err == nil && sameCopy(string(old), version, changed) {
 		if _, err := os.Stat(dst); err == nil {
 			return nil
 		}
@@ -564,9 +690,9 @@ func (h *Host) snapshot(u *AppUser, site string, st *syscall.Stat_t, pubs []publ
 	return os.WriteFile(idFile, []byte(id), 0o600)
 }
 
-func (h *Host) writeUnit(u *AppUser, site, host string, port int, health string, listenAny, strict bool, public []PublicPort, tlsText string) (bool, error) {
+func (h *Host) writeUnit(u *AppUser, site, host string, port int, health string, listenAny, strict bool, public []PublicPort, tlsText string, before func()) (bool, error) {
 	app := u.Name
-	path := filepath.Join("/etc/systemd/system", UnitName(app, site))
+	path := filepath.Join(config.UnitsDir, UnitName(app, site))
 	log := filepath.Join(config.LogDir, app, site+".log")
 	desc, siteHost := host, " SITE_HOST="+host
 	if host == "" { // a service: no hostname
@@ -598,11 +724,7 @@ LimitFSIZE=2G
 WantedBy=multi-user.target
 `, app, site, desc, u.Home, port, siteHost, log, envLines(app, site),
 		withPublicPorts(sandbox(u.Home, app, bindRules(port, listenAny, h.S.PortMin, h.S.PortMax), strict), public), healthLine, runtimeEnv(app), tlsText)
-	old, _ := os.ReadFile(path)
-	if string(old) == text {
-		return false, nil
-	}
-	return true, config.WriteAtomic(path, []byte(text), 0o644)
+	return writeIfChanged(path, text, before)
 }
 
 // sandbox is the confinement every app process gets; bind says which ports it may listen on.
@@ -693,13 +815,17 @@ func envLines(app, site string) string {
 	return b.String()
 }
 
-func (h *Host) stopUnit(app, site string) {
+// stopUnit takes the port last: until then the site still counts as running, so one that was killed is done again.
+func (h *Host) stopUnit(app, site string) error {
 	unit := UnitName(app, site)
-	systemctl("disable", "--now", unit)
-	os.Remove(filepath.Join("/etc/systemd/system", unit))
+	if err := systemdAnswers("disable", "--now", unit); err != nil {
+		return err
+	}
+	dropSiteEnv(app, site)
+	os.Remove(filepath.Join(config.UnitsDir, unit))
 	os.Remove(filepath.Join(config.StateDir, app+"--"+site+".id"))
 	dropPort(app, site)
-	dropSiteEnv(app, site)
+	return nil
 }
 
 func lastLines(s string, n int) string {

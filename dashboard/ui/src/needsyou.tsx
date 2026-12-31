@@ -1,7 +1,7 @@
 import { A } from "@solidjs/router";
 import { For, Show, createResource, type JSX } from "solid-js";
 import { api, runCmd } from "./api";
-import { siteIssue, watcherStopped, type App, type Site } from "./apps";
+import { capitalized, siteIssue, watcherStopped, type App, type Site } from "./apps";
 import { listOf } from "./format";
 import type { Advice, Headroom } from "./headroom";
 import { WaitingRequests, waitingFor, type createServices } from "./services";
@@ -17,7 +17,9 @@ function siteNeed(app: App, site: Site): Need {
   const name = site.host || site.name;
   if (site.host && !site.live) {
     if (site.refused) return { level: "tight", title: `${name} isn't working`, detail: `${app.name}: ${site.refused}.`, action: <LinkButton href={`/apps/${app.name}/domains`}>See domains</LinkButton> };
-    return { level: "watch", title: `${name} isn't live yet`, detail: "nook is still working on earlier changes. If this doesn't clear, the deploy history says why.", action: <LinkButton href={`/apps/${app.name}/sync-log`}>See history</LinkButton> };
+    const action = <LinkButton href={`/apps/${app.name}/sync-log`}>See history</LinkButton>;
+    if (site.failed) return { level: "tight", title: `${name} didn't go live`, detail: `${capitalized(site.failed)}.`, action };
+    return { level: "watch", title: `${name} isn't live yet`, detail: "nook is publishing it now, or finishing earlier changes first. If this doesn't clear, the deploy history says why.", action };
   }
   const action = <LinkButton href={`/apps/${app.name}/sites/${encodeURIComponent(site.name)}/logs`}>See logs</LinkButton>;
   if (site.kind === "cron") return { level: "tight", title: `${name} didn't finish its last run`, detail: `It's part of ${app.name}.`, action };

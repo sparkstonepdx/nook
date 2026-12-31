@@ -137,7 +137,7 @@ func (h *Host) PairStep(secret, step string) (any, error) {
 // stopAllApps stops every app's sites, cron timers and deploy watchers, leaving them as they are on disk.
 func (h *Host) stopAllApps() {
 	for _, a := range Apps() {
-		systemctl("stop", "nook-sync@"+a+".path")
+		stopWatching(a)
 		for _, s := range RunningSites(a) {
 			systemctl("stop", UnitName(a, s))
 		}
@@ -152,7 +152,7 @@ func (h *Host) stopAllApps() {
 // startAllApps undoes stopAllApps.
 func (h *Host) startAllApps() {
 	for _, a := range Apps() {
-		systemctl("start", "nook-sync@"+a+".path")
+		watchAgain(a)
 		for _, s := range RunningSites(a) {
 			systemctl("start", UnitName(a, s))
 		}

@@ -156,7 +156,10 @@ curl --fail-with-body -sS -H "Authorization: Bearer $NOOK_TOKEN" -F site=@site.t
 | `GET /api/v1/whoami` | which app the token deploys |
 
 - **SITE:** `blog` means `blog.<default domain>`. `client.com` means exactly that hostname, which needs a grant.
-- **Responses:** JSON `{app, site, url, live, kind, output}`. A deploy that didn't go live (not granted, reserved or taken) answers `409`, so `curl --fail-with-body` fails the job.
+- **Responses:** JSON `{app, site, url, live, state, problem, kind, output}`. A deploy that isn't live after 30 seconds answers `409`, so `curl --fail-with-body` fails the job. `state` says which kind it is, and `problem` says why:
+  - `waiting`: not yet. nook is finishing earlier changes, and your files go live after those. Don't deploy again.
+  - `refused`: the site may not use its address (not granted, set aside or taken).
+  - `failed`: something went wrong. `problem` says what, and what to do.
 - **What an upload may contain:** only plain files and folders. Symlinks, devices and paths outside the folder are refused, and the previous build stays up.
 - **Tokens carry the address:** a token is `nook:` then the dashboard's address, then the secret: `nook:admin.example.com/AbC…`. The action needs only the secret. Tokens from nook 1.6 (`nook_admin.example.com/AbC…`) still work as they are; older ones (`nook_AbC…`) need the action's `url` input. A token keeps the address it was made with; if the dashboard moves, make a new one or pass `url`.
 - **Tokens:** make and revoke them on the dashboard's **Deploy** page (it also shows a ready-to-paste workflow) or with `nook-admin token create APP`. A token is shown once; the server keeps only its SHA-256. Wrong tokens are throttled like logins.
@@ -308,12 +311,12 @@ The dashboard's **Store** page installs ready-made apps from signed catalogs. Ea
 - **Official catalog:** [sparkstonepdx/nook-catalog](https://github.com/sparkstonepdx/nook-catalog), signed with a key compiled into nook. Its apps show a green **Verified** check.
 - **Community catalogs:** add one under **Catalogs** by its repo (`owner/repo`) or URL. Its key is read when you add it and pinned, so a later key change is refused. Every app from it names the catalog it came from, and installing one says it isn't the official catalog.
 - **Trust:** every catalog pins each download's sha256. A bad signature or hash stops the install.
-- **Apps from apt** (official catalog only, since apt runs package scripts as root): an entry can name Debian packages instead of a release binary, from Debian or from a third-party repository the signed catalog defines once and pins by its key's fingerprint (written as that repository's own keyring, so it vouches for nothing else). apt supplies the files; nook masks the distro's own service and runs the program as an ordinary app. Entries with majors (`"versions": ["16", "17"]`) install each major as its own app (`postgres-17`), so two can run side by side; apt's updates within a major follow the app's update policy, and a failed health check afterwards is reported, not rolled back (apt can't go back reliably).
+- **Apps from apt** (official catalog only, since apt runs package scripts as root): an entry can name Debian packages instead of a release binary, from Debian or from a third-party repository the signed catalog defines once and pins by its key's fingerprint (written as that repository's own keyring, so it vouches for nothing else). apt supplies the files; nook masks the distro's own service and runs the program as an ordinary app. Entries with majors (`"versions": ["16", "17"]`) install each major as its own app (`postgres-17`), so two can run side by side; apt's updates within a major follow the app's update policy, and when the health check afterwards fails, nook puts the app's own files back and tells you; the Debian packages stay on the new version, because apt can't go back reliably.
 - **App pages:** each app has a page with its screenshots, details, the settings it asks for, and links to the original project's homepage and source. Icons and screenshots are pinned by hash too. The helper fetches them, checks the hash and keeps a copy, so the dashboard serves them from its own address and your browser never contacts the catalog.
 - **Experimental apps:** an entry with `"experimental": true` is new or little tested. The Store marks it **Experimental**, and the install form says so. It installs and updates like any other app.
 - **Apps that need a newer nook:** a catalog entry can name the oldest nook it works on (`"nook": "1.64.0"`). An older server still lists the app, says which version it needs, and won't install it or update to it until nook is updated. An entry a server can't read at all is left out; the rest of the catalog still loads.
 - **Updates:** each app has a policy: `off`, `notify`, `patch`, `minor` (default) or `all`. The nightly check applies allowed updates from the catalog the app came from, and notifies about the rest.
-- **Rollback:** after an update nook health-checks the app. If it doesn't come up, nook redeploys the previous version, notifies you, and skips that version from then on.
+- **Rollback:** an update isn't finished until the new version is live and nook has health-checked it, however long nook's earlier changes take. If it doesn't work, nook puts the previous version back, notifies you, and skips that version from then on. A restart of nook or the server doesn't lose an unfinished update. While one is unfinished, the app can't be updated again or moved. If you deploy other files to the site in the meantime, nook stops the update and leaves yours in place.
 - **Running a catalog:** see the nook-catalog README. Copy the repo, swap in your apps, and run its key script.
 
 ```
@@ -433,7 +436,7 @@ nook-admin update [--check]
 App users, and deploy keys through the SSH gate (`nook`):
 
 ```
-nook site deploy DIR SITE    # atomic swap into sites/SITE; exits 2 if SITE didn't go live
+nook site deploy DIR SITE    # atomic swap into sites/SITE; exits 2 if it's refused, 3 if it isn't live yet (it goes live by itself), 4 if it failed
 nook site deploy --move DIR SITE  # the same, moving DIR in instead of copying it (deploy API and store installs)
 nook site rm SITE            # SITE: "blog" (subdomain of the default domain) or "client.com" (exact)
 nook site restart SITE
