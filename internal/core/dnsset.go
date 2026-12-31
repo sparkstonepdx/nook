@@ -6,16 +6,23 @@ package core
 //
 // What it replaces, at the same name: every MX (a domain's mail goes to one place), a CNAME or SRV, and only the
 // TXT record that starts the same way (v=spf1, v=DMARC1, v=DKIM1). Other TXT records, like a site verification,
-// are left alone.
+// are left alone. A record the app wants is never one of them, even when it's beside one that's replaced.
+//
+// The whole plan goes to Cloudflare as one batch, which it does all of or none of, so a domain is never left between
+// its old records and its new ones. And it's only done as it was shown: SetDNS takes the plan's Version, and changes
+// nothing if the records have changed since.
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -36,10 +43,39 @@ type DNSPlan struct {
 	Domain  string      `json:"domain"`
 	App     string      `json:"app"`
 	Zone    string      `json:"zone"`
+	Version string      `json:"version"` // names these changes to these records: SetDNS does only the plan that was shown
 	Changes []DNSChange `json:"changes"`
 	zoneID  string
 	token   string
 }
+
+func (plan DNSPlan) version() string {
+	var lines []string
+	for _, ch := range plan.Changes {
+		lines = append(lines, fmt.Sprintf("%q", []string{ch.Action, ch.Type, ch.Name, ch.Value}))
+		for i, id := range ch.oldIDs {
+			lines = append(lines, fmt.Sprintf("%q", []string{"old", ch.Type, ch.Name, id, ch.Old[i]}))
+		}
+	}
+	slices.Sort(lines) // neither the apps nor Cloudflare promise an order
+	hash := sha256.Sum256([]byte(strings.Join(lines, "\n")))
+	return hex.EncodeToString(hash[:])[:planVersionLength]
+}
+
+// replaced is every record the plan removes, as "MX client.com 1 aspmx.l.google.com".
+func (plan DNSPlan) replaced() []string {
+	var records []string
+	for _, ch := range plan.Changes {
+		for _, old := range ch.Old {
+			if record := ch.Type + " " + ch.Name + " " + old; !slices.Contains(records, record) {
+				records = append(records, record)
+			}
+		}
+	}
+	return records
+}
+
+const planVersionLength = 12
 
 // cfDo is one Cloudflare API call; a var for tests.
 var cfDo = func(token, method, path string, body any) (map[string]any, error) {
@@ -222,6 +258,9 @@ func PlanDNS(app, name string) (DNSPlan, error) {
 				ch.Action, ch.Old, ch.oldIDs = "ok", nil, nil
 				break
 			}
+			if wantedElsewhere(recs, r, have) {
+				continue
+			}
 			if r.Type != "TXT" || (txtKind(r.Value) != "" && txtKind(r.Value) == txtKind(fmt.Sprint(have["content"]))) {
 				ch.Action = "replace"
 				ch.Old = append(ch.Old, cfShown(have))
@@ -230,39 +269,67 @@ func PlanDNS(app, name string) (DNSPlan, error) {
 		}
 		plan.Changes = append(plan.Changes, ch)
 	}
+	plan.Version = plan.version()
 	return plan, nil
 }
 
-// SetDNS makes the plan's changes: deletes what each replaces, then adds the new record.
-func (h *Host) SetDNS(app, domain string) error {
+// wantedElsewhere says whether have is another of the records the app wants at the same name, like the second of two
+// MX records.
+func wantedElsewhere(wanted []DNSRecord, this DNSRecord, have map[string]any) bool {
+	return slices.ContainsFunc(wanted, func(other DNSRecord) bool {
+		if other.Type != this.Type || other.Name != this.Name {
+			return false
+		}
+		rec, err := cfRecord(other.Type, other.Name, other.Value)
+		return err == nil && sameRecord(rec, have)
+	})
+}
+
+// SetDNS makes the changes of the plan whose Version is shown, all of them or none. With shown empty nobody has seen
+// the plan, so it only goes ahead if it replaces nothing.
+func (h *Host) SetDNS(app, domain, shown string) error {
 	plan, err := PlanDNS(app, domain)
 	if err != nil {
 		return err
 	}
-	n := 0
+	if replaced := plan.replaced(); shown == "" && len(replaced) > 0 {
+		return fmt.Errorf("nothing was changed, because this would replace records you haven't been shown:\n  %s\nOpen Set up DNS on the Domains page to check them, or run nook-admin dns plan %s %s", strings.Join(replaced, "\n  "), app, domain)
+	}
+	if shown != "" && shown != plan.Version {
+		return fmt.Errorf("nothing was changed, because %s's records are different now from the ones you were shown. Look at them again, then decide", domain)
+	}
+	deletes, posts, done := []map[string]any{}, []map[string]any{}, []string{}
 	deleted := map[string]bool{}
 	for _, ch := range plan.Changes {
 		if ch.Action == "ok" {
 			continue
 		}
 		for _, id := range ch.oldIDs {
-			if deleted[id] {
-				continue
-			}
-			deleted[id] = true
-			if _, err := cfDo(plan.token, "DELETE", "/zones/"+plan.zoneID+"/dns_records/"+id, nil); err != nil {
-				return fmt.Errorf("removing the old %s %s: %v", ch.Type, ch.Name, err)
+			if !deleted[id] {
+				deleted[id] = true
+				deletes = append(deletes, map[string]any{"id": id})
 			}
 		}
-		rec, _ := cfRecord(ch.Type, ch.Name, ch.Value)
-		if _, err := cfDo(plan.token, "POST", "/zones/"+plan.zoneID+"/dns_records", rec); err != nil {
-			return fmt.Errorf("adding %s %s: %v", ch.Type, ch.Name, err)
+		rec, err := cfRecord(ch.Type, ch.Name, ch.Value)
+		if err != nil {
+			return err
 		}
-		h.say("%s %s %s %s", map[string]string{"add": "added", "replace": "replaced"}[ch.Action], ch.Type, ch.Name, ch.Value)
-		n++
+		posts = append(posts, rec)
+		done = append(done, fmt.Sprintf("%s %s %s %s", map[string]string{"add": "added", "replace": "replaced"}[ch.Action], ch.Type, ch.Name, ch.Value))
 	}
-	if n == 0 {
+	if len(posts) == 0 {
 		h.say("%s's records were already right", domain)
+		return nil
+	}
+	answer, err := cfDo(plan.token, "POST", "/zones/"+plan.zoneID+"/dns_records/batch", map[string]any{"deletes": deletes, "posts": posts})
+	if err != nil && answer == nil {
+		return fmt.Errorf("%v. The change may or may not have been made: look at %s's records again to see", err, domain)
+	}
+	if err != nil {
+		return fmt.Errorf("Cloudflare refused the change, so %s's records are as they were. %v", domain, err)
+	}
+	for _, line := range done {
+		h.say("%s", line)
 	}
 	return nil
 }

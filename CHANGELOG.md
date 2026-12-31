@@ -1,5 +1,30 @@
 # nook
 
+## 1.81.0
+
+### Minor Changes
+
+- fcfb91d: Publishing keeps track of how far each site is, so nook says "live" only when it is.
+  
+  - A change that arrives while nook is publishing the same app is no longer forgotten, and a burst of deploys no longer stops nook from watching the app. "Check now" brings a stopped watcher back.
+  - When the web server doesn't load a change, nook tries again with the next change, or when you press Check now. The dashboard says it isn't live until it is.
+  - When nook is stopped in the middle of publishing, by an update or a restart of the server for example, it finishes when it starts again. Before, a site or scheduled job could stay down, or keep running the old version or old settings, until its next change.
+  - A deploy says it's live after the web server has loaded it, and tells "not yet", "refused" and "failed" apart: `state` in the deploy API, and exit codes 3 (not yet), 2 (refused) and 4 (failed) from `nook site deploy`. The deploy action warns, and doesn't fail, when a site is only waiting its turn.
+  - A Store update isn't finished until the new version is live and has passed its check, however long nook's earlier changes take, and it goes back if it doesn't work. A restart of nook or the server doesn't lose it. The Store shows it in progress until then. One app that waits doesn't hold up the others.
+  - An app you install stays installed while it waits its turn, instead of being deleted. A Store update that failed isn't tried again every night when going back fails too.
+
+## 1.80.0
+
+### Minor Changes
+
+- 20e1b51: The dashboard shows what's really happening. Errors no longer close themselves, a save that fails keeps what you typed, a failed server setup marks the step that failed, a lost connection says so, and "Backup started" means it did. Setting up DNS changes every record or none, and only the ones you were shown: `nook-admin dns set` now needs the `--plan` ID that `nook-admin dns plan` prints to replace a record.
+
+## 1.79.2
+
+### Patch Changes
+
+- 92d6fe9: When you change the default domain, open previews move to it with their sites. Since 1.79.0 they stopped working, and closing the pull request didn't remove them.
+
 ## 1.79.1
 
 ### Patch Changes

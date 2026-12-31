@@ -251,7 +251,7 @@ func (h *Host) takeFinalBackup(refuse func(moveState) error) error {
 	if err := moveBy(lastBackupAsked, stopApps); err != nil {
 		return err
 	}
-	if backupErr := h.backupEverything(c, "moving to another server"); backupErr != nil {
+	if backupErr := h.backupEverything(c, "moving to another server", func() {}); backupErr != nil {
 		startApps := moveWork{afterSaving: func(moveState) error { h.startAllApps(); return nil }}
 		if err := moveBy(lastBackupFailed, startApps); err != nil { // nothing moved: carry on serving
 			return err

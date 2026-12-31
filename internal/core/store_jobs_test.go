@@ -31,7 +31,7 @@ func TestStoreJobs(t *testing.T) {
 	}
 
 	// a job its process left behind reads as failed; a finished one past 10 minutes goes away
-	stale := StoreJob{App: "push", Action: "install", To: "v0.1.0", Step: StepDeploy, Started: time.Now().Add(-time.Hour), Updated: time.Now().Add(-time.Hour)}
+	stale := StoreJob{App: "push", Action: "install", To: "v0.1.0", Step: StepDeploy, Started: time.Now().Add(-time.Hour), Updated: time.Now().Add(-jobDeadAfter - time.Minute)}
 	b, _ := json.Marshal(stale)
 	os.WriteFile(filepath.Join(dir, "push.json"), b, 0o644)
 	old2 := stale
@@ -44,6 +44,13 @@ func TestStoreJobs(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "runners.json")); err == nil {
 		t.Fatal("an old finished job should be removed")
+	}
+	// and once that has been shown as long as any other, it goes too
+	stale.Updated = time.Now().Add(-jobDeadAfter - jobKeep - time.Minute)
+	b, _ = json.Marshal(stale)
+	os.WriteFile(filepath.Join(dir, "push.json"), b, 0o644)
+	if got = StoreJobs(); len(got) != 1 || got[0].App != "files" {
+		t.Fatalf("a dead install is still listed: %+v", got)
 	}
 	var nilJob *job // installs before a job exists, and tests, pass nil
 	nilJob.step(StepDeploy)

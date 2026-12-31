@@ -8,7 +8,7 @@ export default function AppServicesPage() {
   const services = createServices();
   const [connecting, setConnecting] = createSignal(false);
   // a provider is app:NAME, or app:NAME/SITE when it provides from several sites
-  const usedBy = () => (services.view.error ? [] : (services.view()?.bindings ?? []).filter((binding) => providerName(binding.provider).split("/")[0] === params.app));
+  const usedBy = () => (services.view()?.bindings ?? []).filter((binding) => providerName(binding.provider).split("/")[0] === params.app);
   return (
     <>
       <PageHead title="Services" back={{ href: `/apps/${params.app}`, label: params.app! }}>
