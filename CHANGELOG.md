@@ -1,5 +1,23 @@
 # nook
 
+## 1.76.2
+
+### Patch Changes
+
+- 9d12441: An update no longer says the dashboard is "still running the old binary" when it restarted fine.
+
+## 1.76.1
+
+### Patch Changes
+
+- d38cbb6: The app list no longer waits for health checks. A site that hasn't answered yet says "Checking", and the rest of the list shows straight away.
+
+## 1.76.0
+
+### Minor Changes
+
+- f1f5bcd: The bottom bar on a phone has an icon for each section.
+
 ## 1.75.0
 
 ### Minor Changes
