@@ -12,11 +12,13 @@ export class ApiError extends Error {
 export const [user, setUser] = createSignal<string | null | undefined>(undefined);
 // admins get the whole dashboard; members only a launcher of their apps' sites
 export const [admin, setAdmin] = createSignal(false);
+// the apps a member may use; empty for admins, who may use all of them
+export const [memberApps, setMemberApps] = createSignal<string[]>([]);
 export type Session = { user: string | null; admin?: boolean; apps?: string[] };
 export async function loadSession() {
   try {
     const s = await api<Session>("/api/session");
-    setAdmin(!!s.admin); setUser(s.user);
+    setAdmin(!!s.admin); setMemberApps(s.apps ?? []); setUser(s.user);
   } catch { setUser(null); }
 }
 

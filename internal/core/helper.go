@@ -307,6 +307,8 @@ func Dispatch(req *rpc.Request) rpc.Response {
 			return data(nil, err)
 		}
 		return data(InstructionsView{Text: InstructionsNoToken(p["app"], p["site"]), Repo: AppRepo(p["app"]), Sites: SiteNames(p["app"])}, nil)
+	case "appDocs":
+		return data(ReadAppDocs(p["app"]))
 	case "setLogin":
 		on := p["on"] == "true"
 		return command("nook-admin login "+p["app"]+" "+map[bool]string{true: "on", false: "off"}[on], func(h *Host) error { return h.SetLogin(p["app"], on) })

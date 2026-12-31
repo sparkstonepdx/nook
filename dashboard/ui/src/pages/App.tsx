@@ -7,6 +7,7 @@ import { AccessSheet, DeleteSheet, LimitsSheet, SiteSheet } from "../appsheets";
 import { AppBackupSheet, appBackupText } from "../backups";
 import { LinkRow, PageHead, useLeave } from "../components";
 import { loadDirectory } from "../directory";
+import { readAppDocs } from "../appdocs";
 import { ago } from "../format";
 import { MoveRow } from "../links";
 import { live } from "../live";
@@ -137,6 +138,7 @@ function SheetRow(props: { label: string; onOpen: () => void; children?: JSX.Ele
 
 function SetUp(props: { app: App }) {
   const services = createServices();
+  const [docs] = createResource(() => props.app.name, readAppDocs);
   const view = () => (services.view.error ? undefined : services.view());
   const uses = () => (view()?.bindings ?? []).filter((binding) => binding.app === props.app.name).map((binding) => providerName(binding.provider));
   const serviceText = () => {
@@ -148,6 +150,7 @@ function SetUp(props: { app: App }) {
     <section class="section app-setup">
       <h2>Set up</h2>
       <ul class="list">
+        <Show when={docs()?.docs.length}><LinkRow href={`${base()}/docs`} label="Docs">How to use {props.app.name}</LinkRow></Show>
         <LinkRow href={`${base()}/deploy`} label="Deploy">{props.app.changed ? `Last change ${ago(props.app.changed)}` : "Put your code on this app"}</LinkRow>
         <LinkRow href={`${base()}/env`} label="Settings">Passwords and other values it needs</LinkRow>
         <LinkRow href={`${base()}/domains`} label="Domains">{props.app.grants.map(([, kind, name]) => grantLabel(kind, name)).join(", ") || "No addresses allowed yet"}</LinkRow>
