@@ -1,5 +1,23 @@
 # nook
 
+## 1.76.0
+
+### Minor Changes
+
+- f1f5bcd: The bottom bar on a phone has an icon for each section.
+
+## 1.75.0
+
+### Minor Changes
+
+- d989fbf: nook is built with Go 1.27, and the dashboard with up-to-date libraries.
+
+## 1.74.1
+
+### Patch Changes
+
+- b4db06f: Redirects in `_redirects` to a page on the same site (`/old /new 301`) work again. They answered with a blank page; only redirects to a full address worked.
+
 ## 1.74.0
 
 ### Minor Changes

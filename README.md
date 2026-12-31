@@ -470,3 +470,7 @@ Running sites listen on `127.0.0.1:$PORT` and also get `$SITE`, `$SITE_HOST`, `$
 ## Tested
 
 Go unit tests cover names, grants, the Caddy config, scrypt (RFC 7914 vectors and Node's output), env files, the SSH gate, tar extraction and update verification. In a sandbox with real users, Caddy, sshd and rsync, and a stand-in for systemd: migration from the bash/Node version, login with the old password hashes, the dashboard API end to end, the deploy action through the SSH gate (push, PR preview, close, refused host), gate escapes refused, and the earlier exploits (symlinked site files, swapped `secrets.env`, symlinked `sites/`, Caddy admin access) blocked. Not tested: real systemd and a real GitHub runner.
+
+## License
+
+[AGPL version 3](LICENSE). To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md).
