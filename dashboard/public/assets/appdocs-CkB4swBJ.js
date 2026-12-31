@@ -1,0 +1,1 @@
+import{J as e}from"./index-CQCjI1Xc.js";var t=t=>e(`/api/apps/${t}/docs`),n=e=>t(e).catch(()=>void 0);async function r(e){let t=await Promise.all(e.map(n));return e.filter((e,n)=>t[n]?.docs.length)}export{t as n,n as r,r as t};

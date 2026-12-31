@@ -275,7 +275,7 @@ func (h *Host) appMoveInLocked(b AppBundle, c BackupConfig) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := addTokenLocked(b.App, "moved here", tok); err != nil {
+	if _, err := addTokenLocked(b.App, "moved here", h.By, tok); err != nil {
 		return "", err
 	}
 	systemctl("daemon-reload")

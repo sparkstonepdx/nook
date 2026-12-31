@@ -109,6 +109,7 @@ func main() {
 	}
 	cmd, args := os.Args[1], os.Args[2:]
 	h := core.New(os.Stdout)
+	h.By = core.MadeOnServer
 	switch cmd {
 	case "version":
 		fmt.Println(version)

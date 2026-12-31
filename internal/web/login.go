@@ -113,23 +113,15 @@ func (s *Store) siteUser(r *http.Request, host string) (string, User) {
 	if err != nil {
 		return "", User{}
 	}
-	f := strings.Split(c.Value, ".")
-	if len(f) != 4 {
+	session, signed := s.readCookie(c.Value, "site:"+host+"|")
+	if !signed {
 		return "", User{}
 	}
-	payload := f[0] + "." + f[1] + "." + f[2]
-	if subtle.ConstantTimeCompare([]byte(f[3]), []byte(s.mac("site:"+host+"|"+payload))) != 1 {
+	u, current := session.current(s.Users())
+	if !current {
 		return "", User{}
 	}
-	exp, err := strconv.ParseInt(f[2], 10, 64)
-	if err != nil || exp < time.Now().UnixMilli() {
-		return "", User{}
-	}
-	u, ok := s.Users()[f[0]]
-	if !ok || u.standing() == noLogin || strconv.Itoa(u.Gen) != f[1] {
-		return "", User{}
-	}
-	return f[0], u
+	return session.user, u
 }
 
 func hostOnly(h string) string {

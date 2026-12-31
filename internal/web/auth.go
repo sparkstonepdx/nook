@@ -250,23 +250,36 @@ func (s *Store) readSession(cookie string) (dashboardSession, bool) {
 			v = strings.TrimPrefix(part, "sess=")
 		}
 	}
-	f := strings.Split(v, ".")
-	if len(f) != 4 {
+	return s.readCookie(v, "")
+}
+
+// readCookie reads user.gen.expiresMillis.hmac, signed for purpose. A username can have dots in it, so it's whatever
+// comes before the last three parts.
+func (s *Store) readCookie(value, purpose string) (dashboardSession, bool) {
+	payload, signature := cutLast(value)
+	if subtle.ConstantTimeCompare([]byte(signature), []byte(s.mac(purpose+payload))) != 1 {
 		return dashboardSession{}, false
 	}
-	payload := f[0] + "." + f[1] + "." + f[2]
-	if subtle.ConstantTimeCompare([]byte(f[3]), []byte(s.mac(payload))) != 1 {
-		return dashboardSession{}, false
-	}
-	generation, err := strconv.Atoi(f[1])
+	rest, expiresText := cutLast(payload)
+	user, generationText := cutLast(rest)
+	generation, err := strconv.Atoi(generationText)
 	if err != nil {
 		return dashboardSession{}, false
 	}
-	expires, err := strconv.ParseInt(f[2], 10, 64)
+	expires, err := strconv.ParseInt(expiresText, 10, 64)
 	if err != nil {
 		return dashboardSession{}, false
 	}
-	return dashboardSession{id: payload, user: f[0], generation: generation, expires: time.UnixMilli(expires)}, true
+	return dashboardSession{id: payload, user: user, generation: generation, expires: time.UnixMilli(expires)}, true
+}
+
+// cutLast splits text at its last dot.
+func cutLast(text string) (before, after string) {
+	i := strings.LastIndexByte(text, '.')
+	if i < 0 {
+		return "", ""
+	}
+	return text[:i], text[i+1:]
 }
 
 // Session is the session a Cookie header is logged in with, and its login, read together. Zero for nobody.

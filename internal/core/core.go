@@ -26,6 +26,7 @@ import (
 type Host struct {
 	S   config.Settings
 	Out io.Writer
+	By  string // who asked: a dashboard login, one@server from a linked server, or MadeOnServer. Empty when nobody did
 }
 
 func New(out io.Writer) *Host { return &Host{S: config.Load(), Out: out} }
