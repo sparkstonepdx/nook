@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -103,36 +102,6 @@ func (h *Host) SetDefaultDomain(d string) error {
 	return finishServerName(defaultDomainName, nameEvent{name: nameDone, to: d}, nil)
 }
 
-func under(domains []string) string {
-	if len(domains) == 0 {
-		return ""
-	}
-	return " under " + strings.Join(domains, " or ")
-}
-
-// startDefaultDomain saves d as the default domain, with the grants on the domains it replaces, and returns those.
-func startDefaultDomain(d string) (leaving []string, err error) {
-	unlock, err := Lock()
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
-	record, err := moveServerName(defaultDomainName, nameEvent{name: nameAsked, to: d, current: config.Load().BaseDomain})
-	if err != nil {
-		return nil, err
-	}
-	if err := config.Set(config.ConfigFile, "BASE_DOMAIN", d); err != nil {
-		return nil, err
-	}
-	gl, _ := grants.Load(config.GrantsFile)
-	for i, g := range gl {
-		if g.Kind == "sub" && slices.Contains(record.Leaving, g.Name) {
-			gl[i].Name = d
-		}
-	}
-	return record.Leaving, config.WriteAtomic(config.GrantsFile, []byte(gl.Text()), 0o600)
-}
-
 func (h *Host) SetDashboardHost(host string) error {
 	host = strings.ToLower(strings.TrimSpace(host))
 	if host != "" && !names.Host(host) {
@@ -162,36 +131,6 @@ func (h *Host) SetDashboardHost(host string) error {
 		return finishServerName(dashboardName, nameEvent{name: nameFailed, to: host, why: err.Error()}, err)
 	}
 	return finishServerName(dashboardName, nameEvent{name: nameDone, to: host}, nil)
-}
-
-// startDashboardHost saves host as the dashboard's address, and returns the one it replaces.
-func startDashboardHost(host string) (before string, err error) {
-	unlock, err := Lock()
-	if err != nil {
-		return "", err
-	}
-	defer unlock()
-	before = config.LoadDashboard().Host
-	if _, err := moveServerName(dashboardName, nameEvent{name: nameAsked, to: host, current: before}); err != nil {
-		return "", err
-	}
-	return before, config.Set(config.DashboardEnv, "DASHBOARD_HOST", host)
-}
-
-// refuseDashboardHost puts back the address the web server still has, and returns why it didn't take host.
-func refuseDashboardHost(before, host string, why error) error {
-	unlock, err := Lock()
-	if err != nil {
-		return why
-	}
-	refusal := nameEvent{name: nameRefused, to: host, current: before, why: why.Error()}
-	if config.LoadDashboard().Host == host { // not changed again meanwhile
-		if err := config.Set(config.DashboardEnv, "DASHBOARD_HOST", before); err != nil {
-			refusal.name = nameFailed
-		}
-	}
-	unlock()
-	return finishServerName(dashboardName, refusal, why)
 }
 
 func (h *Host) SetIPAccess(on bool) error {
