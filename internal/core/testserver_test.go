@@ -77,6 +77,14 @@ esac`)
 	lockFile, certsFile, dnsEnvFile = config.LockFile, filepath.Join(server.dir, "certs.json"), filepath.Join(server.dir, "dns.env")
 	caddyDNSDropIn, tlsCaddy = filepath.Join(server.dir, "dns.conf"), filepath.Join(config.CaddyDir, "nook-tls.caddy")
 	unitsDir, storeScratch = config.UnitsDir, config.LibDir
+	for path, moved := range map[*string]string{
+		&appTokensFile: filepath.Join(server.dir, "app-tokens.json"), &appTokensUsedFile: filepath.Join(server.dir, "app-tokens-used.json"),
+		&tokenSpecsDir: config.StateDir, &certLimitsFile: filepath.Join(server.dir, "cert-limits.json"),
+	} {
+		original := *path
+		*path = moved
+		t.Cleanup(func() { *path = original })
+	}
 	asUser = func(*AppUser) *syscall.SysProcAttr { return nil }
 	appAccount = func(app string) (int, int, error) {
 		if !fileExists(filepath.Join(config.AppsDir, app)) {

@@ -169,7 +169,7 @@ func (h *Host) SiteOp(app, site, op string) error {
 		return fmt.Errorf("invalid site name")
 	}
 	unit := UnitName(app, site)
-	if fileExists(filepath.Join("/etc/systemd/system", CronUnit(app, site)+".timer")) {
+	if fileExists(filepath.Join(config.UnitsDir, CronUnit(app, site)+".timer")) {
 		if op != "restart" && op != "remove" {
 			return fmt.Errorf("%s is a cron job: use run now (restart) or remove", site)
 		}
@@ -296,7 +296,7 @@ func (h *Host) Overview() map[string]any {
 				info.Changed = max(info.Changed, st.Mtim.Sec, st.Ctim.Sec)
 				si := SiteInfo{Name: s, Host: names.HostOf(s, h.S.BaseDomain), Kind: "static"}
 				si.Live = slices.Contains(serving, si.Host)
-				timer := filepath.Join("/etc/systemd/system", CronUnit(a, s)+".timer")
+				timer := filepath.Join(config.UnitsDir, CronUnit(a, s)+".timer")
 				if t, err := os.ReadFile(timer); err == nil {
 					si.Kind, si.Host = "cron", ""
 					for _, l := range strings.Split(string(t), "\n") {
@@ -310,7 +310,7 @@ func (h *Host) Overview() map[string]any {
 					si.Strict = unitKey(CronUnit(a, s)+".service", "X-Nook-Sandbox") == "strict"
 				} else if run, err := sites.lstatIn(s, "run"); err == nil && isFile(run) && run.Mode&0o111 != 0 {
 					si.Running, si.Kind = true, "web"
-					if u, err := os.ReadFile(filepath.Join("/etc/systemd/system", UnitName(a, s))); err == nil && !strings.Contains(string(u), "SITE_HOST=") {
+					if u, err := os.ReadFile(filepath.Join(config.UnitsDir, UnitName(a, s))); err == nil && !strings.Contains(string(u), "SITE_HOST=") {
 						si.Kind, si.Host, si.Live = "service", "", false
 					}
 					p := UnitProps(UnitName(a, s), "ActiveState", "SubState", "MainPID", "MemoryCurrent", "NRestarts")
