@@ -200,6 +200,7 @@ type SiteInfo struct {
 	Host     string `json:"host"`
 	Running  bool   `json:"running"`
 	Live     bool   `json:"live"`
+	Refused  string `json:"refused,omitempty"` // why it may not use its address; empty when it isn't live for another reason
 	Port     string `json:"port"`
 	Active   string `json:"ActiveState,omitempty"`
 	Sub      string `json:"SubState,omitempty"`
@@ -246,6 +247,7 @@ func mb(v string) string {
 func (h *Host) Overview() map[string]any {
 	h.S = config.Load()
 	gl, _ := grants.Load(config.GrantsFile)
+	dashboardHost := config.LoadDashboard().Host
 	var apps []AppInfo
 	for _, a := range Apps() {
 		u, _ := LookupApp(a)
@@ -271,6 +273,7 @@ func (h *Host) Overview() map[string]any {
 			if st, err := sites.stat(); err == nil {
 				info.Changed = max(st.Mtim.Sec, st.Ctim.Sec)
 			}
+			others := otherCaddyFiles(a)
 			for _, s := range sites.names() {
 				if strings.HasPrefix(s, ".") {
 					continue
@@ -306,6 +309,9 @@ func (h *Host) Overview() map[string]any {
 					if m, err := u.readManifest(s); err == nil && m.Auth == "nook-login" {
 						info.LoginApp = true
 					}
+				}
+				if si.Host != "" && !si.Live {
+					si.Refused = h.refuse(a, si.Host, dashboardHost, gl, others)
 				}
 				if port := PortOf(a, s); port > 0 {
 					si.Port = strconv.Itoa(port)

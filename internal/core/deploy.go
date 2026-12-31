@@ -16,6 +16,7 @@ import (
 
 	"github.com/sparkstonepdx/nook/internal/config"
 	"github.com/sparkstonepdx/nook/internal/envfile"
+	"github.com/sparkstonepdx/nook/internal/grants"
 	"github.com/sparkstonepdx/nook/internal/names"
 	"github.com/sparkstonepdx/nook/internal/rpc"
 )
@@ -50,6 +51,8 @@ type DeployResult struct {
 	Live   bool   `json:"live"`
 	Kind   string `json:"kind,omitempty"`
 	Output string `json:"output"`
+	// set when it isn't live: why, and what to do about it
+	Problem string `json:"problem,omitempty"`
 	// set when the site declares a health path: whether it answered healthy after the deploy
 	Health  string `json:"health,omitempty"`
 	Healthy *bool  `json:"healthy,omitempty"`
@@ -126,11 +129,24 @@ func DispatchDeploy(req *rpc.Request, file *os.File) rpc.Response {
 	if err != nil && !(errors.As(err, &ee) && ee.ExitCode() == 2) {
 		return deployFail(500, "%s", strings.TrimSpace(res.Output+" "+err.Error()))
 	}
+	if !res.Live {
+		res.Problem = notLiveReason(app, names.HostOf(name, s.BaseDomain))
+	}
 	r := data(res, nil)
 	if !res.Live {
-		r.Status = 409 // deployed but not served: the app isn't granted that hostname
+		r.Status = 409 // deployed but not served
 	}
 	return r
+}
+
+// notLiveReason says why a site that was just deployed isn't served, and what to do about it.
+func notLiveReason(app, host string) string {
+	h := New(io.Discard)
+	allowed, _ := grants.Load(config.GrantsFile)
+	if refused := h.refuse(app, host, config.LoadDashboard().Host, allowed, otherCaddyFiles(app)); refused != "" {
+		return refused
+	}
+	return "nook is still working on earlier changes. Your files arrived and go live after those. If they don't, the app's deploy history on the dashboard says why"
 }
 
 // undeploy removes a site (normally a preview when its PR closes).
