@@ -24,7 +24,7 @@ Not for everyday use. To set it up, you paste two commands into the server's ter
 
 ### Is the source code public?
 
-Yes, [on GitHub](https://github.com/sparkstonepdx/nook), and so is [the store's catalog](https://github.com/sparkstonepdx/nook-catalog).
+Yes, [on GitHub](https://github.com/sparkstonepdx/nook), and so is [the store's catalog](https://github.com/sparkstonepdx/nook-catalog). nook's license is AGPL version 3. You can use it, change it and share it. If you share a copy, or let other people use a version you changed, you give them its source code under the same license.
 
 ## Requirements
 

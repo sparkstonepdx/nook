@@ -124,7 +124,8 @@ func (s *Server) linkAPI(w http.ResponseWriter, r *http.Request) {
 			apiError(w, 401, "send the link code's secret as Authorization: Bearer")
 			return
 		}
-		if resp, ok := call("linkHello", rpc.Request{Secret: secret, Set: map[string]string{"body": string(body)}}); ok {
+		admins, _ := json.Marshal(s.Store.Admins())
+		if resp, ok := call("linkHello", rpc.Request{Secret: secret, Set: map[string]string{"body": string(body), "admins": string(admins)}}); ok {
 			s.kickUserSync() // a server just linked with this one
 			w.Header().Set("Content-Type", "application/json")
 			w.Write(resp.Data)

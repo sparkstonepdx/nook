@@ -25,7 +25,7 @@ body { font-family: var(--font); }
 .nav-menu a.nav-active { color: var(--accent-text); }
 .nav-ruler { position: absolute; visibility: hidden; pointer-events: none; display: flex; left: 0; top: 0; width: 0; height: 0; overflow: hidden; }
 .nav-ruler > * { flex: none; }
-.dock-link { padding-inline: var(--space-md); font-size: var(--text-xs); min-height: 48px; } /* build-docs: 48 in a bottom bar */
+.dock-link { flex-direction: column; gap: 2px; padding-inline: var(--space-md); font-size: var(--text-xs); min-height: 48px; } /* build-docs: 48 in a bottom bar */
 @media (min-width: 700px) { .phone-only { display: none !important; } }
 @media (max-width: 699.98px) { .wide-only { display: none !important; } }
 
@@ -366,3 +366,12 @@ img.app-coin { background: var(--surface-2, transparent); }
 .cmd { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; padding: var(--space-xs) var(--space-sm); background: var(--surface-2, rgba(0,0,0,.05)); border-radius: var(--radius-sm, 6px); font-size: var(--text-sm); }
 .key-help summary { cursor: pointer; }
 button.link { padding: 0; border: 0; background: none; font: inherit; text-decoration: underline; }
+
+/* an app's own docs */
+.doc { max-width: 46rem; line-height: 1.6; }
+.doc > * { margin-block: 0 var(--space-md); }
+.doc > :is(h2, h3, h4):not(:first-child) { margin-top: var(--space-xl); }
+.doc :is(ul, ol) { padding-inline-start: 1.4em; }
+.doc :is(p, li, td, code), .doc-address { overflow-wrap: anywhere; }
+.doc .table-wrap { margin-inline: 0; }
+.doc td { min-width: 8rem; vertical-align: top; }

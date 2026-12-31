@@ -23,12 +23,12 @@ export function SiteSheet(props: { app: string; site?: Site; onClose: () => void
           <div class="stack">
             <p class="cmd-line"><SiteBadge site={s()} /> <span class="text-secondary">{kindTitle[s().kind]}</span></p>
             <Show when={s().host && !s().live}>
-              <div class="note note-bad"><span>{props.app} can't use this address. Either you haven't allowed it, another app has it, or nook keeps it for itself. <A class="link" href={`/apps/${props.app}/sync-log`}>Find out which</A></span></div>
+              <Show when={s().refused} fallback={<div class="note note-warn"><span>This isn't live yet: nook is still working on earlier changes. If this doesn't clear, <A class="link" href={`/apps/${props.app}/sync-log`}>the deploy history</A> says why.</span></div>}><div class="note note-bad"><span>{props.app}: {s().refused}.</span></div></Show>
             </Show>
             <dl class="facts">
               <Show when={s().kind === "cron"}><dt>Schedule</dt><dd class="mono">{s().schedule}</dd><dt>Next</dt><dd>{s().next && s().next !== "n/a" ? s().next : "not scheduled"}</dd><dt>Last run</dt><dd>{s().last && s().last !== "n/a" ? `${s().last} (${s().result})` : "never"}</dd></Show>
               <Show when={s().running}><Show when={s().MainPID && s().MainPID !== "0"}><dt>Process ID</dt><dd class="mono">{s().MainPID}</dd></Show><dt>Restarts</dt><dd>{s().NRestarts || 0}</dd></Show>
-              <Show when={s().health}><dt>Health check</dt><dd><span class="mono">{s().health}</span> · <Show when={s().healthy !== false} fallback={<span class="danger-text">{(s().healthError || "not answering").replace(`${s().health} `, "")}</span>}>{s().healthy ? "answering" : "not checked"}</Show></dd></Show>
+              <Show when={s().health}><dt>Health check</dt><dd><span class="mono">{s().health}</span> · <Show when={s().healthy !== false} fallback={<span class="danger-text">{(s().healthError || "not answering").replace(`${s().health} `, "")}</span>}>{s().healthy ? "answering" : "checking"}</Show></dd></Show>
               <Show when={s().port}><dt>Port</dt><dd class="mono">{s().port}</dd></Show>
               <Show when={mb(s().MemoryCurrent)}><dt>Memory</dt><dd>{mb(s().MemoryCurrent)}</dd></Show>
               <dt>Folder</dt><dd class="mono">sites/{s().name}</dd>

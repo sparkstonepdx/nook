@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/sparkstonepdx/nook/internal/caddyfile"
 	"github.com/sparkstonepdx/nook/internal/config"
@@ -425,7 +426,7 @@ func (h *Host) syncLocked(app string) error {
 	// a reload drops every live websocket on Caddy before 2.7 (and starts their close timer after), so only when
 	// Caddy's config really changed: a redeploy changes just the "# site" lines
 	if oldErr != nil || !caddyfile.SameConfig(string(old), text) {
-		systemctl("reload", "caddy")
+		h.reloadCaddy(app)
 		KickOwnDNS() // a new name may need its record
 	}
 	refreshNested() // a host two levels under a wildcard domain gets a wildcard for its parent
@@ -442,20 +443,34 @@ func (h *Host) syncLocked(app string) error {
 	return nil
 }
 
+// slowReload is when a reload is worth a line in the deploy history: every other change waits for it.
+const slowReload = 5 * time.Second
+
+func (h *Host) reloadCaddy(app string) {
+	started := time.Now()
+	out, err := Run("systemctl", "reload", "caddy")
+	took := time.Since(started)
+	if err != nil {
+		h.say("%s: the web server didn't load the change after %s: %s", app, took.Round(time.Second), lastLines(out, 3))
+	} else if took > slowReload {
+		h.say("%s: the web server took %s to load the change", app, took.Round(time.Second))
+	}
+}
+
 func (h *Host) refuse(app, host, dashHost string, gl grants.List, others map[string]string) string {
 	if dashHost != "" && host == dashHost {
 		return host + " is the dashboard's address"
 	}
 	for _, r := range h.S.Reserved {
 		if host == r+"."+h.S.BaseDomain {
-			return host + " is reserved"
+			return host + " is set aside on this server, so no app can use it"
 		}
 	}
 	if !gl.Allowed(app, host) {
-		return "not allowed to use " + host + " (add a grant on the dashboard or with nook-admin grant)"
+		return "it isn't allowed to use " + host + " yet. To allow it, open Domains on the app's page"
 	}
 	if other := claimedByOther(others, host); other != "" {
-		return host + " is already used by another app"
+		return "another app already uses " + host
 	}
 	return ""
 }

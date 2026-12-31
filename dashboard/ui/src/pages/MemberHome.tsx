@@ -1,7 +1,8 @@
-import { Show, onMount } from "solid-js";
+import { For, Show, createResource, onMount } from "solid-js";
 import { AppTokens } from "../apptokens";
-import { api, user } from "../api";
-import { Logo } from "../components";
+import { api, memberApps, user } from "../api";
+import { appsWithDocs } from "../appdocs";
+import { LinkRow, Logo } from "../components";
 import { directory, loadDirectory } from "../directory";
 import Launcher from "./Launcher";
 import { PasswordSection } from "./Users";
@@ -9,6 +10,7 @@ import { PasswordSection } from "./Users";
 // What a member sees: no dashboard, just the sites of the apps they were given, their password and log out.
 export default function MemberHome() {
   onMount(loadDirectory);
+  const [documented] = createResource(memberApps, appsWithDocs);
   const logout = async () => { await api("/api/logout", {}).catch(() => {}); location.replace("/login"); };
   return (
     <main class="container page member-home">
@@ -24,6 +26,14 @@ export default function MemberHome() {
           </Show>
         </Show>
       </section>
+      <Show when={documented()?.length}>
+        <section class="section">
+          <h2>Docs</h2>
+          <ul class="list">
+            <For each={documented()}>{(app) => <LinkRow href={`/apps/${app}/docs`} label={app}>How to use it</LinkRow>}</For>
+          </ul>
+        </section>
+      </Show>
       <AppTokens heading="Tokens" />
       <PasswordSection />
     </main>

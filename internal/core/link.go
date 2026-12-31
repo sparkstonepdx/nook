@@ -18,6 +18,7 @@ package core
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -72,7 +73,7 @@ var (
 	caddyCA  = "/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt"
 	linkIDRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 	linkHost = regexp.MustCompile(`^[A-Za-z0-9.-]+(?::[0-9]{1,5})?$`)
-	linkMu   sync.Mutex
+	linkMu   sync.Mutex // links.json, codes.json and linkHolds; links.json also has a lock file (lockLinks)
 )
 
 // Link is a server this one is linked to.
@@ -87,6 +88,7 @@ type Link struct {
 	Entity string `json:"entity,omitempty"` // on the managing side: which client the server belongs to
 	Since  int64  `json:"since"`
 	Seen   int64  `json:"seen,omitempty"` // the last request it sent that checked out
+	Told   string `json:"told,omitempty"` // this server's address, as it last took it (addressMark)
 }
 
 // LinkSelf is what this server tells another about itself.
@@ -100,14 +102,6 @@ type LinkSelf struct {
 	Role string `json:"role,omitempty"` // and a managed link's role
 }
 
-func readLinks() []Link {
-	var l []Link
-	if b, err := os.ReadFile(linksFile); err == nil {
-		json.Unmarshal(b, &l)
-	}
-	return l
-}
-
 func writeLinks(l []Link) error {
 	if l == nil {
 		l = []Link{}
@@ -117,7 +111,13 @@ func writeLinks(l []Link) error {
 }
 
 // Links is every server this one is linked to.
-func Links() []Link { linkMu.Lock(); defer linkMu.Unlock(); return readLinks() }
+func Links() []Link {
+	links, err := readLinksFile()
+	if err != nil {
+		log.Printf("links: %v", err)
+	}
+	return links
+}
 
 // FindLink is the link to server id.
 func FindLink(id string) (Link, bool) {
@@ -129,11 +129,13 @@ func FindLink(id string) (Link, bool) {
 	return Link{}, false
 }
 
-func saveLink(n Link) error {
-	linkMu.Lock()
-	defer linkMu.Unlock()
-	l := slices.DeleteFunc(readLinks(), func(x Link) bool { return x.ID == n.ID })
-	return writeLinks(append(l, n))
+// saveLink makes a link, in place of any there was with the same server.
+func saveLink(l Link) error {
+	if _, _, err := moveLink(l.ID, linkEvent{name: linkMade, link: l}); err != nil {
+		return err
+	}
+	linksChanged() // what was open under an earlier link with it ends; without a helper, nothing is
+	return nil
 }
 
 // linkKey is this server's signing key, made on first use.
@@ -227,6 +229,25 @@ type linkCode struct {
 	Expires int64  `json:"expires"`
 	Kind    string `json:"kind"`
 	Role    string `json:"role,omitempty"`
+	// Who made it: a dashboard admin, or whoever runs nook-admin on the server.
+	By       string `json:"by,omitempty"`
+	OnServer bool   `json:"onServer,omitempty"`
+}
+
+// madeBy: whether the code's maker is still an admin, so nobody who lost access gets back in by linking a server of
+// their own. admins is each one's name and when their login was made: a code from before that is from an earlier
+// login of the same name.
+func (c linkCode) madeBy(admins map[string]string) bool {
+	if c.OnServer {
+		return true
+	}
+	created, isAdmin := admins[c.By]
+	if c.By == "" || !isAdmin {
+		return false
+	}
+	joined, err := time.Parse(time.RFC3339, created)
+	made := time.Unix(c.Expires, 0).Add(-linkTTL)
+	return err != nil || !made.Before(joined)
 }
 
 func codesPath() string { return filepath.Join(linkDir, "codes.json") }
@@ -246,10 +267,13 @@ func writeCodes(c []linkCode) error {
 	return config.WriteAtomic(codesPath(), b, 0o600)
 }
 
+// MadeOnServer is who made what nook-admin made: not a name a dashboard login can have.
+const MadeOnServer = "(on the server)"
+
 // LinkCode makes a one-time code another server takes to link with this one: kind LinkSame for another server
 // of yours, or LinkManaged (with a role) to let that server's owner manage this one. The managed server always
-// makes the code, so it always opts in.
-func (h *Host) LinkCode(kind, role string) (string, error) {
+// makes the code, so it always opts in. by is the dashboard admin who asked, or MadeOnServer.
+func (h *Host) LinkCode(kind, role, by string) (string, error) {
 	switch {
 	case kind == LinkSame:
 		role = ""
@@ -268,7 +292,7 @@ func (h *Host) LinkCode(kind, role string) (string, error) {
 	secret := base64.RawURLEncoding.EncodeToString(b)
 	linkMu.Lock()
 	defer linkMu.Unlock()
-	if err := writeCodes(append(readCodes(), linkCode{Hash: pairHash(secret), Expires: time.Now().Add(linkTTL).Unix(), Kind: kind, Role: role})); err != nil {
+	if err := writeCodes(append(readCodes(), linkCode{Hash: pairHash(secret), Expires: time.Now().Add(linkTTL).Unix(), Kind: kind, Role: role, By: by, OnServer: by == MadeOnServer})); err != nil {
 		return "", err
 	}
 	code := "nooklink_" + me.Name + "/" + secret
@@ -282,15 +306,20 @@ func (h *Host) LinkCode(kind, role string) (string, error) {
 	return code, nil
 }
 
-// takeCode spends secret's code and returns it.
-func takeCode(secret string) (linkCode, error) {
+// takeCode spends secret's code and returns it. One whose maker is no longer an admin is spent too, and refused.
+func takeCode(secret string, admins map[string]string) (linkCode, error) {
 	linkMu.Lock()
 	defer linkMu.Unlock()
 	codes := readCodes()
 	h := pairHash(secret)
 	for i, c := range codes {
 		if subtle.ConstantTimeCompare([]byte(c.Hash), []byte(h)) == 1 {
-			writeCodes(slices.Delete(codes, i, i+1))
+			if err := writeCodes(slices.Delete(codes, i, i+1)); err != nil {
+				return linkCode{}, err // it would work a second time
+			}
+			if !c.madeBy(admins) {
+				return linkCode{}, errors.New("the person who made that link code is no longer an admin there. Ask for a new one")
+			}
 			return c, nil
 		}
 	}
@@ -298,7 +327,7 @@ func takeCode(secret string) (linkCode, error) {
 }
 
 // LinkHello is the code maker's side of joining: it records the other server and says who it is.
-func (h *Host) LinkHello(secret string, other LinkSelf) (LinkSelf, error) {
+func (h *Host) LinkHello(secret string, other LinkSelf, admins map[string]string) (LinkSelf, error) {
 	if err := other.check(); err != nil {
 		return LinkSelf{}, err
 	}
@@ -309,7 +338,7 @@ func (h *Host) LinkHello(secret string, other LinkSelf) (LinkSelf, error) {
 	if other.ID == me.ID {
 		return LinkSelf{}, errors.New("that's this server's own code")
 	}
-	c, err := takeCode(secret)
+	c, err := takeCode(secret, admins)
 	if err != nil {
 		return LinkSelf{}, err
 	}
@@ -317,7 +346,7 @@ func (h *Host) LinkHello(secret string, other LinkSelf) (LinkSelf, error) {
 	if kind == LinkManaged {
 		kind = LinkManager // here, the other server manages this one
 	}
-	if err := saveLink(Link{ID: other.ID, Name: other.Name, URL: other.URL, Pub: other.Pub, CA: other.CA, Kind: kind, Role: c.Role, Since: time.Now().Unix()}); err != nil {
+	if err := saveLink(Link{ID: other.ID, Name: other.Name, URL: other.URL, Pub: other.Pub, CA: other.CA, Kind: kind, Role: c.Role, Since: time.Now().Unix(), Told: addressMark(me)}); err != nil {
 		return LinkSelf{}, err
 	}
 	if kind == LinkManager {
@@ -368,7 +397,7 @@ func (h *Host) LinkJoin(code, entity string) (Link, error) {
 	if other.Name != m[1] {
 		return Link{}, fmt.Errorf("%s says it's %s", m[1], other.Name)
 	}
-	l := Link{ID: other.ID, Name: other.Name, URL: other.URL, Pub: other.Pub, CA: other.CA, Since: time.Now().Unix()}
+	l := Link{ID: other.ID, Name: other.Name, URL: other.URL, Pub: other.Pub, CA: other.CA, Since: time.Now().Unix(), Told: addressMark(me)}
 	switch {
 	case other.Kind == LinkSame:
 		l.Kind = LinkSame
@@ -481,13 +510,17 @@ func LinkSend(id, method, path string, body []byte) (json.RawMessage, error) {
 	if !ok {
 		return nil, fmt.Errorf("this server isn't linked with %s", id)
 	}
+	return linkSendTo(context.Background(), l, method, path, body)
+}
+
+func linkSendTo(ctx context.Context, l Link, method, path string, body []byte) (json.RawMessage, error) {
 	k, err := linkKey()
 	if err != nil {
 		return nil, err
 	}
 	ts := strconv.FormatInt(time.Now().Unix(), 10)
 	sig := ed25519.Sign(k, linkMessage(serverID(), l.ID, method, path, ts, body, ""))
-	req, _ := http.NewRequest(method, linkBase(l.Name)+path, bytes.NewReader(body))
+	req, _ := http.NewRequestWithContext(ctx, method, linkBase(l.Name)+path, bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Nook-Link", serverID())
 	req.Header.Set("Nook-Time", ts)
@@ -516,39 +549,16 @@ func LinkUpdate(s LinkSigned) (Link, error) {
 	if other.ID != l.ID || other.Pub != l.Pub {
 		return Link{}, errors.New("a server can change its address, not who it is")
 	}
-	if other.Name != l.Name || other.CA != l.CA {
-		linkAudit(l, "", "address", fmt.Sprintf("%s is now at %s", l.Name, other.Name), true)
-		l.Name, l.URL, l.CA = other.Name, other.URL, other.CA
-		if err := saveLink(l); err != nil {
-			return Link{}, err
-		}
-	}
-	return l, nil
-}
-
-// LinkAnnounce tells every linked server where this one is now. A new address is announced once it answers with
-// its certificate, so they don't switch to it before it works.
-func LinkAnnounce() {
-	me, err := linkSelf()
+	moved := l
+	moved.Name, moved.URL, moved.CA = other.Name, other.URL, other.CA
+	before, after, err := moveLink(l.ID, linkEvent{name: linkMoved, link: moved})
 	if err != nil {
-		return
+		return Link{}, err
 	}
-	if !strings.Contains(me.Name, ":") { // a domain: wait for its certificate
-		deadline := time.Now().Add(linkWait)
-		for linkReady(me.Name) != nil {
-			if time.Now().After(deadline) {
-				log.Printf("links: %s didn't answer with a certificate within %s, so linked servers keep the old address", me.Name, linkWait)
-				return
-			}
-			time.Sleep(linkEvery)
-		}
+	if before.Name != after.Name || before.CA != after.CA {
+		linkAudit(*before, "", "address", fmt.Sprintf("%s is now at %s", before.Name, after.Name), true)
 	}
-	b, _ := json.Marshal(me)
-	for _, l := range GetLinks().Links {
-		if _, err := LinkSend(l.ID, "POST", "/api/v1/link/update", b); err != nil {
-			log.Printf("links: telling %s this server's new address: %v", l.Name, err)
-		}
-	}
+	return *after, nil
 }
 
 // LinkSigned is what a signed request carries, as the dashboard hands it to the helper to check.
@@ -575,7 +585,8 @@ func LinkCheckStatus(err error) int {
 	return 403
 }
 
-// LinkCheck says whether a signed request really comes from a linked server, and returns that link.
+// LinkCheck says whether a signed request really comes from a linked server, and returns that link as it is once
+// the signature has checked out: one removed meanwhile isn't linked.
 func LinkCheck(s LinkSigned) (Link, error) {
 	l, ok := FindLink(s.From)
 	if !ok {
@@ -603,11 +614,11 @@ func LinkCheck(s LinkSigned) (Link, error) {
 	}
 	seenSigs[s.Signature] = now + int64(2*linkSkew/time.Second)
 	seenMu.Unlock()
-	if time.Now().Unix()-l.Seen > 60 { // not a write on every request
-		l.Seen = time.Now().Unix()
-		saveLink(l)
+	_, current, err := moveLink(l.ID, linkEvent{name: linkHeardFrom, link: l, at: now})
+	if err != nil {
+		return Link{}, err
 	}
-	return l, nil
+	return *current, nil
 }
 
 // linkRefused are ops another server may never run here: the links themselves, moves and setups, deploys.
@@ -619,7 +630,7 @@ var linkRefused = map[string]bool{"pairStep": true, "deploy": true, "undeploy": 
 // sent), backups' settings or restores, catalogs, public ports, the dashboard's address, restarting the server.
 var operatorOps = map[string]bool{
 	"overview": true, "headroom": true, "domains": true, "createApp": true, "syncApp": true, "syncAll": true, "reloadCaddy": true,
-	"siteOp": true, "siteLogs": true, "syncLog": true, "instructions": true, "setRepo": true, "setLogin": true, "setLimits": true,
+	"siteOp": true, "siteLogs": true, "syncLog": true, "instructions": true, "appDocs": true, "setRepo": true, "setLogin": true, "setLimits": true,
 	"envGet": true, "envApply": true, "tokenList": true, "tokenCreate": true, "tokenRevoke": true, "appTokens": true, "appTokenRevoke": true,
 	"grant": true, "setDefaultDomain": true, "dnsPlan": true, "dnsSet": true, "notFoundGet": true, "notFoundSet": true,
 	"certs": true, "certSet": true, "certRemove": true, "caddyPlugin": true, "caddyUpgrade": true,
@@ -676,24 +687,31 @@ func LinkServe(s LinkSigned) rpc.Response {
 	return Dispatch(&req)
 }
 
-// LinkRemove ends the link with id here, and tells it so (best effort).
+// LinkRemove ends the link with id here, with whatever is open over it, and then tells the other server (best
+// effort: this one refuses it from here on either way).
 func (h *Host) LinkRemove(id string, tell bool) error {
-	l, ok := FindLink(id)
-	if !ok {
+	l, _, err := moveLink(id, linkEvent{name: linkRemoved})
+	if errors.Is(err, errNotLinked) {
 		return fmt.Errorf("this server isn't linked with %s", id)
 	}
+	if err != nil {
+		return err
+	}
+	h.say("unlinked %s", l.Name)
+	if l.Kind == LinkManager {
+		linkAudit(*l, "", "unlinked", "", true)
+	}
+	if err := linksChanged(); err != nil {
+		h.say("couldn't reach nook's helper (%v). If %s has a page open on this server, it can stay open until you run: systemctl restart nook-helper", err, l.Name)
+	}
 	if tell {
-		if _, err := LinkSend(id, "POST", "/api/v1/link/bye", []byte("{}")); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), linkNoteTimeout)
+		defer cancel()
+		if _, err := linkSendTo(ctx, *l, "POST", "/api/v1/link/bye", []byte("{}")); err != nil {
 			h.say("couldn't tell %s (%v): it keeps its side until it's removed there too, but this server refuses it", l.Name, err)
 		}
 	}
-	if l.Kind == LinkManager {
-		linkAudit(l, "", "unlinked", "", true)
-	}
-	linkMu.Lock()
-	defer linkMu.Unlock()
-	h.say("unlinked %s", l.Name)
-	return writeLinks(slices.DeleteFunc(readLinks(), func(x Link) bool { return x.ID == id }))
+	return nil
 }
 
 // LinkInfo is this server and its links, for the dashboard.
@@ -746,7 +764,7 @@ func LinkSign(id, method, path string) (LinkSignedHeaders, error) {
 func LinkPolicy(id, by, op, detail string) (Link, error) {
 	l, ok := FindLink(id)
 	if !ok {
-		return Link{}, errors.New("this server isn't linked with yours (any more)")
+		return Link{}, errNotLinked
 	}
 	err := LinkAllowed(l, op)
 	if l.Kind == LinkManager {
@@ -760,6 +778,11 @@ func LinkPolicy(id, by, op, detail string) (Link, error) {
 // the dashboard wrote it) and passes each message on with send. Every 25 seconds it pings the other server and
 // sends an empty line on, so a dashboard that's hung up ends it.
 func LinkLive(id string, sub []byte, send func(any) error) error {
+	hold, err := holdLink(id)
+	if err != nil {
+		return fmt.Errorf("this server isn't linked with %s", id)
+	}
+	defer hold.release()
 	h, err := LinkSign(id, "GET", "/api/v1/link/ws")
 	if err != nil {
 		return err
@@ -784,7 +807,10 @@ func LinkLive(id string, sub []byte, send func(any) error) error {
 			select {
 			case <-done:
 				return
-			case <-time.After(25 * time.Second):
+			case <-hold.ended:
+				c.Close()
+				return
+			case <-time.After(linkHoldKeepAlive):
 				c.Ping()
 				if send(struct{}{}) != nil { // the dashboard hung up
 					close(gone)
@@ -800,6 +826,8 @@ func LinkLive(id string, sub []byte, send func(any) error) error {
 			select {
 			case <-gone:
 				return nil
+			case <-hold.ended:
+				return fmt.Errorf("this server isn't linked with %s any more", id)
 			default:
 			}
 			return fmt.Errorf("lost the connection to %s", id)

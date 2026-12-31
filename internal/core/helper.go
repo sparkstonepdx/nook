@@ -50,6 +50,7 @@ func ServeHelper() error {
 	if err != nil {
 		return err
 	}
+	inHelper = true
 	go func() {
 		if err := RestartStale(log.Writer(), false); err != nil {
 			log.Print(err)
@@ -57,8 +58,8 @@ func ServeHelper() error {
 	}()
 	go WatchWildcards()
 	go WatchAppTLS()
-	inHelper = true
 	go WatchOwnDNS()
+	go WatchLinkAddress()
 	go SweepStoreScratch()
 	go (&Host{Out: log.Writer()}).EnsureServerPackages()
 	os.Chown(config.HelperSocket, 0, webGID)
@@ -127,9 +128,12 @@ func handleHelper(c *net.UnixConn, webUID int) {
 		enc := json.NewEncoder(c)
 		send := func(v any) error { c.SetWriteDeadline(time.Now().Add(30 * time.Second)); return enc.Encode(v) }
 		var err error
-		if req.Op == "linkLive" {
+		switch req.Op {
+		case "linkLive":
 			err = LinkLive(req.Params["server"], []byte(req.Params["sub"]), send)
-		} else {
+		case "linkHold":
+			err = HoldLink(req.Params["id"], send)
+		default:
 			err = FollowSiteLog(req.Params["app"], req.Params["site"], send)
 		}
 		if err != nil {
@@ -180,6 +184,7 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		// here is the rest of the instructions.
 		var tok string
 		r := command("nook-admin create "+p["name"], func(h *Host) error {
+			h.By = req.By
 			var err error
 			tok, err = h.CreateToken(CreateOpts{Name: p["name"], Memory: p["memory"], CPU: p["cpu"], Tasks: p["tasks"], Repo: p["repo"]})
 			return err
@@ -265,7 +270,6 @@ func Dispatch(req *rpc.Request) rpc.Response {
 			if err := h.SetDashboardHost(p["host"]); err != nil {
 				return err
 			}
-			go LinkAnnounce() // linked servers reach this one at its new address, once it answers there
 			KickOwnDNS()
 			return nil
 		})
@@ -285,13 +289,7 @@ func Dispatch(req *rpc.Request) rpc.Response {
 			return nil
 		})
 	case "setIPAccess":
-		return command("nook-admin ip-access "+p["on"], func(h *Host) error {
-			if err := h.SetIPAccess(p["on"] == "true"); err != nil {
-				return err
-			}
-			go LinkAnnounce()
-			return nil
-		})
+		return command("nook-admin ip-access "+p["on"], func(h *Host) error { return h.SetIPAccess(p["on"] == "true") })
 	case "updateCheck":
 		if UpdateHooks.Check == nil {
 			return data(nil, errors.New("updates aren't available"))
@@ -307,6 +305,8 @@ func Dispatch(req *rpc.Request) rpc.Response {
 			return data(nil, err)
 		}
 		return data(InstructionsView{Text: InstructionsNoToken(p["app"], p["site"]), Repo: AppRepo(p["app"]), Sites: SiteNames(p["app"])}, nil)
+	case "appDocs":
+		return data(ReadAppDocs(p["app"]))
 	case "setLogin":
 		on := p["on"] == "true"
 		return command("nook-admin login "+p["app"]+" "+map[bool]string{true: "on", false: "off"}[on], func(h *Host) error { return h.SetLogin(p["app"], on) })
@@ -348,6 +348,9 @@ func Dispatch(req *rpc.Request) rpc.Response {
 	case "caddyUpgrade":
 		return command("nook-admin certs upgrade-caddy", func(h *Host) error { return h.UpgradeCaddy() })
 	case "headroom":
+		if p["charts"] == "none" {
+			return data(HeadroomStatus(), nil)
+		}
 		return data(Headroom(p["range"]), nil)
 	case "setLimits":
 		return command("nook-admin limits "+p["app"], func(h *Host) error { return h.SetLimits(p["app"], p["memory"], p["cpu"], p["tasks"]) })
@@ -385,7 +388,7 @@ func Dispatch(req *rpc.Request) rpc.Response {
 	case "links":
 		return data(GetLinks(), nil)
 	case "linkCode":
-		code, err := h.LinkCode(cmp.Or(p["kind"], LinkSame), p["role"])
+		code, err := h.LinkCode(cmp.Or(p["kind"], LinkSame), p["role"], req.By)
 		return data(LinkCodeMade{Code: code}, err)
 	case "linkJoin":
 		return command("nook-admin link join CODE", func(h *Host) error { _, err := h.LinkJoin(req.Secret, p["entity"]); return err })
@@ -407,7 +410,11 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		if err := json.Unmarshal([]byte(req.Set["body"]), &other); err != nil {
 			return data(nil, errors.New("bad request"))
 		}
-		me, err := h.LinkHello(req.Secret, other)
+		var admins map[string]string
+		if err := json.Unmarshal([]byte(req.Set["admins"]), &admins); err != nil {
+			return data(nil, errors.New("bad request"))
+		}
+		me, err := h.LinkHello(req.Secret, other, admins)
 		if err != nil {
 			return rpc.Response{Error: err.Error(), Status: 401}
 		}
@@ -416,6 +423,9 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		r := LinkServe(linkSigned(req))
 		b, _ := json.Marshal(r)
 		return rpc.Response{OK: true, Data: b}
+	case "linksChanged":
+		noticeLinks()
+		return data(struct{}{}, nil)
 	case "ownDNSKick":
 		KickOwnDNS()
 		return data(struct{}{}, nil)
@@ -457,7 +467,9 @@ func Dispatch(req *rpc.Request) rpc.Response {
 			return data(nil, errors.New("bad bundle"))
 		}
 		var out bytes.Buffer
-		tok, err := New(&out).AppMoveIn(b)
+		h := New(&out)
+		h.By = req.By
+		tok, err := h.AppMoveIn(b)
 		if err != nil && tok == "" {
 			return data(nil, fmt.Errorf("%v\n%s", err, out.String()))
 		}
@@ -491,6 +503,7 @@ func Dispatch(req *rpc.Request) rpc.Response {
 			from = " --catalog " + p["catalog"]
 		}
 		return command("nook-admin store install "+p["id"]+from+" --app "+p["app"]+" --site "+p["site"], func(h *Host) error {
+			h.By = req.By
 			return h.StoreInstall(InstallOpts{Catalog: p["catalog"], ID: p["id"], App: p["app"], Site: p["site"], Policy: p["policy"], Version: p["version"], Env: req.Set})
 		})
 	case "catalogAdd":
@@ -545,7 +558,7 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		}
 		return data(TokenListView{Tokens: TokenList(p["app"]), Base: DeployBase(config.Load())}, nil)
 	case "tokenCreate":
-		tok, info, err := TokenCreate(p["app"], p["label"])
+		tok, info, err := TokenCreate(p["app"], p["label"], req.By)
 		if err != nil {
 			return data(nil, err)
 		}

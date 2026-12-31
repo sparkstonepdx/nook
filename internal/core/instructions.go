@@ -174,7 +174,7 @@ e.g. DATABASE_URL for its own private database.
 
 %s/llms.txt lists the docs for the nook version this server runs, one markdown file a section, for you
 or a coding assistant: point it there before it writes nook.json, a workflow or a service.
-`, base)
+`, strings.TrimSuffix(base, "/api/v1/sites/"))
 	if !tokenSection { // the sections after the token's move up one
 		return sectionNumRE.ReplaceAllStringFunc(b.String(), func(m string) string {
 			d := sectionNumRE.FindStringSubmatch(m)[1]

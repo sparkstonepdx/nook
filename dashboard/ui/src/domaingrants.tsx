@@ -7,7 +7,7 @@ import { Confirm, Field, Sheet, StatusBadge } from "./components";
 
 export type Grant = { app: string; kind: string; name: string; ports?: string };
 export type Domains = {
-  baseDomain: string; ip: string; apps: string[]; grants: Grant[];
+  baseDomain: string; baseDomainUnfinished?: boolean; ip: string; apps: string[]; grants: Grant[];
   dns: { type: string; name: string; value: string; note: string }[];
   dashboardHost: string; ipAccess: boolean; ipPort: string; cloudflare?: boolean;
 };

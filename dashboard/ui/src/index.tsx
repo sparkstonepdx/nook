@@ -7,26 +7,29 @@ import "./app.css";
 import { admin, loadSession, onServer, server, user } from "./api";
 import { Nav, Notices, ReloadBanner, ResultSheet, UpdateBanner, UpdateFooter, sayIfUpdated, useUpdate } from "./components";
 import { setupInstall } from "./install";
+import { keepConnected } from "./live";
+import { Docs, otherPage } from "./laterpages";
 import { watchForUpdates } from "./update";
 import Login from "./pages/Login";
 import Invite from "./pages/Invite";
 import Apps from "./pages/Apps";
-import AppPage from "./pages/App";
-import AppDomains from "./pages/AppDomains";
-import AppServices from "./pages/AppServices";
-import Logs from "./pages/Logs";
-import Domains from "./pages/Domains";
-import Services from "./pages/Services";
-import Certificates from "./pages/Certificates";
-import NotFound from "./pages/NotFound";
-import Server from "./pages/Server";
-import Store from "./pages/Store";
-import Users from "./pages/Users";
-import Tokens from "./pages/Tokens";
-import Backups from "./pages/Backups";
-import Env from "./pages/Env";
-import Deploy from "./pages/Deploy";
-import MemberHome from "./pages/MemberHome";
+
+const AppPage = otherPage("AppPage");
+const AppDomains = otherPage("AppDomains");
+const AppServices = otherPage("AppServices");
+const Logs = otherPage("Logs");
+const Domains = otherPage("Domains");
+const Services = otherPage("Services");
+const Certificates = otherPage("Certificates");
+const NotFound = otherPage("NotFound");
+const Server = otherPage("Server");
+const Store = otherPage("Store");
+const Users = otherPage("Users");
+const Tokens = otherPage("Tokens");
+const Backups = otherPage("Backups");
+const Env = otherPage("Env");
+const Deploy = otherPage("Deploy");
+const MemberHome = otherPage("MemberHome");
 
 function Shell(props: ParentProps) {
   onMount(loadSession);
@@ -39,12 +42,24 @@ function Shell(props: ParentProps) {
   return <>{props.children}<ResultSheet /><Notices /></>;
 }
 
-// pages that need a login
+// the one page of an app that people without the dashboard can open too
+const APP_DOCS = /^\/apps\/[^/]+\/docs\/?$/;
+
+// every page notices at once when its login ends (it ran out, or was taken away), and goes to the login page
+function StayConnected() {
+  keepConnected();
+  return null;
+}
+
+// Pages that need a login. MemberHome loads later, and needs an element of its own to load into: straight under the
+// root, Solid loses its place and the page stays blank.
 function Authed(props: ParentProps) {
+  const loc = useLocation();
   return (
     <Show when={user() !== undefined}>
       <Show when={user()} fallback={<Navigate href={`/login?next=${encodeURIComponent(location.pathname + location.search)}`} />}>
-        <Show when={admin()} fallback={<MemberHome />}>
+        <StayConnected />
+        <Show when={admin()} fallback={<Show when={APP_DOCS.test(loc.pathname)} fallback={<div><MemberHome /></div>}><main class="container page">{props.children}</main></Show>}>
           <Nav />
           <Page>{props.children}</Page>
         </Show>
@@ -80,6 +95,7 @@ render(() => (
       <Route path="/apps/:app/sync-log" component={Logs} />
       <Route path="/apps/:app/env" component={Env} />
       <Route path="/apps/:app/deploy" component={Deploy} />
+      <Route path="/apps/:app/docs" component={Docs} />
       <Route path="/server" component={Server} />
       <Route path="/domains" component={Domains} />
       <Route path="/certificates" component={Certificates} />
