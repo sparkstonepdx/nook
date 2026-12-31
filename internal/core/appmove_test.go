@@ -573,6 +573,7 @@ func TestOneMoveOfAnAppAtATime(t *testing.T) {
 	if err := PutAwayAppMove(testJobID); err != nil { // nobody answers, and a person gives up
 		t.Error(err)
 	}
+	s.waitUntil("the job is let go", func() bool { _, running := runningAppMoves.Load(testJobID); return !running })
 	saveAppMoveJob(testJob(jobStarting))
 	if err := PutAwayAppMove(testJobID); err == nil {
 		t.Error("put away a move that's going")
