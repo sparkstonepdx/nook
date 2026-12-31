@@ -619,7 +619,7 @@ var linkRefused = map[string]bool{"pairStep": true, "deploy": true, "undeploy": 
 // sent), backups' settings or restores, catalogs, public ports, the dashboard's address, restarting the server.
 var operatorOps = map[string]bool{
 	"overview": true, "headroom": true, "domains": true, "createApp": true, "syncApp": true, "syncAll": true, "reloadCaddy": true,
-	"siteOp": true, "siteLogs": true, "syncLog": true, "instructions": true, "setRepo": true, "setLogin": true, "setLimits": true,
+	"siteOp": true, "siteLogs": true, "syncLog": true, "instructions": true, "appDocs": true, "setRepo": true, "setLogin": true, "setLimits": true,
 	"envGet": true, "envApply": true, "tokenList": true, "tokenCreate": true, "tokenRevoke": true, "appTokens": true, "appTokenRevoke": true,
 	"grant": true, "setDefaultDomain": true, "dnsPlan": true, "dnsSet": true, "notFoundGet": true, "notFoundSet": true,
 	"certs": true, "certSet": true, "certRemove": true, "caddyPlugin": true, "caddyUpgrade": true,

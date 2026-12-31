@@ -186,6 +186,9 @@ func buildSitePackage(a CatalogApp, bin *os.File, w io.Writer) error {
 	if a.Tokens != nil {
 		man["tokens"] = a.Tokens
 	}
+	if a.Backup != nil {
+		man["backup"] = a.Backup
+	}
 	if a.Listen != "" {
 		man["listen"] = a.Listen
 	}
@@ -195,8 +198,12 @@ func buildSitePackage(a CatalogApp, bin *os.File, w io.Writer) error {
 	if len(a.Provides) > 0 {
 		man["provides"] = a.Provides
 	}
-	manJSON, _ := json.MarshalIndent(man, "", "  ")
-	files := map[string][]byte{"nook.json": manJSON}
+	files := map[string][]byte{}
+	if a.Docs != "" {
+		man["docs"] = storeDocsFile
+		files[storeDocsFile] = []byte(a.Docs)
+	}
+	files["nook.json"], _ = json.MarshalIndent(man, "", "  ")
 	for n, body := range a.Files {
 		files[n] = []byte(body)
 	}

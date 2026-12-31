@@ -21,6 +21,8 @@ func TestDevLive(t *testing.T) {
 	}
 	st, _ := OpenStore(t.TempDir())
 	st.SetPassword("adam", "correct horse battery", "")
+	st.SetPassword("mo", "correct horse battery", "adam")
+	st.SetAccess("mo", Member, []string{"web"})
 	start := time.Now()
 	calls := map[string]int{}
 	s := &Server{Store: st, UI: os.DirFS("../../dashboard/public")}
@@ -34,6 +36,13 @@ func TestDevLive(t *testing.T) {
 			return rpc.Response{OK: true, Data: raw(map[string]any{"baseDomain": "example.com", "apps": []any{app}, "system": map[string]string{"caddy": "active"}, "defaults": map[string]any{}})}
 		case "siteLogs":
 			return rpc.Response{OK: true, Data: raw(map[string]string{"host": "web.example.com", "status": "● nook-site-web--www.service - web.example.com\n     Active: active (running)", "log": "2026-11-28T16:00:00Z INFO web: listening on :9101\n"})}
+		case "appDocs":
+			docs, err := os.ReadFile("testdata/docs.md")
+			if err != nil {
+				return rpc.Response{Error: err.Error()}
+			}
+			site := map[string]string{"site": "www", "url": "https://web.example.com", "text": string(docs)}
+			return rpc.Response{OK: true, Data: raw(map[string]any{"docs": []any{site}, "urls": []string{"https://web.example.com", "https://api.web.example.com"}})}
 		case "links":
 			return rpc.Response{OK: true, Data: raw(map[string]any{"self": map[string]string{"id": "dev-1", "name": "127.0.0.1:8099"}, "links": []any{}})}
 		case "headroom":

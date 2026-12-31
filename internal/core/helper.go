@@ -307,6 +307,8 @@ func Dispatch(req *rpc.Request) rpc.Response {
 			return data(nil, err)
 		}
 		return data(InstructionsView{Text: InstructionsNoToken(p["app"], p["site"]), Repo: AppRepo(p["app"]), Sites: SiteNames(p["app"])}, nil)
+	case "appDocs":
+		return data(ReadAppDocs(p["app"]))
 	case "setLogin":
 		on := p["on"] == "true"
 		return command("nook-admin login "+p["app"]+" "+map[bool]string{true: "on", false: "off"}[on], func(h *Host) error { return h.SetLogin(p["app"], on) })
@@ -348,6 +350,9 @@ func Dispatch(req *rpc.Request) rpc.Response {
 	case "caddyUpgrade":
 		return command("nook-admin certs upgrade-caddy", func(h *Host) error { return h.UpgradeCaddy() })
 	case "headroom":
+		if p["charts"] == "none" {
+			return data(HeadroomStatus(), nil)
+		}
 		return data(Headroom(p["range"]), nil)
 	case "setLimits":
 		return command("nook-admin limits "+p["app"], func(h *Host) error { return h.SetLimits(p["app"], p["memory"], p["cpu"], p["tasks"]) })

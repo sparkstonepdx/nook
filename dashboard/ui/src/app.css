@@ -366,3 +366,12 @@ img.app-coin { background: var(--surface-2, transparent); }
 .cmd { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; padding: var(--space-xs) var(--space-sm); background: var(--surface-2, rgba(0,0,0,.05)); border-radius: var(--radius-sm, 6px); font-size: var(--text-sm); }
 .key-help summary { cursor: pointer; }
 button.link { padding: 0; border: 0; background: none; font: inherit; text-decoration: underline; }
+
+/* an app's own docs */
+.doc { max-width: 46rem; line-height: 1.6; }
+.doc > * { margin-block: 0 var(--space-md); }
+.doc > :is(h2, h3, h4):not(:first-child) { margin-top: var(--space-xl); }
+.doc :is(ul, ol) { padding-inline-start: 1.4em; }
+.doc :is(p, li, td, code), .doc-address { overflow-wrap: anywhere; }
+.doc .table-wrap { margin-inline: 0; }
+.doc td { min-width: 8rem; vertical-align: top; }
