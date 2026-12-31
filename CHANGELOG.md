@@ -1,5 +1,11 @@
 # nook
 
+## 1.75.0
+
+### Minor Changes
+
+- d989fbf: nook is built with Go 1.27, and the dashboard with up-to-date libraries.
+
 ## 1.74.1
 
 ### Patch Changes
