@@ -69,11 +69,8 @@ export async function install() {
 
 /** From the second visit, where the browser can install, unless put off or already installed. */
 export const shouldAskInstall = () =>
-  !askHidden() && !isStandalone() && !wasInstalled() && visits() >= 2 && visits() >= read("install-later") &&
+  !askHidden() && !isStandalone() && !wasInstalled() && visits() >= 2 &&
   (!!installPrompt() || isIOS() || isAndroid());
 
-/** Not now: ask again five visits from now. */
-export function askLater() {
-  write("install-later", read("visits") + 5);
-  setAskHidden(true);
-}
+/** Not now: ask again the next time the dashboard loads. */
+export const askLater = () => { setAskHidden(true); };

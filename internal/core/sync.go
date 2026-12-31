@@ -524,7 +524,11 @@ func (h *Host) writeApp(app string) (appChange, error) {
 		systemctl("restart", unit)
 	}
 	for _, s := range withoutAddress {
+		wasLive := record.Sites[s].State == publishing.Live
 		record.Move(s, publishing.Event{Name: publishing.SetUp})
+		if !wasLive {
+			h.replaceLegacyPreview(u, s)
+		}
 	}
 
 	// hostnames for its own ports: Caddy keeps their certificates for them (apptls.go)

@@ -193,7 +193,7 @@ func TestNothingStartsAnAppThatMoves(t *testing.T) {
 // What's deployed to an app that has left would be deleted with the old copy.
 func TestDeployToAnAppThatMovesIsRefused(t *testing.T) {
 	s := newOneAppServer(t)
-	secret, _, err := TokenCreate("blog", "ci")
+	secret, _, err := TokenCreate("blog", "ci", "")
 	if err != nil {
 		t.Fatal(err)
 	}

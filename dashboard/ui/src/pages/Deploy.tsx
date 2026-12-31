@@ -3,8 +3,14 @@ import { A, useParams } from "@solidjs/router";
 import { api, attempt, say } from "../api";
 import { Field, PageHead, TokenBox, Confirm } from "../components";
 
-type Token = { id: string; app: string; label: string; created: number };
+type Token = { id: string; app: string; label: string; created: number; by?: string };
 type Tokens = { tokens: Token[]; base: string };
+
+const MADE_ON_SERVER = "(on the server)"; // MadeOnServer in internal/core/link.go
+const madeWhere = (token: Token) => {
+  if (!token.by) return "made";
+  return token.by === MADE_ON_SERVER ? "made on the server" : `made by ${token.by}`;
+};
 
 export default function DeployPage() {
   const params = useParams();
@@ -39,7 +45,7 @@ export default function DeployPage() {
             <For each={data()?.tokens} fallback={<li class="row"><span class="empty">No tokens yet. Make one below.</span></li>}>
               {(t) => (
                 <li class="row">
-                  <span class="row-main"><span>{t.label || "no label"}</span><small><span class="mono">{t.id}</span> · made {new Date(t.created * 1000).toLocaleDateString()}</small></span>
+                  <span class="row-main"><span>{t.label || "no label"}</span><small><span class="mono">{t.id}</span> · {madeWhere(t)} {new Date(t.created * 1000).toLocaleDateString()}</small></span>
                   <span class="row-end">
                     <Confirm label="Revoke" yes="Revoke" ask={`Revoke ${t.label || t.id}? Whatever deploys with it will stop working right away.`} onYes={async () => {
                       await attempt("Couldn't revoke it", async () => { await api(`/api/apps/${params.app}/tokens/${t.id}/revoke`, {}); say(`Revoked ${t.id}`, { kind: "success" }); });

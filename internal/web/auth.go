@@ -40,6 +40,7 @@ type Store struct {
 	Dir    string
 	mu     sync.Mutex
 	secret []byte
+	open   map[*opened]bool // what ends when its login may no longer have it (access.go)
 	// OnChange runs (in its own goroutine) after a login is added, changed or removed: linked servers hear of it.
 	OnChange func()
 }
@@ -64,10 +65,12 @@ var (
 	ErrNameTaken   = errors.New("username taken")
 )
 
-func (u User) Admin() bool { return u.Role != Member }
+func (u User) Admin() bool { return u.standing() == adminLogin }
 
 // CanUse: whether u may open the sites of app when its login switch is on.
-func (u User) CanUse(app string) bool { return u.Admin() || slices.Contains(u.Apps, app) }
+func (u User) CanUse(app string) bool {
+	return u.Admin() || (u.standing() == memberLogin && slices.Contains(u.Apps, app))
+}
 
 // readNoFollow refuses symlinks, so even root reading this folder can't be pointed elsewhere.
 func readNoFollow(path string) ([]byte, error) {
@@ -161,69 +164,56 @@ func hashPassword(pw, salt string) string {
 	return hex.EncodeToString(k)
 }
 
-func (s *Store) CheckPassword(name, pw string) bool {
+// CheckPassword is the login name and pw are for. A session is made from what it returns, not from a second look:
+// the password can change in between, and then the session is one that has ended.
+func (s *Store) CheckPassword(name, pw string) (User, bool) {
 	u, ok := s.Users()[name]
 	salt := u.Salt
 	if !ok {
 		salt = strings.Repeat("0", 32) // same work for unknown users: timing doesn't reveal names
 	}
 	h := hashPassword(pw, salt)
-	return ok && subtle.ConstantTimeCompare([]byte(h), []byte(u.Hash)) == 1
+	if !ok || subtle.ConstantTimeCompare([]byte(h), []byte(u.Hash)) != 1 {
+		return User{}, false
+	}
+	return u, true
 }
 
-func withPassword(previous User, existed bool, pw, invitedBy string) User {
+func withPassword(pw string) User {
 	salt := make([]byte, 16)
 	rand.Read(salt)
-	u := User{Salt: hex.EncodeToString(salt), Gen: previous.Gen + 1, Created: previous.Created, InvitedBy: previous.InvitedBy, Role: previous.Role, Apps: previous.Apps, Updated: stamp()}
+	u := User{Salt: hex.EncodeToString(salt)}
 	u.Hash = hashPassword(pw, u.Salt)
-	if !existed {
-		u.Created, u.InvitedBy = time.Now().UTC().Format(time.RFC3339), invitedBy
-	}
 	return u
 }
 
-// SetPassword creates or updates a user; bumping Gen logs out their other sessions.
-func (s *Store) SetPassword(name, pw, invitedBy string) (User, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	m, err := s.users()
-	if err != nil {
-		return User{}, err
-	}
-	previous, existed := m[name]
-	u := withPassword(previous, existed, pw, invitedBy)
-	m[name] = u
-	if err := s.saveUsers(m); err != nil {
-		return User{}, err
-	}
-	s.forgetRemoved(name)
-	s.changed()
-	return u, nil
+// SetPassword changes the password of whoever's session it is, ends their other sessions, and returns the cookie this
+// browser goes on with. It never makes a login: one removed (or removed and made again) since the session started is
+// an error.
+func (s *Store) SetPassword(by dashboardSession, pw string) (cookie string, err error) {
+	cookie = s.SessionCookie(by.user, by.generation+1)
+	renewed, _ := s.readSession(strings.SplitN(cookie, ";", 2)[0])
+	_, err = s.moveLogin(by.user, loginEvent{name: passwordSet, login: withPassword(pw), by: by, renewed: renewed})
+	return cookie, err
 }
 
 // SetAccess makes name an admin (role "") or a member who may use apps. False if there's no such user.
 func (s *Store) SetAccess(name, role string, apps []string) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	m, err := s.users()
-	if err != nil {
-		return false, err
-	}
-	u, ok := m[name]
-	if !ok {
+	_, err := s.moveLogin(name, loginEvent{name: accessSet, login: cleanLogin(User{Role: role, Apps: apps})})
+	return found(err)
+}
+
+// Remove ends name's login everywhere. False if there's no such user.
+func (s *Store) Remove(name string) (bool, error) {
+	_, err := s.moveLogin(name, loginEvent{name: loginRemoved})
+	return found(err)
+}
+
+func found(err error) (bool, error) {
+	if errors.Is(err, ErrNoLogin) {
 		return false, nil
 	}
-	u.Role, u.Apps = role, nil
-	if role == Member {
-		u.Apps = cleanApps(apps)
-	}
-	u.Updated = stamp()
-	m[name] = u
-	if err := s.saveUsers(m); err != nil {
-		return false, err
-	}
-	s.changed()
-	return true, nil
+	return err == nil, err
 }
 
 func cleanApps(apps []string) []string {
@@ -235,36 +225,6 @@ func cleanApps(apps []string) []string {
 	}
 	slices.Sort(out)
 	return out
-}
-
-// Remove writes the tombstone before the login goes, so a failure never leaves a removal linked servers can undo.
-// False if there's no such user.
-func (s *Store) Remove(name string) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	m, err := s.users()
-	if err != nil {
-		return false, err
-	}
-	if _, ok := m[name]; !ok {
-		return false, nil
-	}
-	tombstones, err := s.removed()
-	if err != nil {
-		return false, err
-	}
-	before := maps.Clone(tombstones)
-	tombstones[name] = stamp()
-	if err := s.saveRemoved(tombstones); err != nil {
-		return false, err
-	}
-	delete(m, name)
-	if err := s.saveUsers(m); err != nil {
-		s.saveRemoved(before)
-		return false, err
-	}
-	s.changed()
-	return true, nil
 }
 
 func (s *Store) mac(msg string) string {
@@ -281,7 +241,8 @@ func (s *Store) SessionCookie(name string, gen int) string {
 
 const ClearCookie = "sess=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0"
 
-func (s *Store) SessionUser(cookie string) string {
+// readSession is the session a Cookie header carries, when this server signed it. It may have ended.
+func (s *Store) readSession(cookie string) (dashboardSession, bool) {
 	var v string
 	for _, part := range strings.Split(cookie, ";") {
 		part = strings.TrimSpace(part)
@@ -289,23 +250,49 @@ func (s *Store) SessionUser(cookie string) string {
 			v = strings.TrimPrefix(part, "sess=")
 		}
 	}
-	f := strings.Split(v, ".")
-	if len(f) != 4 {
-		return ""
+	return s.readCookie(v, "")
+}
+
+// readCookie reads user.gen.expiresMillis.hmac, signed for purpose. A username can have dots in it, so it's whatever
+// comes before the last three parts.
+func (s *Store) readCookie(value, purpose string) (dashboardSession, bool) {
+	payload, signature := cutLast(value)
+	if subtle.ConstantTimeCompare([]byte(signature), []byte(s.mac(purpose+payload))) != 1 {
+		return dashboardSession{}, false
 	}
-	payload := f[0] + "." + f[1] + "." + f[2]
-	if subtle.ConstantTimeCompare([]byte(f[3]), []byte(s.mac(payload))) != 1 {
-		return ""
+	rest, expiresText := cutLast(payload)
+	user, generationText := cutLast(rest)
+	generation, err := strconv.Atoi(generationText)
+	if err != nil {
+		return dashboardSession{}, false
 	}
-	exp, err := strconv.ParseInt(f[2], 10, 64)
-	if err != nil || exp < time.Now().UnixMilli() {
-		return ""
+	expires, err := strconv.ParseInt(expiresText, 10, 64)
+	if err != nil {
+		return dashboardSession{}, false
 	}
-	u, ok := s.Users()[f[0]]
-	if !ok || strconv.Itoa(u.Gen) != f[1] {
-		return ""
+	return dashboardSession{id: payload, user: user, generation: generation, expires: time.UnixMilli(expires)}, true
+}
+
+// cutLast splits text at its last dot.
+func cutLast(text string) (before, after string) {
+	i := strings.LastIndexByte(text, '.')
+	if i < 0 {
+		return "", ""
 	}
-	return f[0]
+	return text[:i], text[i+1:]
+}
+
+// Session is the session a Cookie header is logged in with, and its login, read together. Zero for nobody.
+func (s *Store) Session(cookie string) (dashboardSession, User) {
+	session, signed := s.readSession(cookie)
+	if !signed {
+		return dashboardSession{}, User{}
+	}
+	u, current := session.current(s.Users())
+	if !current {
+		return dashboardSession{}, User{}
+	}
+	return session, u
 }
 
 // Invites are signed, so `nook-admin invite` (root) can mint one without writing to this folder.
@@ -357,10 +344,34 @@ func (s *Store) checkInvite(tok string) (*invite, bool) {
 		return nil, false
 	}
 	inv := &invite{By: f[1], Nonce: f[2], Expires: exp}
+	if !s.mayInvite(inv) {
+		return nil, false
+	}
 	if len(f) == 5 && f[3] == Member {
 		inv.Role, inv.Apps = Member, cleanApps(strings.Split(f[4], ","))
 	}
 	return inv, true
+}
+
+// mayInvite: whether the invite's maker is still an admin, so nobody who lost access gets back in with an invite
+// they made before. One made on the server itself (nook-admin invite) has no maker.
+func (s *Store) mayInvite(inv *invite) bool {
+	if inv.By == "" {
+		return true
+	}
+	users, err := s.users()
+	if err != nil {
+		log.Printf("reading logins: %v", err)
+		return false
+	}
+	maker := users[inv.By]
+	if !maker.Admin() {
+		return false
+	}
+	made := time.Unix(inv.Expires, 0).Add(-inviteHours * time.Hour)
+	// one made before the login was is from an earlier login of the same name
+	joined, err := time.Parse(time.RFC3339, maker.Created)
+	return err != nil || !made.Before(joined)
 }
 
 func (s *Store) usedInvites() (map[string]int64, error) {
@@ -384,11 +395,11 @@ func (s *Store) RedeemInvite(tok, name, pw string) (User, error) {
 	if !ok {
 		return User{}, ErrInviteSpent
 	}
-	m, err := s.users()
+	all, err := s.readLogins()
 	if err != nil {
 		return User{}, err
 	}
-	if _, taken := m[name]; taken {
+	if all.users[name].standing() != noLogin {
 		return User{}, ErrNameTaken
 	}
 	used, err := s.usedInvites()
@@ -402,14 +413,12 @@ func (s *Store) RedeemInvite(tok, name, pw string) (User, error) {
 	if err := s.saveUsedInvites(used); err != nil {
 		return User{}, err
 	}
-	u := withPassword(User{}, false, pw, inv.By)
-	u.Role, u.Apps = inv.Role, inv.Apps
-	m[name] = u
-	if err := s.saveUsers(m); err != nil {
+	u := withPassword(pw)
+	u.Created, u.InvitedBy, u.Role, u.Apps = time.Now().UTC().Format(time.RFC3339), inv.By, inv.Role, inv.Apps
+	made, err := s.moveLoginLocked(name, loginEvent{name: loginMade, login: u})
+	if err != nil {
 		s.saveUsedInvites(before)
 		return User{}, err
 	}
-	s.forgetRemoved(name)
-	s.changed()
-	return u, nil
+	return made, nil
 }

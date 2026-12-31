@@ -180,7 +180,7 @@ func StartAppMove(app, from, to, by string) (AppMoveJob, error) {
 	}
 	id := make([]byte, appMoveIDBytes)
 	rand.Read(id)
-	job := AppMoveJob{ID: hex.EncodeToString(id), App: app, From: from, FromName: serverName(from), To: to, ToName: serverName(to), By: by, Started: time.Now().UTC(), State: jobLeaving}
+	job := AppMoveJob{ID: hex.EncodeToString(id), App: app, From: from, FromName: movingServerName(from), To: to, ToName: movingServerName(to), By: by, Started: time.Now().UTC(), State: jobLeaving}
 	leaving, err := job.ask(from, AppMoveAsk{Step: stepCanLeave})
 	if err := couldNotBegin(job.FromName, leaving, err); err != nil {
 		return AppMoveJob{}, err
@@ -223,7 +223,7 @@ func couldNotBegin(server string, answer AppMoveAnswer, err error) error {
 	return nil
 }
 
-func serverName(id string) string {
+func movingServerName(id string) string {
 	if link, ok := FindLink(id); ok {
 		return link.Name
 	}

@@ -5,6 +5,7 @@ package core
 // deploy tokens still work for scripts. The switch is a file in the state folder, so it survives deploys.
 
 import (
+	"cmp"
 	"errors"
 	"os"
 	"path/filepath"
@@ -47,12 +48,15 @@ func (h *Host) SetLogin(app string, on bool) error {
 }
 
 // syncLoginApps republishes every app with its login on (their sites send people to the dashboard's address).
-func (h *Host) syncLoginApps() {
+func (h *Host) syncLoginApps() error {
+	var firstErr error
 	for _, a := range Apps() {
 		if AppLogin(a) {
 			if err := h.Sync(a); err != nil {
 				h.say("%s: %v", a, err)
+				firstErr = cmp.Or(firstErr, err)
 			}
 		}
 	}
+	return firstErr
 }

@@ -29,7 +29,7 @@ func (s *Server) appTokens(op string, keys ...string) func(*ctx) (any, error) {
 			}
 		}
 		server := c.r.Header.Get("X-Nook-Server")
-		if user := s.Store.Users()[c.me]; !user.Admin() {
+		if user := c.login; !user.Admin() {
 			if server != "" {
 				return nil, fail(403, "Only admins can do that.")
 			}

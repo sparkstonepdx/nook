@@ -45,7 +45,7 @@ var Ops = map[string]bool{
 	"services": true, "bind": true, "unbind": true, "migrate": true, "migrateCallOff": true, "instructions": true, "appDocs": true, "setRepo": true, "setLogin": true, "setPorts": true, "ciEnv": true,
 	"store": true, "storeJobs": true, "backupStatus": true, "appDisk": true, "pairStep": true, "moveResume": true, "backupSetup": true, "backupRun": true, "backupSnapshots": true, "backupRestore": true, "backupSkip": true, "storeInstall": true, "storeUpdate": true, "storePolicy": true, "storeServerPackages": true, "catalogAdd": true, "headroom": true, "setLimits": true, "catalogRemove": true, "storeImage": true, "certs": true, "certSet": true, "certRemove": true, "caddyPlugin": true, "caddyUpgrade": true,
 	"directory": true, "directorySet": true, "dnsPlan": true, "dnsSet": true,
-	"links": true, "linkCode": true, "linkJoin": true, "linkRemove": true, "linkHello": true, "linkServe": true, "linkCheck": true, "linkCA": true, "ownDNS": true, "ownDNSSet": true, "ownDNSKick": true, "linkUpdate": true, "linkSend": true, "linkAudit": true, "linkSign": true, "linkPolicy": true,
+	"links": true, "linkCode": true, "linkJoin": true, "linkRemove": true, "linkHello": true, "linkServe": true, "linkCheck": true, "linkCA": true, "ownDNS": true, "ownDNSSet": true, "ownDNSKick": true, "linkUpdate": true, "linkSend": true, "linkAudit": true, "linkSign": true, "linkPolicy": true, "linkHold": true, "linksChanged": true,
 	"appMoveOut": true, "appMoveIn": true, "appMoveStep": true, "appMoveStart": true, "appMoves": true, "appMoveCallOff": true, "appMovePutAway": true, "appMoveByHand": true,
 	"serverScan": true, "serverSetup": true, "serverSetupStatus": true, "serverSetupInfo": true,
 	"systemStatus": true, "systemCheck": true, "systemUpdate": true, "systemAuto": true, "systemRestart": true,
@@ -152,9 +152,9 @@ func ReadRequest(r io.Reader) (*Request, error) {
 	return &req, nil
 }
 
-// Streams the helper sends as JSON lines until the caller hangs up: what's appended to a site's log, and a linked
-// server's live topic.
-var Streams = map[string]bool{"siteLogsFollow": true, "linkLive": true}
+// Streams the helper sends as JSON lines until the caller hangs up: what's appended to a site's log, a linked
+// server's live topic, and a link for as long as there is one.
+var Streams = map[string]bool{"siteLogsFollow": true, "linkLive": true, "linkHold": true}
 
 // Stream asks the helper for a stream and returns it: one JSON value a line. Close it to stop.
 func Stream(socket string, req Request) (io.ReadCloser, error) {

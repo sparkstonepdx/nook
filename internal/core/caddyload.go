@@ -126,6 +126,12 @@ func (h *Host) recordLoad(failure error) {
 			continue
 		}
 		record, _ := publishing.Read(app)
+		var notLiveYet []string
+		for site, status := range record.Sites {
+			if status.State != publishing.Live {
+				notLiveYet = append(notLiveYet, site)
+			}
+		}
 		text := appConfig(app)
 		digest := configDigest(text)
 		if failure != nil && record.Loaded != digest {
@@ -137,6 +143,11 @@ func (h *Host) recordLoad(failure error) {
 		}
 		if err := publishing.Write(app, u.GID, record); err != nil {
 			h.say("%s: couldn't note what's live: %v", app, err)
+		}
+		for _, site := range notLiveYet {
+			if record.Sites[site].State == publishing.Live {
+				h.replaceLegacyPreview(u, site)
+			}
 		}
 	}
 }

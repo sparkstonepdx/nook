@@ -72,7 +72,7 @@ func TestLinkForward(t *testing.T) {
 	})
 
 	alphaStore, _ := OpenStore(t.TempDir())
-	alphaStore.SetPassword("adam", "correct horse battery", "")
+	addLogin(alphaStore, "adam", "correct horse battery", "")
 	alpha := &Server{Store: alphaStore}
 	var local []string
 	alpha.Socket = fakeHelper(t, func(req *rpc.Request) rpc.Response {
@@ -127,9 +127,9 @@ func TestLinkForward(t *testing.T) {
 	}
 
 	// logins cross both ways in one exchange
-	betaStore.SetPassword("sam", "correct horse battery 2", "")
+	addLogin(betaStore, "sam", "correct horse battery 2", "")
 	alpha.SyncUsers()
-	if !alphaStore.CheckPassword("sam", "correct horse battery 2") || !betaStore.CheckPassword("adam", "correct horse battery") {
+	if !passwordWorks(alphaStore, "sam", "correct horse battery 2") || !passwordWorks(betaStore, "adam", "correct horse battery") {
 		t.Fatal("logins didn't cross")
 	}
 

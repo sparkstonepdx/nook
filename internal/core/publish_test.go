@@ -115,6 +115,36 @@ func TestAddressGoesToWhoeverWasRefusedIt(t *testing.T) {
 	}
 }
 
+func TestTheDashboardsOldAddressGoesToWhoeverWasRefusedIt(t *testing.T) {
+	for name, move := range map[string]func(*Host) error{
+		"changed": func(h *Host) error { return h.SetDashboardHost("new.example.com") },
+		"finished after a restart": func(h *Host) error {
+			if _, err := startDashboardHost("new.example.com"); err != nil {
+				return err
+			}
+			resumeServerNames(h)
+			return nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := newTestServer(t)
+			server.write(config.DashboardEnv, "DASHBOARD_HOST=blog.example.com\n")
+			server.app("wren")
+			server.deploy("wren", "blog", "index.html", "hi")
+			server.mustSync("wren")
+			if state := server.state("wren", "blog").State; state != publishing.Refused {
+				t.Fatalf("%s at the dashboard's address", state)
+			}
+			if err := move(New(io.Discard)); err != nil {
+				t.Fatal(err)
+			}
+			if state := server.state("wren", "blog").State; state != publishing.Live {
+				t.Errorf("%s: the address is free, and nothing published it", state)
+			}
+		})
+	}
+}
+
 func TestUpdatingNookDoesNotRestartApps(t *testing.T) {
 	server := newTestServer(t)
 	server.app("wren")
@@ -295,7 +325,7 @@ func TestDeployAnswers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := addTokenLocked("wren", "test", token); err != nil {
+	if _, err := addTokenLocked("wren", "test", MadeOnServer, token); err != nil {
 		t.Fatal(err)
 	}
 	upload, _ := os.Open(os.DevNull)

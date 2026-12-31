@@ -538,7 +538,7 @@ func (h *Host) appMoveToken(ask AppMoveAsk, refused func(error) AppMoveAnswer) A
 	if record.TokenID != "" {
 		TokenRevoke(ask.App, record.TokenID)
 	}
-	secret, info, err := TokenCreate(ask.App, movedTokenLabel)
+	secret, info, err := TokenCreate(ask.App, movedTokenLabel, ask.By)
 	if err != nil {
 		return refused(err)
 	}
