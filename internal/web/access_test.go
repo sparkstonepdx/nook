@@ -484,3 +484,43 @@ func TestMembersTabGetsNoValuesAndEndsWithTheirLogin(t *testing.T) {
 		t.Fatal("still open after their login was removed")
 	}
 }
+
+func TestUsernamesWithDots(t *testing.T) {
+	s := loginServer(t)
+	for _, name := range []string{"ann.lee", "a.5.9", "..", "5.5"} {
+		u, err := addLogin(s.Store, name, testPassword, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := postJSON(s, "/api/login", `{"user":"`+name+`","password":"`+testPassword+`"}`, "")
+		cookie := strings.SplitN(w.Header().Get("Set-Cookie"), ";", 2)[0]
+		if session, login := s.Store.Session(cookie); session.user != name || !login.Admin() {
+			t.Errorf("%s logged in as %q", name, session.user)
+		}
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Cookie", strings.SplitN(s.Store.siteCookie("notes.example.com", name, u.Gen), ";", 2)[0])
+		if got, _ := s.Store.siteUser(r, "notes.example.com"); got != name {
+			t.Errorf("%s is %q on an app's site", name, got)
+		}
+		if got, _ := s.Store.siteUser(r, "other.example.com"); got != "" {
+			t.Errorf("%s's cookie for one site worked on another", name)
+		}
+	}
+}
+
+func TestBrokenSessionCookies(t *testing.T) {
+	s := loginServer(t).Store
+	u := s.Users()["ada"]
+	good := strings.TrimPrefix(strings.SplitN(s.SessionCookie("ada", u.Gen), ";", 2)[0], "sess=")
+	site := strings.TrimPrefix(strings.SplitN(s.siteCookie("notes.example.com", "ada", u.Gen), ";", 2)[0], siteCookie+"=")
+	unnamed := fmt.Sprintf("%d.%d", u.Gen, time.Now().Add(time.Hour).UnixMilli())
+	for _, value := range []string{"", ".", "...", "ada", good + "x", "x" + good, "x." + good, strings.Replace(good, "ada", "sam", 1), site,
+		"card." + s.mac("card"), unnamed + "." + s.mac(unnamed), "." + unnamed + "." + s.mac("."+unnamed)} {
+		if session, login := s.Session("sess=" + value); session.user != "" || login.isLogin() {
+			t.Errorf("%q logged in as %q", value, session.user)
+		}
+	}
+	if session, _ := s.Session("sess=" + good); session.user != "ada" {
+		t.Error("the good one didn't")
+	}
+}

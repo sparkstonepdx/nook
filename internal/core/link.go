@@ -267,7 +267,7 @@ func writeCodes(c []linkCode) error {
 	return config.WriteAtomic(codesPath(), b, 0o600)
 }
 
-// MadeOnServer is LinkCode's by for nook-admin: not a name a dashboard login can have.
+// MadeOnServer is who made what nook-admin made: not a name a dashboard login can have.
 const MadeOnServer = "(on the server)"
 
 // LinkCode makes a one-time code another server takes to link with this one: kind LinkSame for another server
