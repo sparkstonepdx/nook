@@ -1,5 +1,13 @@
 # nook
 
+## 1.77.0
+
+### Minor Changes
+
+- 5d3b96b: The Deploy page and `nook-admin token list` say who made each deploy token, so you know which to revoke when someone leaves. Tokens made before this version don't say.
+  
+  People with a dot in their username, like `ann.lee`, stay logged in. Before, they went straight back to the login page.
+
 ## 1.76.3
 
 ### Patch Changes
