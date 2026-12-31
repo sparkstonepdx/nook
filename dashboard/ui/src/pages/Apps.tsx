@@ -2,7 +2,7 @@ import { A } from "@solidjs/router";
 import { For, Show, createSignal, onMount } from "solid-js";
 import { api, onServer, server, setResult, type CmdResult } from "../api";
 import { appIssues, capitalized, mainSiteOf, siteIssue, siteState, sortedSites, watcherStopped, type App, type Overview } from "../apps";
-import { Field, PageHead, Sheet, TokenBox } from "../components";
+import { AppNameInput, Field, PageHead, Sheet, TokenBox } from "../components";
 import { loadDirectory } from "../directory";
 import { ago } from "../format";
 import { Meters, type Headroom } from "../headroom";
@@ -129,7 +129,7 @@ function NewApp(props: { open: boolean; defaults: Overview["defaults"]; onClose:
     <Sheet open={props.open} title="New app" onClose={props.onClose}
       footer={<><button class="btn btn-secondary" onClick={props.onClose}>Cancel</button><button class="btn" type="submit" form="new-app">Create</button></>}>
       <form id="new-app" onSubmit={submit}>
-        <Field label="Name"><input class="input" name="name" required pattern="[a-z][a-z0-9\-]{1,23}" placeholder="myapp" autocomplete="off" /></Field>
+        <Field label="Name"><AppNameInput class="input" name="name" placeholder="myapp" /></Field>
         <Show when={targets().length > 1}>
           <Field label="Server">
             <select class="select" name="on" value={current()?.id ?? ""}>
