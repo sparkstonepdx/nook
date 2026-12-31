@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -37,7 +38,7 @@ type Conn struct {
 	r      *bufio.Reader
 	client bool // a client masks what it sends
 	wmu    sync.Mutex
-	closed bool
+	closed atomic.Bool
 }
 
 func accept(key string) string {
@@ -146,7 +147,7 @@ func (e *HandshakeError) Error() string {
 func (c *Conn) writeFrame(op byte, p []byte) error {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
-	if c.closed {
+	if c.closed.Load() {
 		return ErrClosed
 	}
 	h := []byte{0x80 | op}
@@ -252,14 +253,10 @@ func (c *Conn) ReadText() ([]byte, error) {
 	}
 }
 
-// Close ends the connection.
+// Close ends the connection at once, a message half sent to a side that isn't reading included.
 func (c *Conn) Close() error {
-	c.wmu.Lock()
-	if c.closed {
-		c.wmu.Unlock()
+	if c.closed.Swap(true) {
 		return nil
 	}
-	c.closed = true
-	c.wmu.Unlock()
 	return c.c.Close()
 }

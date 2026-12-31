@@ -318,8 +318,7 @@ func main() {
 			fmt.Printf("The dashboard is at https://%s once its certificate comes (its DNS has to point here).\n", strings.ToLower(strings.TrimSpace(args[0])))
 		}
 		if len(core.GetLinks().Links) > 0 {
-			fmt.Println("Telling linked servers the new address once it answers (up to 4 minutes)...")
-			core.LinkAnnounce()
+			fmt.Println("nook tells your linked servers the new address as soon as it answers there.")
 		}
 	case "link":
 		needRoot()
@@ -343,7 +342,7 @@ func main() {
 			} else if len(args) != 1 {
 				die(fmt.Errorf("usage: nook-admin link code [--manage operator|admin]"))
 			}
-			code, err := h.LinkCode(kind, role)
+			code, err := h.LinkCode(kind, role, core.MadeOnServer)
 			die(err)
 			fmt.Printf("On the other server, within 24 hours: Server page, Linked servers, Link, and paste\n\n  %s\n\nor run nook-admin link join CODE there. Keep it private: whoever has it can act on this server.\n", code)
 		case (len(args) == 2 || len(args) == 3) && args[0] == "join":
