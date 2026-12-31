@@ -48,7 +48,10 @@ func ServeHelper() error {
 	if WatchSites() {
 		go retirePathUnits()
 	}
-	// after the watcher, which publishes for the apps these start; before anyone can ask for a new move
+	if _, err := FollowUpdates(log.Writer()); err != nil {
+		log.Printf("couldn't follow the Store's updates: %v", err)
+	}
+	// after those two, which go on with the apps these start; before anyone can ask for a new move
 	(&Host{S: config.Load(), Out: log.Writer()}).recoverMove()
 	go recoverFrozen()
 	os.Remove(config.HelperSocket)
@@ -511,7 +514,8 @@ func Dispatch(req *rpc.Request) rpc.Response {
 			from = " --catalog " + p["catalog"]
 		}
 		return command("nook-admin store install "+p["id"]+from+" --app "+p["app"]+" --site "+p["site"], func(h *Host) error {
-			return h.StoreInstall(InstallOpts{Catalog: p["catalog"], ID: p["id"], App: p["app"], Site: p["site"], Policy: p["policy"], Version: p["version"], Env: req.Set})
+			_, err := h.StoreInstall(InstallOpts{Catalog: p["catalog"], ID: p["id"], App: p["app"], Site: p["site"], Policy: p["policy"], Version: p["version"], Env: req.Set})
+			return err
 		})
 	case "catalogAdd":
 		s, err := AddCatalog(p["source"])

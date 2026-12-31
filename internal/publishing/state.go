@@ -128,6 +128,9 @@ const (
 	exitFailed  = 4
 )
 
+// ExitReplaced is how `nook internal-swap` says that someone deployed other files in the meantime.
+const ExitReplaced = 5
+
 func (a Answer) ExitCode() int {
 	switch a {
 	case AnswerLive:

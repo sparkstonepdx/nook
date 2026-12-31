@@ -61,6 +61,32 @@ func (t syncTurn) next(event turnEvent) (turn syncTurn, start bool) {
 	}
 }
 
+// appTurns runs one thing at a time for each app: again, once, when something changed during a run.
+type appTurns struct {
+	run   func(app string)
+	mu    sync.Mutex
+	turns map[string]syncTurn
+}
+
+// changed asks for a run for app: now, or right after the one that's going.
+func (t *appTurns) changed(app string) {
+	if t.move(app, filesChanged) {
+		go func() {
+			t.run(app)
+			for t.move(app, syncFinished) {
+				t.run(app)
+			}
+		}()
+	}
+}
+
+func (t *appTurns) move(app string, event turnEvent) (start bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.turns[app], start = t.turns[app].next(event)
+	return start
+}
+
 type folderKind int
 
 const (
@@ -92,13 +118,11 @@ var folderChanges = map[folderKind]uint32{
 }
 
 type siteWatcher struct {
+	appTurns
 	runSync func(app string) error
 	queue   *inotify.Watcher
 	folders map[int]watchedFolder // only the goroutine reading the queue uses it, once started
-
-	mu    sync.Mutex
-	turns map[string]syncTurn
-	ended error // why it stopped watching, if it did
+	ended   error                 // why it stopped watching, if it did
 }
 
 // startSyncService runs one sync and waits for it.
@@ -117,7 +141,8 @@ func newSiteWatcher(runSync func(app string) error) (*siteWatcher, error) {
 	if err != nil {
 		return nil, err
 	}
-	w := &siteWatcher{runSync: runSync, queue: queue, folders: map[int]watchedFolder{}, turns: map[string]syncTurn{}}
+	w := &siteWatcher{runSync: runSync, queue: queue, folders: map[int]watchedFolder{}}
+	w.appTurns = appTurns{run: w.syncApp, turns: map[string]syncTurn{}}
 	for path, kind := range map[string]folderKind{config.UnwatchedDir: unwatchedApps, config.PausedDir: pausedApps, config.SyncAskedDir: syncsAskedFor} {
 		os.MkdirAll(path, 0o755)
 		err = errors.Join(err, w.watch(path, watchedFolder{kind: kind}))
@@ -235,27 +260,8 @@ func sitesEventMatters(event inotify.Event) bool {
 	return !strings.HasPrefix(event.Name, ".")
 }
 
-// changed asks for a sync of app: now, or right after the one that's running.
-func (w *siteWatcher) changed(app string) {
-	if w.move(app, filesChanged) {
-		go func() {
-			w.syncApp(app)
-			for w.move(app, syncFinished) {
-				w.syncApp(app)
-			}
-		}()
-	}
-}
-
-func (w *siteWatcher) move(app string, event turnEvent) (start bool) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.turns[app], start = w.turns[app].next(event)
-	return start
-}
-
 func (w *siteWatcher) syncApp(app string) {
-	if _, err := LookupApp(app); err != nil || isUnwatched(app) || isPaused(app) || AppsHeld() != nil {
+	if _, err := LookupApp(app); err != nil || onHold(app) {
 		return // whatever ends that says so, and the app is looked at again then
 	}
 	os.Remove(syncAskedPath(app))
@@ -299,14 +305,11 @@ func changedSinceSync(app string) bool {
 	return anySite(app, func(status publishing.Status) bool { return status.State == publishing.Waiting })
 }
 
-// stillWaiting says whether something of app's is on its way to being live.
-func stillWaiting(app string) bool {
-	return anySite(app, func(status publishing.Status) bool { return status.State.Answer() == publishing.AnswerWaiting })
-}
-
 // publishingBehind says whether app needs a sync: something changed, or the last one didn't get it live.
 func publishingBehind(app string) bool {
-	return fileExists(syncAskedPath(app)) || stillWaiting(app) || anySite(app, func(status publishing.Status) bool { return status.State == publishing.LoadFailed })
+	return fileExists(syncAskedPath(app)) || anySite(app, func(status publishing.Status) bool {
+		return status.State.Answer() == publishing.AnswerWaiting || status.State == publishing.LoadFailed
+	})
 }
 
 func anySite(app string, matches func(publishing.Status) bool) bool {
@@ -340,6 +343,7 @@ func isUnwatched(app string) bool { return fileExists(unwatchedPath(app)) }
 func stopWatching(app string) {
 	os.MkdirAll(config.UnwatchedDir, 0o755)
 	os.WriteFile(unwatchedPath(app), nil, 0o644)
+	noteHold()
 }
 
 // watchAgain also publishes what changed in between: the helper sees the mark go.

@@ -156,21 +156,26 @@ func TestStoreLeavesHeldAppsAlone(t *testing.T) {
 	for _, state := range heldStates {
 		t.Run(string(state), func(t *testing.T) {
 			s := newOneAppServer(t)
-			s.offer("2.0.0")
-			s.installed("1.0.0")
+			s.installed("kettle")
+			s.offer("2.0.0", "kettle")
 			s.hold(state)
-			s.deploysAnswer(publishing.AnswerFailed.ExitCode()) // what it would get, since nothing starts
 			h := New(io.Discard)
 			for _, force := range []bool{false, true} {
 				if err := h.StoreUpdate("kettle", force); err == nil || err.Error() != AppsHeld().Error() {
 					t.Errorf("update, force %v: %v", force, err)
 				}
 			}
-			if err := h.StoreInstall(InstallOpts{ID: "kettle", App: "another", Site: "another"}); err == nil || err.Error() != AppsHeld().Error() {
+			if err := beginUpdate("kettle", pendingUpdate{To: "2.0.0"}); err == nil || err.Error() != AppsHeld().Error() {
+				t.Errorf("an update whose download finished: %v", err)
+			}
+			if _, err := h.StoreInstall(InstallOpts{ID: "kettle", App: "another", Site: "another"}); err == nil || err.Error() != AppsHeld().Error() {
 				t.Errorf("install: %v", err)
 			}
+			if jobs := StoreJobs(); len(jobs) > 0 {
+				t.Errorf("downloaded and set up what can't run: %+v", jobs)
+			}
 			h.StoreCheck() // the nightly one; the stand-in catalog can't be refreshed, which is all it complains about
-			if rec := readInstalled()["kettle"]; rec.Version != "1.0.0" || rec.Failed != "" || rec.LastError != "" {
+			if rec := readInstalled()["kettle"]; rec.Version != "1.0.0" || rec.Failed != "" || rec.LastError != "" || rec.Update != nil {
 				t.Errorf("the update counts as tried, so it wouldn't be tried again: %+v", rec)
 			}
 		})

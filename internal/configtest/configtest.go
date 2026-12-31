@@ -14,7 +14,7 @@ func Under(t *testing.T) string {
 	for _, path := range []*string{
 		&config.ConfigFile, &config.DashboardEnv, &config.UpdateEnv, &config.GrantsFile, &config.PortsFile, &config.FirewallFile,
 		&config.TokensFile, &config.BindingsFile, &config.StoreFile, &config.StateDir, &config.EnvDir, &config.SSHKeysDir,
-		&config.LogDir, &config.LibDir, &config.WWWDir, &config.PublishDir, &config.CaddyLoaded, &config.UnwatchedDir, &config.SyncAskedDir, &config.PausedDir,
+		&config.LogDir, &config.LibDir, &config.WWWDir, &config.PublishDir, &config.CaddyLoaded, &config.UnwatchedDir, &config.SyncAskedDir, &config.PausedDir, &config.LastHold,
 		&config.RuntimeDir, &config.CaddyDir, &config.CaddyAppsDir, &config.AdminCaddy, &config.Caddyfile, &config.WebStateDir,
 		&config.HelperSocket, &config.WebSocket, &config.LockFile, &config.AppsDir, &config.UnitsDir, &config.AppBin, &config.HostBin,
 	} {

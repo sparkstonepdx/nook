@@ -4,8 +4,8 @@ package core
 //
 // One value says so: the state in move.json. No file means this server runs its apps as usual. While there is a file
 // the apps stay stopped, whatever asks for them: every app unit has a systemd condition on that file (ensureMoveGate),
-// and nothing in sites/ is published (publish, siteWatcher). What arrives in the meantime is published when the apps
-// start here again. Backups are refused too, since both servers back up
+// nothing in sites/ is published (publish, siteWatcher) and no store update goes further (updateStep). Both go on when
+// the apps start here again, or on the new server, which gets them in the last backup. Backups are refused too, since both servers back up
 // under the same name and the daily clean-up keeps only the newest backup of each day.
 //
 // moveBy is the only function that changes it, and nextMoveState is the table. The file never goes in a backup and is
@@ -171,30 +171,24 @@ func moveBy(event moveEvent, work moveWork) error {
 	if err != nil {
 		return err
 	}
-	if work.beforeSaving != nil {
-		if err := work.beforeSaving(before); err != nil {
-			return err
+	err = betweenSteps(func() error {
+		if work.beforeSaving != nil {
+			if err := work.beforeSaving(before); err != nil {
+				return err
+			}
 		}
-	}
-	if after != before {
-		if err := betweenSyncs(func() error { return saveMoveState(after) }); err != nil {
-			return err
+		if after == before {
+			return nil
 		}
+		return saveMoveState(after)
+	})
+	if err != nil {
+		return err
 	}
 	if work.afterSaving != nil {
 		return work.afterSaving(before)
 	}
 	return nil
-}
-
-// betweenSyncs does work while no sync runs: one that's going finishes first, and the next one sees what changed.
-func betweenSyncs(work func() error) error {
-	unlock, err := Lock()
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	return work()
 }
 
 // saveMoveState writes the state through to the disk, so a power cut right after can't bring the apps back.

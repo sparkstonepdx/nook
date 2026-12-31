@@ -94,10 +94,15 @@ func pausedPath(app string) string { return filepath.Join(config.PausedDir, app)
 
 func isPaused(app string) bool { return fileExists(pausedPath(app)) }
 
-// freezeApp pauses app between two syncs. No sync touches it until thawApp: a service that's restarted while it's
+func anyPaused() bool {
+	marks, _ := os.ReadDir(config.PausedDir)
+	return len(marks) > 0
+}
+
+// freezeApp pauses app between two steps. No sync touches it until thawApp: a service that's restarted while it's
 // paused can't stop properly, and is killed.
 func freezeApp(app string) bool {
-	err := betweenSyncs(func() error {
+	err := betweenSteps(func() error {
 		os.MkdirAll(config.PausedDir, 0o755)
 		return os.WriteFile(pausedPath(app), nil, 0o644)
 	})
@@ -115,7 +120,8 @@ func freezeApp(app string) bool {
 func thawApp(app string) {
 	systemctl("thaw", sliceUnit(app))
 	if isPaused(app) {
-		betweenSyncs(func() error { return os.Remove(pausedPath(app)) })
+		noteHold()
+		betweenSteps(func() error { return os.Remove(pausedPath(app)) })
 	}
 }
 

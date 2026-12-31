@@ -96,6 +96,21 @@ func main() {
 		if err := unpack(os.Args[2], os.Stdin, max); err != nil {
 			die("%v", err)
 		}
+	case "internal-stage": // run by nook-admin as this app's user: a store package (tar.gz on stdin), ready to swap in; prints its version
+		if len(os.Args) != 4 || !names.Site(os.Args[2]) {
+			os.Exit(2)
+		}
+		max, _ := strconv.ParseInt(os.Args[3], 10, 64)
+		version, err := stageUpdate(os.Args[2], os.Stdin, max)
+		if err != nil {
+			die("%v", err)
+		}
+		fmt.Println(version)
+	case "internal-swap": // run by nook-admin as this app's user: the staged VERSION in place of BEFORE ("" for none)
+		if len(os.Args) != 5 || !names.Site(os.Args[2]) {
+			os.Exit(2)
+		}
+		os.Exit(swapUpdate(os.Args[2], os.Args[3], os.Args[4]))
 	case "internal-read-manifest": // run by nook-admin as this app's user: sites/SITE/nook.json
 		if len(os.Args) != 3 || !names.Site(os.Args[2]) {
 			os.Exit(2)
@@ -181,6 +196,7 @@ func site(args []string) int {
 			die("%s isn't a folder", src)
 		}
 		next, old := filepath.Join(sites, ".new-"+s), filepath.Join(sites, ".old-"+s)
+		unlock := lockSites(sites)
 		os.RemoveAll(next)
 		os.RemoveAll(old)
 		if move {
@@ -199,6 +215,7 @@ func site(args []string) int {
 			die("%v", err)
 		}
 		os.RemoveAll(old)
+		unlock()
 		kind := "static"
 		var man struct {
 			Kind string `json:"kind"`

@@ -30,6 +30,7 @@ var (
 	UnwatchedDir = "/run/nook-unwatched"         // apps whose sites/ nook doesn't publish for now; cleared by a reboot
 	SyncAskedDir = LibDir + "/sync-asked"        // apps to sync as soon as they may be: a file for each
 	PausedDir    = "/run/nook-paused"            // apps paused while a backup or a restore works on their files
+	LastHold     = "/run/nook-last-hold"         // changes each time an app is paused, woken or stopped to move
 	RuntimeDir   = LibDir + "/runtimes"          // root-owned copies of runtime sites (#42), readable by every app
 	CaddyDir     = "/etc/caddy"
 	CaddyAppsDir = "/etc/caddy/nook"

@@ -1,5 +1,35 @@
 # nook
 
+## 1.76.1
+
+### Patch Changes
+
+- d38cbb6: The app list no longer waits for health checks. A site that hasn't answered yet says "Checking", and the rest of the list shows straight away.
+
+## 1.76.0
+
+### Minor Changes
+
+- f1f5bcd: The bottom bar on a phone has an icon for each section.
+
+## 1.75.0
+
+### Minor Changes
+
+- d989fbf: nook is built with Go 1.27, and the dashboard with up-to-date libraries.
+
+## 1.74.1
+
+### Patch Changes
+
+- b4db06f: Redirects in `_redirects` to a page on the same site (`/old /new 301`) work again. They answered with a blank page; only redirects to a full address worked.
+
+## 1.74.0
+
+### Minor Changes
+
+- bc718b5: Store apps can say what to leave out of backups, and run a script first: `"backup"` in a catalog entry works as it does in `nook.json`.
+
 ## 1.73.0
 
 ### Minor Changes

@@ -225,8 +225,9 @@ func staticBody(s Site) string {
 				b.WriteString("\t\tnot file\n")
 			}
 			fmt.Fprintf(&b, "\t}\n\thandle @%s {\n", m)
+			// The * matches every path. Without it, Caddy takes a target that starts with / for the matcher.
 			if r.Redirect() {
-				fmt.Fprintf(&b, "\t\tredir %s %d\n", r.Target(m), r.Status)
+				fmt.Fprintf(&b, "\t\tredir * %s %d\n", r.Target(m), r.Status)
 			} else {
 				fmt.Fprintf(&b, "\t\trewrite * %s\n\t\t%s\n", r.Target(m), strings.ReplaceAll(serve, "\n", "\n\t"))
 			}

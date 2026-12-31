@@ -109,12 +109,15 @@ func storeCmd(h *core.Host, args []string) {
 		if o.ID == "" {
 			die(usage)
 		}
-		die(h.StoreInstall(o))
+		app, err := h.StoreInstall(o)
+		die(err)
+		followUpdate(app)
 	case "update":
 		if len(args) < 2 {
 			die(usage)
 		}
 		die(h.StoreUpdate(args[1], len(args) > 2 && args[2] == "--force"))
+		followUpdate(args[1])
 	case "packages":
 		if len(args) != 2 {
 			die(usage)
@@ -130,4 +133,15 @@ func storeCmd(h *core.Host, args []string) {
 	default:
 		die(usage)
 	}
+}
+
+// followUpdate stays until the helper has finished with app.
+func followUpdate(app string) {
+	if !core.UpdatePending(app) {
+		return
+	}
+	fmt.Println("nook is checking that it works. This goes on by itself if you stop waiting here")
+	said, err := core.AwaitUpdate(app)
+	die(err)
+	fmt.Println(said)
 }

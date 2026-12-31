@@ -55,7 +55,11 @@ func Pack(dir string, w io.Writer, max int64) error {
 					f.Close()
 					return ErrTooBig
 				}
-				err = tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: name, Mode: 0o644, Size: st.Size(), ModTime: st.ModTime()})
+				mode := int64(0o644)
+				if st.Mode()&0o100 != 0 { // a site's run file, which Extract keeps executable
+					mode = 0o755
+				}
+				err = tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: name, Mode: mode, Size: st.Size(), ModTime: st.ModTime()})
 				if err == nil {
 					_, err = io.CopyN(tw, f, st.Size())
 				}

@@ -156,12 +156,12 @@ func (h *Host) PairStep(secret, step string) (any, error) {
 		}
 		return PairHello{ServerID: c.ServerID, Repo: c.Repo, KeyID: c.KeyID, Secret: c.secret, Password: c.password, Apps: len(Apps()), AsksFirst: true}, nil
 	case "prepare":
-		if err := h.prepareToMove(); err != nil {
+		if err := h.prepareToMove(nil); err != nil {
 			return nil, err
 		}
 		return PairAnswer{ServerID: c.ServerID}, nil
-	case "stop": // from an older nook, which won't ask before it starts the apps
-		if err := h.prepareToMove(); err != nil {
+	case "stop": // from an older nook, which won't ask before it starts the apps, or go on with a store update
+		if err := h.prepareToMove(noUnfinishedUpdates); err != nil {
 			return nil, err
 		}
 		return h.letNewServerStart(secret)
@@ -198,8 +198,18 @@ var (
 	runningFinalBackup *finalBackup // nil when none runs
 )
 
-// prepareToMove stops the apps and takes the last backup. Asked again while that runs, it waits for the same one.
-func (h *Host) prepareToMove() error {
+func noUnfinishedUpdates(moveState) error {
+	for _, rec := range readInstalled() {
+		if rec.Update != nil {
+			return fmt.Errorf("%w. Try the move again after that", stillUpdating(rec))
+		}
+	}
+	return nil
+}
+
+// prepareToMove stops the apps and takes the last backup, unless refuse has a reason not to. Asked again while that
+// runs, it waits for the same one.
+func (h *Host) prepareToMove(refuse func(moveState) error) error {
 	finalBackupMu.Lock()
 	if running := runningFinalBackup; running != nil {
 		finalBackupMu.Unlock()
@@ -210,7 +220,7 @@ func (h *Host) prepareToMove() error {
 	runningFinalBackup = mine
 	finalBackupMu.Unlock()
 
-	mine.err = h.takeFinalBackup()
+	mine.err = h.takeFinalBackup(refuse)
 
 	finalBackupMu.Lock()
 	runningFinalBackup = nil
@@ -219,7 +229,7 @@ func (h *Host) prepareToMove() error {
 	return mine.err
 }
 
-func (h *Host) takeFinalBackup() error {
+func (h *Host) takeFinalBackup(refuse func(moveState) error) error {
 	// everything that can be refused is refused here, while the apps still run
 	c := LoadBackupConfig()
 	if !c.Configured() {
@@ -237,7 +247,7 @@ func (h *Host) takeFinalBackup() error {
 		return err
 	}
 	h.say("moving: stopping every app, then a last backup")
-	stopApps := moveWork{afterSaving: func(moveState) error { h.stopAllApps(); return nil }}
+	stopApps := moveWork{beforeSaving: refuse, afterSaving: func(moveState) error { h.stopAllApps(); return nil }}
 	if err := moveBy(lastBackupAsked, stopApps); err != nil {
 		return err
 	}
@@ -254,6 +264,7 @@ func (h *Host) takeFinalBackup() error {
 // stopAllApps stops every app's sites and cron timers, leaving them as they are on disk. The move's state keeps their
 // files from being published.
 func (h *Host) stopAllApps() {
+	noteHold()
 	for _, app := range Apps() {
 		for _, site := range RunningSites(app) {
 			systemctl("stop", UnitName(app, site))

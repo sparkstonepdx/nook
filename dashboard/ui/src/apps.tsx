@@ -3,7 +3,7 @@ import type { PublicPort } from "./api";
 
 // An app and its sites, as the server reports them (the "overview" topic), and how the dashboard words their state.
 
-export type Site = { name: string; host: string; running: boolean; live: boolean; refused?: string; failed?: string; port: string; ActiveState?: string; SubState?: string; MainPID?: string; MemoryCurrent?: string; NRestarts?: string; kind: "static" | "web" | "service" | "cron"; schedule?: string; next?: string; last?: string; result?: string; health?: string; healthy?: boolean; healthError?: string; strict?: boolean };
+export type Site = { name: string; host: string; running: boolean; live: boolean; refused?: string; failed?: string; port: string; ActiveState?: string; SubState?: string; MainPID?: string; MemoryCurrent?: string; NRestarts?: string; kind: "static" | "web" | "service" | "cron"; schedule?: string; next?: string; last?: string; result?: string; health?: string; healthy?: boolean; checking?: boolean; healthError?: string; strict?: boolean };
 export type App = { name: string; changed: number; memory: string; memoryMax: string; cpu: string; tasks: string; tasksMax: string; watcher: string; sites: Site[]; redirects: string[]; grants: string[][]; login: boolean; loginApp: boolean; ports: PublicPort[]; portsAsk: PublicPort[] };
 /** Where this server is in a move of everything on it (core/movestate.go). Only "serving" runs its apps here. */
 export type MoveState = "serving" | "stopping" | "stopped" | "moved" | "arriving" | "unknown";
@@ -55,6 +55,7 @@ export function siteState(site: Site): SiteState {
   }
   if (site.ActiveState === "failed") return { text: "stopped by an error", ok: false };
   if (site.healthy === false) return { text: "not answering", ok: false };
+  if (site.checking) return { text: "checking", warn: true };
   if (!site.running) return { text: "live", ok: true };
   if (site.ActiveState === "active") return { text: "running", ok: true };
   if (site.ActiveState === "inactive") return { text: "stopped", warn: true };
