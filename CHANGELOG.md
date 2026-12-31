@@ -1,5 +1,17 @@
 # nook
 
+## 1.79.2
+
+### Patch Changes
+
+- 92d6fe9: When you change the default domain, open previews move to it with their sites. Since 1.79.0 they stopped working, and closing the pull request didn't remove them.
+
+## 1.79.1
+
+### Patch Changes
+
+- d44e6cb: New installations without a domain use the reserved placeholder `nook.invalid`. Existing servers keep their configured domain. Change it on the Domains page.
+
 ## 1.79.0
 
 ### Minor Changes

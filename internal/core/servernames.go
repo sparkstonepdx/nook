@@ -6,7 +6,9 @@ package core
 // cut short when it starts.
 
 import (
+	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/sparkstonepdx/nook/internal/config"
 	"github.com/sparkstonepdx/nook/internal/grants"
+	"github.com/sparkstonepdx/nook/internal/names"
 )
 
 var serverNamesFile = filepath.Join(config.LibDir, "server-names.json") // a var for tests
@@ -160,6 +163,65 @@ func startDefaultDomain(d string) (leaving []string, err error) {
 		}
 	}
 	return record.Leaving, config.WriteAtomic(config.GrantsFile, []byte(gl.Text()), 0o600)
+}
+
+// movePreviews gives the open previews of sites on the default domain their address under the new one. Their folders
+// are named by their whole address, unlike the sites themselves.
+func (h *Host) movePreviews(leaving []string, domain string) error {
+	unlock, err := Lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	for _, app := range Apps() {
+		sites := SiteNames(app)
+		for _, site := range sites {
+			for _, old := range leaving {
+				base, number, isPreview := names.PreviewOf(site, old)
+				if !isPreview || site != names.Preview(base, number, old) || strings.Contains(base, ".") {
+					continue
+				}
+				if slices.Contains(sites, names.HostOf(base, old)) && !slices.Contains(sites, base) {
+					continue // of a site that's named by its whole address, which keeps that address
+				}
+				if err := movePreview(app, site, names.Preview(base, number, domain)); err != nil {
+					return fmt.Errorf("moving the preview %s: %v", site, err)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+const commandOutputBytes = 64 << 10
+
+// movePreview renames a preview, with its settings. One deployed at the new address since then is newer, so it stays.
+func movePreview(app, from, to string) error {
+	u, err := LookupApp(app)
+	if err != nil {
+		return err
+	}
+	if u.hasSite(to) {
+		if out, err := u.asAppIn(nil, commandOutputBytes, "site", "rm", from); err != nil {
+			return errors.New(cmp.Or(strings.TrimSpace(string(out)), err.Error()))
+		}
+		return nil
+	}
+	if !names.Site(to) {
+		return fmt.Errorf("the name %s is too long", to)
+	}
+	for _, kind := range []string{"deploy", "site"} { // before the folder: it's what says that there's still a preview to move
+		err := os.Rename(Scope{kind, from}.path(app), Scope{kind, to}.path(app))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	sites, err := openDirNoFollow(filepath.Join(u.Home, "sites"))
+	if err != nil {
+		return err
+	}
+	defer sites.close()
+	return sites.rename(from, to)
 }
 
 // startDashboardHost saves host as the dashboard's address, and returns the one it replaces.
