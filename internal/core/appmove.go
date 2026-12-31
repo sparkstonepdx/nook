@@ -162,7 +162,7 @@ func (h *Host) backupOne(c BackupConfig, app string) (AppBackup, error) {
 }
 
 func (h *Host) stopApp(app string) {
-	systemctl("stop", "nook-sync@"+app+".path")
+	stopWatching(app)
 	for _, s := range RunningSites(app) {
 		systemctl("stop", UnitName(app, s))
 	}
@@ -174,7 +174,7 @@ func (h *Host) stopApp(app string) {
 }
 
 func (h *Host) startApp(app string) {
-	systemctl("start", "nook-sync@"+app+".path")
+	watchAgain(app)
 	for _, s := range RunningSites(app) {
 		systemctl("start", UnitName(app, s))
 	}
@@ -205,9 +205,6 @@ func (h *Host) AppMoveIn(b AppBundle) (string, error) {
 		return "", errors.New("this server has no backups set up: an app moves through them (the same repository as the other server's)")
 	case b.Repo != c.Repo:
 		return "", fmt.Errorf("the servers back up to different places (%s there, %s here): an app moves through a repository both use", b.Repo, c.Repo)
-	}
-	if err := AppsHeld(); err != nil {
-		return "", err
 	}
 	if _, err := LookupApp(b.App); err == nil {
 		return "", fmt.Errorf("this server already has an app called %s", b.App)
@@ -242,6 +239,9 @@ func (h *Host) appMoveInLocked(b AppBundle, c BackupConfig) (string, error) {
 		return "", err
 	}
 	defer unlock()
+	if err := AppsHeld(); err != nil {
+		return "", err
+	}
 	if err := checkNameFree(b.App); err != nil {
 		return "", err
 	}
@@ -288,9 +288,7 @@ func (h *Host) appMoveInLocked(b AppBundle, c BackupConfig) (string, error) {
 		return "", err
 	}
 	systemctl("daemon-reload")
-	if err := systemctl("enable", "--now", "nook-sync@"+b.App+".path"); err != nil {
-		h.say("%s: couldn't start its sites/ watcher", b.App)
-	}
+	watchAgain(b.App)
 	if err := Firewall(); err != nil {
 		h.say("firewall: %v", err)
 	}

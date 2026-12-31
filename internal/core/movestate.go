@@ -3,8 +3,9 @@ package core
 // Whether this server's apps may run here, while a whole server moves (pair.go).
 //
 // One value says so: the state in move.json. No file means this server runs its apps as usual. While there is a file
-// the apps stay stopped, whatever asks for them: every app unit has a systemd condition on that file (moveGate), so a
-// deploy, an update or a restart of the server can't start them. Backups are refused too, since both servers back up
+// the apps stay stopped, whatever asks for them: every app unit has a systemd condition on that file (ensureMoveGate),
+// and nothing in sites/ is published (publish, siteWatcher). What arrives in the meantime is published when the apps
+// start here again. Backups are refused too, since both servers back up
 // under the same name and the daily clean-up keeps only the newest backup of each day.
 //
 // moveBy is the only function that changes it, and nextMoveState is the table. The file never goes in a backup and is
@@ -123,11 +124,7 @@ func nextMoveState(state moveState, event moveEvent) (moveState, error) {
 	return state, errOutOfTurn
 }
 
-var (
-	moveFile = "/etc/nook/move.json"
-	// moveGateDir is where the app units' condition goes (a var for tests).
-	moveGateDir = "/etc/systemd/system"
-)
+var moveFile = "/etc/nook/move.json"
 
 type moveRecord struct {
 	State moveState `json:"state"`
@@ -180,7 +177,7 @@ func moveBy(event moveEvent, work moveWork) error {
 		}
 	}
 	if after != before {
-		if err := saveMoveState(after); err != nil {
+		if err := betweenSyncs(func() error { return saveMoveState(after) }); err != nil {
 			return err
 		}
 	}
@@ -188,6 +185,16 @@ func moveBy(event moveEvent, work moveWork) error {
 		return work.afterSaving(before)
 	}
 	return nil
+}
+
+// betweenSyncs does work while no sync runs: one that's going finishes first, and the next one sees what changed.
+func betweenSyncs(work func() error) error {
+	unlock, err := Lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return work()
 }
 
 // saveMoveState writes the state through to the disk, so a power cut right after can't bring the apps back.
@@ -228,7 +235,7 @@ var moveGatedUnits = []string{"nook-site-.service.d", "nook-cron-.service.d", "n
 func ensureMoveGate() error {
 	text := "# written by nook: apps stay stopped while this server moves\n[Unit]\nConditionPathExists=!" + moveFile + "\n"
 	for _, dir := range moveGatedUnits {
-		dir = filepath.Join(moveGateDir, dir)
+		dir = filepath.Join(config.UnitsDir, dir)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
@@ -285,7 +292,7 @@ func (h *Host) MoveResume(otherServerIsOff bool) error {
 		},
 		afterSaving: func(before moveState) error {
 			if before == moveArriving {
-				return restoreFinish(h, listApps())
+				return restoreFinish(h, Apps())
 			}
 			h.startAllApps()
 			return nil

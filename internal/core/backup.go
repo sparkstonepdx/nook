@@ -459,7 +459,7 @@ func (h *Host) backupEverything(c BackupConfig, reason string) (err error) {
 	writeBackupStatus(st)
 
 	var failed []string
-	for _, app := range listApps() {
+	for _, app := range Apps() {
 		if slices.Contains(c.Skip, app) {
 			h.say("%s: left out", app)
 			continue
@@ -507,7 +507,7 @@ var backupNotify = func(title, msg string) {
 // backupApp runs the app's backup hooks, or freezes it while it's read, then snapshots its folder.
 func (h *Host) backupApp(c BackupConfig, app string) AppBackup {
 	r := AppBackup{App: app}
-	u, err := lookupApp(app)
+	u, err := LookupApp(app)
 	if err != nil {
 		r.Error = err.Error()
 		return r
@@ -668,7 +668,7 @@ func (h *Host) BackupRestoreApp(app, snapshot string) error {
 	if !c.Configured() {
 		return errNoBackups
 	}
-	u, err := lookupApp(app)
+	u, err := LookupApp(app)
 	if err != nil {
 		return err
 	}

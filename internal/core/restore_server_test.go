@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sparkstonepdx/nook/internal/config"
 )
 
 func TestRestoreServer(t *testing.T) {
@@ -15,6 +17,9 @@ func TestRestoreServer(t *testing.T) {
 	}
 	log := fakeRestic(t)
 	root := t.TempDir()
+	unwatched := config.UnwatchedDir
+	config.UnwatchedDir = t.TempDir()
+	t.Cleanup(func() { config.UnwatchedDir = unwatched })
 	bin := resticBin
 	// restore: the server snapshot, or one app's folder with --include
 	os.WriteFile(bin, []byte(`#!/bin/sh
@@ -120,7 +125,6 @@ func TestRestoreInAMove(t *testing.T) {
 		t.Skip("needs root: cp -a keeps ownership")
 	}
 	s := newOneAppServer(t)
-	listApps = func() []string { return nil }
 	root := t.TempDir()
 	os.MkdirAll(filepath.Join(root, "etc/nook"), 0o755)
 	os.WriteFile(resticBin, []byte(`#!/bin/sh
@@ -146,7 +150,7 @@ esac
 	restored := func(name string) string { return strings.TrimSpace(s.read(filepath.Join(root, "etc/nook", name))) }
 
 	h := New(&strings.Builder{})
-	if err := h.RestoreServer(ServerRestore{BeforeStart: func() error { return errCalledOff }}); !errors.Is(err, errCalledOff) {
+	if err := h.RestoreServer(ServerRestore{Force: true, BeforeStart: func() error { return errCalledOff }}); !errors.Is(err, errCalledOff) {
 		t.Fatalf("restore: %v", err)
 	}
 	s.wantState(moveArriving)
@@ -162,11 +166,11 @@ esac
 	if restored("server-id") != "old-srv" || restored("backup-id") != "old-srv-1a2b3c" {
 		t.Errorf("names: %q %q", restored("server-id"), restored("backup-id"))
 	}
-	if h.RestoreServer(ServerRestore{}) == nil {
+	if h.RestoreServer(ServerRestore{Force: true}) == nil {
 		t.Error("a plain restore got around the move")
 	}
 
-	if err := h.RestoreServer(ServerRestore{BeforeStart: func() error { return nil }}); err != nil {
+	if err := h.RestoreServer(ServerRestore{Force: true, BeforeStart: func() error { return nil }}); err != nil {
 		t.Fatal(err)
 	}
 	s.wantState(moveServing)
@@ -174,7 +178,7 @@ esac
 		t.Errorf("started %d times", starts)
 	}
 
-	if err := h.RestoreServer(ServerRestore{NewID: true}); err != nil {
+	if err := h.RestoreServer(ServerRestore{Force: true, NewID: true}); err != nil {
 		t.Fatal(err)
 	}
 	if restored("server-id") != "srv-1" || restored("backup-id") != "" {

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/sparkstonepdx/nook/internal/names"
+	"github.com/sparkstonepdx/nook/internal/publishing"
 	"github.com/sparkstonepdx/nook/internal/token"
 )
 
@@ -140,27 +141,45 @@ func main() {
 	if run("rsync "+src+" "+target+":"+upload, "rsync", "-a", "--delete", "-e", rsh, "--", src, target+":"+upload) != 0 {
 		fail("upload failed")
 	}
-	switch code := ssh("nook site deploy " + upload + " " + name); code {
-	case 0:
-	case 2:
-		fail("%s didn't go live. The app's deploy history on the dashboard says why.", host)
+	code := ssh("nook site deploy " + upload + " " + name)
+	switch answer, _ := publishing.AnswerFrom(code); answer {
+	case publishing.AnswerLive:
+		live(site, name, host, url, pr)
+	case publishing.AnswerWaiting:
+		sent(site, name, host, url, pr, "nook is still working on earlier changes. Your files arrived and go live after those.")
+	case publishing.AnswerRefused, publishing.AnswerFailed:
+		fail("%s didn't go live. The line above says why, and so does the app's deploy history on the dashboard.", host)
 	default:
 		fail("deploy failed (exit %d)", code)
 	}
+}
+
+// live waits for the site to answer, then says it's up.
+func live(site, name, host, url string, pr int) {
 	waitHTTPS(url)
+	report(site, name, url, pr, "Preview: "+url, fmt.Sprintf("Deployed **[%s](%s)**", host, url))
+	fmt.Println("Live at " + url)
+}
+
+// sent says the files arrived and aren't live yet. That isn't a failure: they go live without another deploy.
+func sent(site, name, host, url string, pr int, why string) {
+	fmt.Printf("::warning::%s isn't live yet: %s\n", host, why)
+	report(site, name, url, pr, "Preview: "+url+" (not live yet: nook is finishing earlier changes first)", fmt.Sprintf("Sent **[%s](%s)**. It isn't live yet: %s", host, url, why))
+}
+
+// report sets the outputs, the PR comment and the job summary.
+func report(site, name, url string, pr int, preview, summary string) {
 	appendFile("GITHUB_OUTPUT", "url="+url)
 	appendFile("GITHUB_OUTPUT", "site="+name)
-	note := ""
 	if pr > 0 {
-		note = fmt.Sprintf(" (preview for #%d)", pr)
+		summary += fmt.Sprintf(" (preview for #%d)", pr)
 		sha := os.Getenv("GITHUB_SHA")
 		if len(sha) > 7 {
 			sha = sha[:7]
 		}
-		comment(site, pr, fmt.Sprintf("Preview: %s\n\n<sub>Updated for %s</sub>", url, sha))
+		comment(site, pr, fmt.Sprintf("%s\n\n<sub>Updated for %s</sub>", preview, sha))
 	}
-	appendFile("GITHUB_STEP_SUMMARY", fmt.Sprintf("Deployed **[%s](%s)**%s", host, url, note))
-	fmt.Println("Live at " + url)
+	appendFile("GITHUB_STEP_SUMMARY", summary)
 }
 
 // comment adds or updates one PR comment per site (found by a hidden marker).

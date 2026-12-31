@@ -132,9 +132,10 @@ func proxyToApp(s Site, tabs int, headers ...string) string {
 
 // SameConfig says whether two generated files differ only in their "# site" lines: those record each deploy's
 // folder for `nook site deploy` to wait on, and Caddy ignores them, so a redeploy needs no reload.
-func SameConfig(a, b string) bool { return withoutSiteLines(a) == withoutSiteLines(b) }
+func SameConfig(a, b string) bool { return WithoutSiteLines(a) == WithoutSiteLines(b) }
 
-func withoutSiteLines(s string) string {
+// WithoutSiteLines is the part of a generated file that Caddy acts on.
+func WithoutSiteLines(s string) string {
 	var out []string
 	for _, l := range strings.Split(s, "\n") {
 		if !strings.HasPrefix(l, "# site ") {
@@ -317,15 +318,4 @@ func WithoutRedirect(text, host string) (string, bool) {
 		out = append(out, l)
 	}
 	return strings.Join(out, "\n"), found
-}
-
-// Version returns the recorded version of a site folder, if the file has one.
-func Version(text, folder string) string {
-	for _, line := range strings.Split(text, "\n") {
-		f := strings.Fields(line)
-		if len(f) == 4 && f[0] == "#" && f[1] == "site" && f[2] == folder {
-			return f[3]
-		}
-	}
-	return ""
 }

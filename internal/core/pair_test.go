@@ -58,13 +58,13 @@ func TestMoveFrom(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	oldClient, oldBase, oldApps, oldRestore := pairClient, pairBase, listApps, moveRestore
+	oldClient, oldBase, oldApps, oldRestore := pairClient, pairBase, moveApps, moveRestore
 	pairClient = srv.Client()
 	pairBase = func(string) string { return srv.URL }
-	listApps = func() []string { return nil }
+	moveApps = func() []string { return nil }
 	var restored ServerRestore
 	moveRestore = func(h *Host, r ServerRestore) error { restored = r; return nil }
-	t.Cleanup(func() { pairClient, pairBase, listApps, moveRestore = oldClient, oldBase, oldApps, oldRestore })
+	t.Cleanup(func() { pairClient, pairBase, moveApps, moveRestore = oldClient, oldBase, oldApps, oldRestore })
 
 	h := New(&strings.Builder{})
 	if err := h.MoveFrom("not a code"); err == nil {
@@ -84,7 +84,7 @@ func TestMoveFrom(t *testing.T) {
 	if !strings.Contains(string(env), "RESTIC_PASSWORD=pw") || !strings.Contains(string(env), "BACKUP_REPO=s3:https://r2.example/b/nook") {
 		t.Fatalf("backup.env: %s", env)
 	}
-	listApps = func() []string { return []string{"blog"} }
+	moveApps = func() []string { return []string{"blog"} }
 	if err := h.MoveFrom("nookpair_admin.example.com/" + secret); err == nil {
 		t.Fatal("moved onto a server that has apps")
 	}
@@ -100,14 +100,14 @@ func oldServer(t *testing.T, answer func(step string, w http.ResponseWriter)) (s
 		*steps = append(*steps, step)
 		answer(step, w)
 	}))
-	oldClient, oldBase, oldApps, oldRestore := pairClient, pairBase, listApps, moveRestore
+	oldClient, oldBase, oldApps, oldRestore := pairClient, pairBase, moveApps, moveRestore
 	pairClient = srv.Client()
 	pairBase = func(string) string { return srv.URL }
-	listApps = func() []string { return nil }
+	moveApps = func() []string { return nil }
 	moveRestore = func(h *Host, r ServerRestore) error { return r.BeforeStart() }
 	t.Cleanup(func() {
 		srv.Close()
-		pairClient, pairBase, listApps, moveRestore = oldClient, oldBase, oldApps, oldRestore
+		pairClient, pairBase, moveApps, moveRestore = oldClient, oldBase, oldApps, oldRestore
 	})
 	return steps, "nookpair_admin.example.com/" + strings.Repeat("s", 43)
 }

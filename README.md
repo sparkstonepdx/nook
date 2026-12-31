@@ -155,7 +155,10 @@ curl --fail-with-body -sS -H "Authorization: Bearer $NOOK_TOKEN" -F site=@site.t
 | `GET /api/v1/whoami` | which app the token deploys |
 
 - **SITE:** `blog` means `blog.<default domain>`. `client.com` means exactly that hostname, which needs a grant.
-- **Responses:** JSON `{app, site, url, live, kind, output}`. A deploy that didn't go live (not granted, reserved or taken) answers `409`, so `curl --fail-with-body` fails the job.
+- **Responses:** JSON `{app, site, url, live, state, problem, kind, output}`. A deploy that isn't live after 30 seconds answers `409`, so `curl --fail-with-body` fails the job. `state` says which kind it is, and `problem` says why:
+  - `waiting`: not yet. nook is finishing earlier changes, and your files go live after those. Don't deploy again.
+  - `refused`: the site may not use its address (not granted, set aside or taken).
+  - `failed`: something went wrong. `problem` says what, and what to do.
 - **What an upload may contain:** only plain files and folders. Symlinks, devices and paths outside the folder are refused, and the previous build stays up.
 - **Tokens carry the address:** a token is `nook:` then the dashboard's address, then the secret: `nook:admin.example.com/AbC…`. The action needs only the secret. Tokens from nook 1.6 (`nook_admin.example.com/AbC…`) still work as they are; older ones (`nook_AbC…`) need the action's `url` input. A token keeps the address it was made with; if the dashboard moves, make a new one or pass `url`.
 - **Tokens:** make and revoke them on the dashboard's **Deploy** page (it also shows a ready-to-paste workflow) or with `nook-admin token create APP`. A token is shown once; the server keeps only its SHA-256. Wrong tokens are throttled like logins.
@@ -371,7 +374,7 @@ Every site on the server, with its own name, icon and colors, read from its web 
 Daily, before each nook update, and on demand, nook backs up to an S3-compatible bucket (Cloudflare R2, Backblaze B2, any S3) with [restic](https://restic.net): encrypted, deduplicated, incremental. Set it up on the dashboard's **Backups** page, or `nook-admin backup setup --repo s3:https://ENDPOINT/BUCKET/nook --key KEY_ID` (the secret on stdin).
 
 - **What's in it:** one snapshot of the server (`/etc/nook`, the dashboard's users, nook's state, Caddy's certificates, deploy keys, each app's limits, and each app's uid), and one per app (`/srv/nook/APP`, less `builds/` and what it leaves out). The backup password file itself stays out.
-- **Running apps:** a site's `nook.json` `{"backup": {"run": "./backup.sh"}}` runs first, as the app user with the site's environment and `NOOK_BACKUP=1`, to write a consistent dump into `data/` (`sqlite3 .backup`, `pg_dump`). An app with no hook is frozen (its cgroup paused; nothing restarts) while it's read. If the backup is stopped part way, a small unit nook starts beside it (`nook-admin backup thaw`) wakes the app.
+- **Running apps:** a site's `nook.json` `{"backup": {"run": "./backup.sh"}}` runs first, as the app user with the site's environment and `NOOK_BACKUP=1`, to write a consistent dump into `data/` (`sqlite3 .backup`, `pg_dump`). An app with no hook is frozen (its cgroup paused; nothing restarts) while it's read. If the backup is stopped part way, a small unit nook starts beside it (`nook-admin backup thaw`) wakes the app. Files deployed to an app while it's frozen go live right after.
 - **Leaving things out:** `{"backup": {"skip": ["data/cache"]}}` in a site's `nook.json` (paths under the app's home), or the switch under **Backups** on an app's page (`nook-admin backup skip APP on`) for the whole app.
 - **Password:** made at setup and shown once; keep it somewhere other than the server. nook keeps it in `/etc/nook/backup.env` (0600) so scheduled backups run unattended. Connecting to an existing repository (another server's, or this one's before a reinstall) takes its password instead.
 - **Kept:** 7 daily, 4 weekly, 6 monthly (`BACKUP_KEEP`). A sample is read back weekly (`restic check --read-data-subset=5%`). A failure is advice on the Server page and a push.
@@ -388,6 +391,7 @@ Daily, before each nook update, and on demand, nook backs up to an S3-compatible
 - **Moving to a new server:** with backups set up on the old server, run `nook-admin move code` there and, on a fresh install, `nook-admin move from CODE` within 24 hours. The new server gets the old one's backup settings over HTTPS (the code is the old dashboard's address and a one-time secret; the old server keeps only its hash), asks it to stop its apps and take a last backup, then restores that backup as a whole-server restore taking over the old id. It asks the old server once more before it starts anything, so the apps never run on both. Then point DNS at the new address. The old server keeps its apps stopped, through restarts and updates of nook, and doesn't back up, until you retire it.
   - **Calling it off:** **Start apps here** on the old server's home page, or `nook-admin move resume` there. Once the new server has started the apps, turn it off first, then use `nook-admin move resume --other-server-is-off`: from then on the old server's backups are kept under a name of their own (`/etc/nook/backup-id`), so neither server can replace the other's.
   - **If the connection breaks:** run the same `nook-admin move from CODE` again. A last backup that's still running goes on, and the new server waits for it.
+  - **Files that arrive while apps are stopped:** a deploy is kept and goes live when the apps start on that server again. The Store doesn't install or update there.
   - **Where it's kept:** `/etc/nook/move.json`, only while a move keeps this server's apps stopped. It's never in a backup.
   - **Time:** downtime is the last backup, the restore and DNS.
   - **The code:** keep it private: it hands over the backups' password.
@@ -437,7 +441,7 @@ nook-admin update [--check]
 App users, and deploy keys through the SSH gate (`nook`):
 
 ```
-nook site deploy DIR SITE    # atomic swap into sites/SITE; exits 2 if SITE didn't go live
+nook site deploy DIR SITE    # atomic swap into sites/SITE; exits 2 if it's refused, 3 if it isn't live yet (it goes live by itself), 4 if it failed
 nook site deploy --move DIR SITE  # the same, moving DIR in instead of copying it (deploy API and store installs)
 nook site rm SITE            # SITE: "blog" (subdomain of the default domain) or "client.com" (exact)
 nook site restart SITE

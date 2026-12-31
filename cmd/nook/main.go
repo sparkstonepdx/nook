@@ -17,14 +17,18 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sparkstonepdx/nook/internal/caddyfile"
 	"github.com/sparkstonepdx/nook/internal/config"
 	"github.com/sparkstonepdx/nook/internal/gate"
 	"github.com/sparkstonepdx/nook/internal/names"
+	"github.com/sparkstonepdx/nook/internal/publishing"
 	"github.com/sparkstonepdx/nook/internal/tarx"
 )
 
 var version = "dev"
+
+// deployWait is how long a deploy stays to say how it went. It goes live by itself after that too.
+// (A var for tests.)
+var deployWait = 30 * time.Second
 
 const usage = `nook: deploy and manage this app's sites.
 
@@ -216,22 +220,13 @@ func site(args []string) int {
 				}
 			}
 		}
-		if kind == "cron job" || kind == "service" || kind == "runtime" { // no hostname to wait for; sync picks it up from sites/
+		status := publishing.Await(appName(), dst, deployWait)
+		if status.State.Answer() == publishing.AnswerLive {
 			fmt.Printf("deployed %s (%s)\n", s, kind)
-			return 0
+		} else {
+			fmt.Printf("deployed %s (%s), but %s: %s\n", s, kind, map[bool]string{true: "it isn't live yet", false: "it isn't live"}[status.State.Answer() == publishing.AnswerWaiting], status.Reason())
 		}
-		var ino uint64
-		if fi, err := os.Stat(dst); err == nil {
-			if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-				ino = st.Ino
-			}
-		}
-		if waitLive(s, ino) {
-			fmt.Printf("deployed %s (%s)\n", s, kind)
-			return 0
-		}
-		fmt.Printf("deployed %s (%s), but it isn't live yet\n", s, kind)
-		return 2
+		return status.State.Answer().ExitCode()
 	case "rm":
 		if len(args) != 2 {
 			die("usage: nook site rm SITE")
@@ -293,20 +288,6 @@ func site(args []string) int {
 		return 2
 	}
 	return 0
-}
-
-// waitLive waits until the sites/ watcher has published this exact deploy: the app's Caddy file records
-// each site folder's inode, which changes with every atomic swap.
-func waitLive(s string, ino uint64) bool {
-	file := filepath.Join(config.CaddyAppsDir, appName()+".caddy")
-	want := strconv.FormatUint(ino, 10)
-	for i := 0; i < 30; i++ {
-		if b, err := os.ReadFile(file); err == nil && caddyfile.Version(string(b), s) == want {
-			return true
-		}
-		time.Sleep(time.Second)
-	}
-	return false
 }
 
 // sshGate is every app user's SSH session (sshd ForceCommand): rsync uploads into builds/ and `nook site`.

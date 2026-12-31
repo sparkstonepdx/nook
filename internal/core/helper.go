@@ -45,7 +45,11 @@ func ServeHelper() error {
 	os.MkdirAll(dir, 0o750)
 	os.Chown(dir, 0, webGID)
 	os.Chmod(dir, 0o750)
-	(&Host{S: config.Load(), Out: log.Writer()}).recoverMove() // before anyone can ask for a new move
+	if WatchSites() {
+		go retirePathUnits()
+	}
+	// after the watcher, which publishes for the apps these start; before anyone can ask for a new move
+	(&Host{S: config.Load(), Out: log.Writer()}).recoverMove()
 	go recoverFrozen()
 	os.Remove(config.HelperSocket)
 	ln, err := net.Listen("unix", config.HelperSocket)
@@ -200,7 +204,7 @@ func Dispatch(req *rpc.Request) rpc.Response {
 	case "deleteApp":
 		return command("nook-admin delete "+p["app"], func(h *Host) error { return h.Delete(p["app"], p["confirm"]) })
 	case "syncApp":
-		return command("nook-admin sync "+p["app"], func(h *Host) error { return h.Sync(p["app"]) })
+		return command("nook-admin sync "+p["app"], func(h *Host) error { return h.CheckNow(p["app"]) })
 	case "syncAll":
 		return command("nook-admin sync --all", func(h *Host) error { return h.SyncAll() })
 	case "reloadCaddy":

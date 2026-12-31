@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -89,14 +90,44 @@ func recoverFrozen() {
 	}
 }
 
-func appSlice(app string) string { return "nook-" + app + ".slice" }
+func pausedPath(app string) string { return filepath.Join(config.PausedDir, app) }
 
-func freezeApp(app string) bool { return systemctl("freeze", appSlice(app)) == nil }
+func isPaused(app string) bool { return fileExists(pausedPath(app)) }
 
-func thawApp(app string) { systemctl("thaw", appSlice(app)) }
+// freezeApp pauses app between two syncs. No sync touches it until thawApp: a service that's restarted while it's
+// paused can't stop properly, and is killed.
+func freezeApp(app string) bool {
+	err := betweenSyncs(func() error {
+		os.MkdirAll(config.PausedDir, 0o755)
+		return os.WriteFile(pausedPath(app), nil, 0o644)
+	})
+	if err != nil {
+		return false
+	}
+	if systemctl("freeze", sliceUnit(app)) != nil {
+		thawApp(app)
+		return false
+	}
+	return true
+}
+
+// thawApp wakes app. The helper sees the mark go, and publishes what arrived while app was paused.
+func thawApp(app string) {
+	systemctl("thaw", sliceUnit(app))
+	if isPaused(app) {
+		betweenSyncs(func() error { return os.Remove(pausedPath(app)) })
+	}
+}
 
 func thawApps() {
-	for _, app := range listApps() {
+	apps := Apps()
+	marks, _ := os.ReadDir(config.PausedDir)
+	for _, mark := range marks {
+		if !slices.Contains(apps, mark.Name()) { // deleted since
+			apps = append(apps, mark.Name())
+		}
+	}
+	for _, app := range apps {
 		thawApp(app)
 	}
 }

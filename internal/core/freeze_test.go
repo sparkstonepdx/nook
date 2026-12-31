@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sparkstonepdx/nook/internal/config"
 )
 
 const testProcess = "NOOK_TEST_PROCESS"
@@ -18,7 +20,8 @@ func TestFreezeProcess(t *testing.T) {
 		t.Skip("runs as part of TestAppWakesWhenItsBackupIsKilled")
 	}
 	backupDir = os.Getenv("NOOK_TEST_BACKUP_DIR")
-	listApps = func() []string { return []string{"blog"} }
+	config.AppsDir, config.PausedDir, lockFile = os.Getenv("NOOK_TEST_APPS_DIR"), os.Getenv("NOOK_TEST_PAUSED_DIR"), os.Getenv("NOOK_TEST_LOCK_FILE")
+	appAccount = func(string) (int, int, error) { return os.Getuid(), os.Getgid(), nil }
 	if role == "guard" {
 		if err := ThawWhenFreezingEnds(); err != nil {
 			t.Fatal(err)
@@ -38,23 +41,23 @@ func TestFreezeProcess(t *testing.T) {
 func TestAppWakesWhenItsBackupIsKilled(t *testing.T) {
 	s := newOneAppServer(t)
 	paused := filepath.Join(s.dir, "paused")
-	s.write("bin/systemctl", "#!/bin/sh\ncase \"$1\" in freeze) touch "+paused+";; thaw) rm -f "+paused+";; esac\n")
+	s.script("systemctl", `case "$1" in freeze) touch `+paused+`;; thaw) rm -f `+paused+`;; esac`)
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.write("bin/systemd-run", "#!/bin/sh\n"+testProcess+"=guard setsid "+self+" -test.run '^TestFreezeProcess$' >/dev/null 2>&1 &\n")
-	os.Chmod(filepath.Join(s.dir, "bin/systemd-run"), 0o755)
+	s.script("systemd-run", testProcess+"=guard setsid "+self+" -test.run '^TestFreezeProcess$' >/dev/null 2>&1 &")
 
 	backup := exec.Command(self, "-test.run", "^TestFreezeProcess$")
-	backup.Env = append(os.Environ(), testProcess+"=backup", "NOOK_TEST_BACKUP_DIR="+backupDir)
+	backup.Env = append(os.Environ(), testProcess+"=backup", "NOOK_TEST_BACKUP_DIR="+backupDir,
+		"NOOK_TEST_APPS_DIR="+config.AppsDir, "NOOK_TEST_PAUSED_DIR="+config.PausedDir, "NOOK_TEST_LOCK_FILE="+lockFile)
 	if err := backup.Start(); err != nil {
 		t.Fatal(err)
 	}
 	s.waitUntil("the app is paused", func() bool { return fileExists(paused) })
 	backup.Process.Kill()
 	backup.Wait()
-	s.waitUntil("the app is awake", func() bool { return !fileExists(paused) })
+	s.waitUntil("the app is awake", func() bool { return !fileExists(paused) && !isPaused("blog") })
 }
 
 // G6: an app paused by a backup that an update of nook stopped wakes as the new helper starts.

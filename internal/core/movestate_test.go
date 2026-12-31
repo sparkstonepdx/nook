@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sparkstonepdx/nook/internal/config"
 	"github.com/sparkstonepdx/nook/internal/rpc"
 )
 
@@ -130,11 +131,11 @@ func TestStopHoldsAcrossARestart(t *testing.T) {
 			t.Errorf("%s: the apps started again", want)
 		}
 		for _, unit := range moveGatedUnits {
-			if gate := s.read(filepath.Join(moveGateDir, unit, "50-nook-move.conf")); !strings.Contains(gate, "\nConditionPathExists=!"+moveFile+"\n") {
+			if gate := s.read(filepath.Join(config.UnitsDir, unit, "50-nook-move.conf")); !strings.Contains(gate, "\nConditionPathExists=!"+moveFile+"\n") {
 				t.Errorf("%s: nothing keeps %s stopped at a restart: %q", want, unit, gate)
 			}
 		}
-		if err := New(&strings.Builder{}).SiteOp("blog", "www", "start"); err == nil || err.Error() != AppsHeld().Error() {
+		if err := New(&strings.Builder{}).SiteOp("blog", "web", "start"); err == nil || err.Error() != AppsHeld().Error() {
 			t.Errorf("%s: said it started a site that has to stay stopped: %v", want, err)
 		}
 	}
@@ -178,7 +179,7 @@ func TestPrepareStopsNothingWhenItCannotGoOn(t *testing.T) {
 			}
 			s.t.Cleanup(func() { lock.Close() })
 		},
-		"systemd can't hold the apps": func(s *oneAppServer) { s.write("systemctl-fails", "") },
+		"systemd can't hold the apps": func(s *oneAppServer) { s.script("systemctl", `echo "$*" >> `+s.systemdLog+`; exit 1`) },
 	}
 	for why, set := range refusals {
 		s := newOneAppServer(t)
@@ -269,8 +270,9 @@ func TestMoveFileThatCannotBeRead(t *testing.T) {
 		s.write("move.json", text)
 		s.wantState(moveUnknown)
 		h := New(&strings.Builder{})
+		before := s.starts()
 		h.recoverMove()
-		if s.appsRun() || h.BackupRun("scheduled") == nil {
+		if s.starts() != before || h.BackupRun("scheduled") == nil {
 			t.Errorf("%q: started the apps or backed up without knowing whether another server runs them", text)
 		}
 		if err := h.MoveResume(true); err != nil {

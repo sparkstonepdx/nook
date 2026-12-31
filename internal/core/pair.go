@@ -36,7 +36,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -155,7 +154,7 @@ func (h *Host) PairStep(secret, step string) (any, error) {
 		if !c.Configured() {
 			return nil, errors.New("this server has no backups set up: set them up first (Backups page), since moving goes through them")
 		}
-		return PairHello{ServerID: c.ServerID, Repo: c.Repo, KeyID: c.KeyID, Secret: c.secret, Password: c.password, Apps: len(listApps()), AsksFirst: true}, nil
+		return PairHello{ServerID: c.ServerID, Repo: c.Repo, KeyID: c.KeyID, Secret: c.secret, Password: c.password, Apps: len(Apps()), AsksFirst: true}, nil
 	case "prepare":
 		if err := h.prepareToMove(); err != nil {
 			return nil, err
@@ -252,33 +251,33 @@ func (h *Host) takeFinalBackup() error {
 	return moveBy(lastBackupDone, moveWork{})
 }
 
-// stopAllApps stops every app's sites, cron timers and deploy watchers, leaving them as they are on disk.
+// stopAllApps stops every app's sites and cron timers, leaving them as they are on disk. The move's state keeps their
+// files from being published.
 func (h *Host) stopAllApps() {
-	for _, a := range listApps() {
-		systemctl("stop", "nook-sync@"+a+".path")
-		for _, s := range RunningSites(a) {
-			systemctl("stop", UnitName(a, s))
+	for _, app := range Apps() {
+		for _, site := range RunningSites(app) {
+			systemctl("stop", UnitName(app, site))
 		}
-		if timers, _ := filepath.Glob("/etc/systemd/system/" + CronUnit(a, "*") + ".timer"); timers != nil {
-			for _, t := range timers {
-				systemctl("stop", strings.TrimPrefix(t, "/etc/systemd/system/"))
-			}
+		for _, job := range CronJobs(app) {
+			systemctl("stop", CronUnit(app, job)+".timer")
 		}
 	}
 }
 
-// startAllApps undoes stopAllApps.
+// startAllApps undoes stopAllApps, and has what arrived in between published. An app that was stopped to move by
+// itself stays stopped: another server may run it.
 func (h *Host) startAllApps() {
-	for _, a := range listApps() {
-		systemctl("start", "nook-sync@"+a+".path")
-		for _, s := range RunningSites(a) {
-			systemctl("start", UnitName(a, s))
+	for _, app := range Apps() {
+		if isUnwatched(app) {
+			continue
 		}
-		if timers, _ := filepath.Glob("/etc/systemd/system/" + CronUnit(a, "*") + ".timer"); timers != nil {
-			for _, t := range timers {
-				systemctl("start", strings.TrimPrefix(t, "/etc/systemd/system/"))
-			}
+		for _, site := range RunningSites(app) {
+			systemctl("start", UnitName(app, site))
 		}
+		for _, job := range CronJobs(app) {
+			systemctl("start", CronUnit(app, job)+".timer")
+		}
+		askForSync(app)
 	}
 }
 
@@ -331,6 +330,9 @@ func pairCall(host, secret, step string, out any) error {
 	return json.Unmarshal(b, out)
 }
 
+// moveApps is this server's apps (a var for tests).
+var moveApps = Apps
+
 // moveRestore is RestoreServer (a var for tests).
 var moveRestore = func(h *Host, r ServerRestore) error { return h.RestoreServer(r) }
 
@@ -351,7 +353,7 @@ func (h *Host) MoveFrom(code string) error {
 		return AppsHeld()
 	}
 	tryingAgain := state == moveArriving
-	if apps := listApps(); len(apps) > 0 && !tryingAgain {
+	if apps := moveApps(); len(apps) > 0 && !tryingAgain {
 		return fmt.Errorf("this server already has apps (%s): move onto a fresh install", strings.Join(apps, ", "))
 	}
 	var hello PairHello

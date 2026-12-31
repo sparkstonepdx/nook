@@ -11,47 +11,38 @@ import (
 // useMoveFiles keeps the move's files, and everything that would reach systemd, inside dir.
 func useMoveFiles(t *testing.T, dir string) {
 	t.Helper()
-	oldMove, oldPair, oldBackupID, oldGate, oldGuard := moveFile, pairFile, backupIDFile, moveGateDir, startThawGuard
+	oldMove, oldPair, oldBackupID, oldGuard := moveFile, pairFile, backupIDFile, startThawGuard
 	moveFile, pairFile = filepath.Join(dir, "move.json"), filepath.Join(dir, "pair.json")
-	backupIDFile, moveGateDir = filepath.Join(dir, "backup-id"), filepath.Join(dir, "units")
+	backupIDFile = filepath.Join(dir, "backup-id")
 	startThawGuard = func() error { return nil }
 	t.Cleanup(func() {
-		moveFile, pairFile, backupIDFile, moveGateDir, startThawGuard = oldMove, oldPair, oldBackupID, oldGate, oldGuard
+		moveFile, pairFile, backupIDFile, startThawGuard = oldMove, oldPair, oldBackupID, oldGuard
 	})
 }
 
 const waitForTest = 10 * time.Second
 
-// oneAppServer is a server with one app, blog, and backups set up, with stand-ins for restic and systemctl.
+// oneAppServer is a testServer with one app, blog, whose site web runs, and backups set up.
 type oneAppServer struct {
+	*testServer
 	t          *testing.T
 	dir        string
 	resticLog  string
 	systemdLog string
 }
 
+const blogUnit = "nook-site-blog--web.service"
+
 func newOneAppServer(t *testing.T) *oneAppServer {
 	t.Helper()
-	s := &oneAppServer{t: t, resticLog: fakeRestic(t)}
+	server := newTestServer(t)
+	s := &oneAppServer{testServer: server, t: t, resticLog: fakeRestic(t), systemdLog: filepath.Join(server.dir, "calls")}
 	s.dir = filepath.Dir(s.resticLog)
-	s.systemdLog = filepath.Join(s.dir, "systemctl-calls")
 	s.write("backup.env", "BACKUP_REPO=s3:https://r2.example/b/nook\nAWS_ACCESS_KEY_ID=K\nAWS_SECRET_ACCESS_KEY=S\nRESTIC_PASSWORD=pw\n")
-	s.write("pair.json", "")
 	writePair(pairState{Hash: pairHash("code"), Expires: time.Now().Add(time.Hour).Unix()})
-	bin := filepath.Join(s.dir, "bin")
-	os.MkdirAll(bin, 0o755)
-	s.write("bin/systemctl", "#!/bin/sh\necho \"$*\" >> "+s.systemdLog+"\n[ ! -e "+s.dir+"/systemctl-fails ]\n")
-	os.Chmod(filepath.Join(bin, "systemctl"), 0o755)
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-
-	home := filepath.Join(s.dir, "home")
-	os.MkdirAll(filepath.Join(home, "data"), 0o755)
-	oldList, oldLookup := listApps, lookupApp
-	listApps = func() []string { return []string{"blog"} }
-	lookupApp = func(app string) (*AppUser, error) {
-		return &AppUser{Name: app, Home: home, UID: os.Getuid(), GID: os.Getgid()}, nil
-	}
-	t.Cleanup(func() { listApps, lookupApp = oldList, oldLookup })
+	s.app("blog")
+	s.deploy("blog", "web", "run", programBody)
+	s.mustSync("blog")
 	return s
 }
 
@@ -96,10 +87,10 @@ func (s *oneAppServer) waitUntil(what string, done func() bool) {
 	}
 }
 
-// appsRun says whether the last thing asked of systemd was to start blog or to stop it.
+// appsRun says whether the last thing asked of systemd was to start blog's site or to stop it.
 func (s *oneAppServer) appsRun() bool {
 	calls := s.read(s.systemdLog)
-	return strings.LastIndex(calls, "start nook-sync@blog.path") > strings.LastIndex(calls, "stop nook-sync@blog.path")
+	return strings.LastIndex(calls, "start "+blogUnit) > strings.LastIndex(calls, "stop "+blogUnit)
 }
 
 func (s *oneAppServer) wantState(want moveState) {
