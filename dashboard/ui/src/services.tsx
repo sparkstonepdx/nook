@@ -1,6 +1,8 @@
-import { For, Show, createEffect, createResource, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createMemo, createResource, createSignal, untrack } from "solid-js";
 import { api, attempt, runCmd, say } from "./api";
 import { Confirm, ConfirmStrip, ErrorAlert, Field, Sheet, StatusBadge } from "./components";
+import { live } from "./live";
+import { nextServices, type ServicesEvent, type ServicesState } from "./services-view";
 
 // What apps get from each other: who needs something, who is connected to what, and connecting them. For every app on
 // Services, or for one on its own page.
@@ -25,8 +27,6 @@ const parseRenames = (text: string) => {
   return out;
 };
 
-const FOLLOW_MOVE_MS = 2000;
-
 // The services nook knows by name, as people say them. Any other keeps the name its provider gave it.
 const plainNames: Record<string, string> = { postgres: "a database", email: "a way to send email", alerts: "a place to send alerts", notify: "a way to send notifications", analytics: "visitor counts", s3: "file storage" };
 export const serviceName = (name: string) => plainNames[name] ?? name;
@@ -40,8 +40,22 @@ export const waitingFor = (view: ServicesView | undefined, app?: string) =>
   (view?.requests ?? []).filter((request) => (!app || request.app === app) && (!request.optional || providersOf(view, request.interface).some((provider) => provider.ready)));
 
 export function createServices() {
-  const [view, { refetch }] = createResource(readServices);
-  return { view, refetch };
+  const [state, setState] = createSignal<ServicesState<ServicesView>>({ name: "loading" });
+  const move = (event: ServicesEvent<ServicesView>) => setState((now) => nextServices(now, event));
+  const [answer, { refetch: readAgain }] = createResource(readServices);
+  createEffect(() => {
+    if (answer.state === "errored") move({ name: "read failed", problem: String(answer.error.message) });
+    if (answer.state === "ready") move({ name: "read", view: answer() });
+  });
+
+  const following = createMemo(() => state().name === "following");
+  const followed = live<ServicesView>("services", () => (following() ? {} : undefined), { onValue: (view) => move({ name: "live value", view }) });
+  createEffect(() => { if (followed.error()) move({ name: "live failed", problem: `Can't see how the move is going right now. nook keeps trying, and you can reload the page to look again. (${followed.error()})` }); });
+
+  const view = () => { const now = state(); return "view" in now ? now.view : undefined; };
+  const problem = () => { const now = state(); return "problem" in now ? now.problem : ""; };
+  const refetch = () => (untrack(following) ? followed.poke() : void readAgain());
+  return { view, problem, refetch };
 }
 
 async function connectApp(services: ReturnType<typeof createServices>, app: string, name: string, provider: string, renames: Record<string, string> = {}) {
@@ -51,7 +65,7 @@ async function connectApp(services: ReturnType<typeof createServices>, app: stri
 
 // A row for each service an app is asking for. dots: beside rows that start with a status dot.
 export function WaitingRequests(props: { services: ReturnType<typeof createServices>; app?: string; dots?: boolean }) {
-  const view = () => (props.services.view.error ? undefined : props.services.view());
+  const view = () => props.services.view();
   return (
     <For each={waitingFor(view(), props.app)}>
       {(request) => <RequestRow request={request} dot={props.dots} providers={providersOf(view(), request.interface).filter((provider) => provider.ready)}
@@ -60,16 +74,17 @@ export function WaitingRequests(props: { services: ReturnType<typeof createServi
   );
 }
 
+// the moves whose end was said already, so coming back to the page doesn't say it again
+const told = new Set<string>();
+
 export function ServiceConnections(props: { services: ReturnType<typeof createServices>; app?: string; connecting: boolean; onConnecting: (open: boolean) => void }) {
-  const view = () => (props.services.view.error ? undefined : props.services.view());
+  const view = () => props.services.view();
   const refetch = () => props.services.refetch();
   const [moving, setMoving] = createSignal<Binding | null>(null);
   const bindings = () => (view()?.bindings ?? []).filter((binding) => !props.app || binding.app === props.app);
   const migrationOf = (binding: Binding) => (view()?.migrations ?? []).find((migration) => migration.app === binding.app && migration.interface === binding.interface);
   const isMoving = (binding: Binding) => !!migrationOf(binding) && !migrationOf(binding)!.done;
 
-  // while a move runs, follow it; say how it ended once
-  const told = new Set<string>();
   createEffect(() => {
     const migrations = view()?.migrations ?? [];
     for (const migration of migrations) {
@@ -78,10 +93,6 @@ export function ServiceConnections(props: { services: ReturnType<typeof createSe
       told.add(key);
       if (migration.error) say(`Couldn't move ${migration.app}`, { kind: "error", detail: migration.error });
       else say(`${migration.app} now uses ${providerName(migration.to)}`, { kind: "success" });
-    }
-    if (migrations.some((migration) => !migration.done)) {
-      const timer = setTimeout(refetch, FOLLOW_MOVE_MS);
-      onCleanup(() => clearTimeout(timer));
     }
   });
   const connect = (app: string, name: string, provider: string, renames: Record<string, string>) => connectApp(props.services, app, name, provider, renames);
@@ -109,7 +120,7 @@ export function ServiceConnections(props: { services: ReturnType<typeof createSe
 
   return (
     <>
-      <ErrorAlert error={props.services.view.error && String(props.services.view.error.message)} />
+      <ErrorAlert error={props.services.problem()} />
       <Show when={waitingFor(view(), props.app).length}>
         <section class="section">
           <h2>Needs you</h2>

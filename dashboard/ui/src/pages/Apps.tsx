@@ -26,10 +26,10 @@ export default function Apps() {
   const listed = () => !!overview.data();
   createEffect(on(listed, (ready) => { if (ready) loadOtherPages(); }));
 
-  const waitingOn = (app: App) => waitingFor(services.view.error ? undefined : services.view(), app.name).find((request) => !request.optional);
+  const waitingOn = (app: App) => waitingFor(services.view(), app.name).find((request) => !request.optional);
   const needsPerson = (app: App) => appIssues(app) > 0 || app.portsAsk.length > 0 || !!waitingOn(app);
   const sorted = () => [...(overview.data()?.apps ?? [])].sort((a, b) => Number(needsPerson(b)) - Number(needsPerson(a)) || b.changed - a.changed || a.name.localeCompare(b.name));
-  const usedBy = (app: App) => new Set((services.view.error ? [] : services.view()?.bindings ?? []).filter((binding) => binding.provider === `app:${app.name}`).map((binding) => binding.app)).size;
+  const usedBy = (app: App) => new Set((services.view()?.bindings ?? []).filter((binding) => binding.provider === `app:${app.name}`).map((binding) => binding.app)).size;
 
   return (
     <>

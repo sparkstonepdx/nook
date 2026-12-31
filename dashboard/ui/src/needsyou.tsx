@@ -139,7 +139,7 @@ export function NeedsYou(props: { apps: App[]; move?: MoveState; webServerRunnin
     ];
     return [...all.filter((need) => need.level === "tight"), ...all.filter((need) => need.level === "watch")];
   };
-  const waiting = () => waitingFor(props.services.view.error ? undefined : props.services.view());
+  const waiting = () => waitingFor(props.services.view());
   const moving = () => props.moves.jobs().length + movedByHand(props.apps, props.moves).length;
   return (
     <Show when={needs().length || moving() || waiting().length}>

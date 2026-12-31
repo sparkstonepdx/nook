@@ -62,8 +62,12 @@ export function Backups() {
 function BackupState(props: { s: BackupStatus }) {
   const s = () => props.s;
   const added = () => s().apps.reduce((n, a) => n + a.added, s().server?.added ?? 0);
+  let starting = false;
   const run = async () => {
+    if (starting) return;
+    starting = true;
     await attempt("Couldn't start a backup", async () => { await api("/api/backup/run", {}); say("Backup started", { kind: "success" }); });
+    starting = false;
     refetchStatus();
   };
   return (

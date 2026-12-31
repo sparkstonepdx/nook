@@ -150,7 +150,7 @@ function SheetRow(props: { label: string; onOpen: () => void; children?: JSX.Ele
 function SetUp(props: { app: App }) {
   const services = createServices();
   const [docs] = createResource(() => props.app.name, readAppDocs);
-  const view = () => (services.view.error ? undefined : services.view());
+  const view = () => services.view();
   const uses = () => (view()?.bindings ?? []).filter((binding) => binding.app === props.app.name).map((binding) => providerName(binding.provider));
   const serviceText = () => {
     if (waitingFor(view(), props.app.name).length) return "Needs you: it's asking to use another app";

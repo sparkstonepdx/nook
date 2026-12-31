@@ -3,7 +3,7 @@ package core
 // Store jobs: what an install or update is doing right now, for the dashboard's progress. Each one is a file in
 // /var/lib/nook/store-jobs/APP.json, written as it goes, so updates the daily check starts on its own show up
 // too. A finished job is shown for 10 minutes; one not touched for 10 minutes without finishing died with its
-// process and reads as failed.
+// process, reads as failed, and is shown for 10 minutes like any other.
 
 import (
 	"encoding/json"
@@ -45,7 +45,10 @@ type StoreJob struct {
 	Waiting bool      `json:"waiting,omitempty"` // for nook to finish earlier changes
 }
 
-const jobKeep = 10 * time.Minute
+const (
+	jobKeep      = 10 * time.Minute // how long an ended job is shown
+	jobDeadAfter = 10 * time.Minute // how long a running one can go without a write
+)
 
 // jobsDir is a var for tests.
 var jobsDir = func() string { return filepath.Join(config.LibDir, "store-jobs") }
@@ -158,7 +161,7 @@ func (j *job) finish(err error) {
 	j.save(true)
 }
 
-// StoreJobs is every job running now or finished in the last 10 minutes, oldest first.
+// StoreJobs is every job running now or ended in the last 10 minutes, oldest first.
 // An unfinished update is running however long ago its job was written.
 func StoreJobs() []StoreJob {
 	out := []StoreJob{}
@@ -180,11 +183,12 @@ func StoreJobs() []StoreJob {
 		if err != nil || json.Unmarshal(b, &j) != nil {
 			continue
 		}
-		if time.Since(j.Updated) > jobKeep {
-			if j.Done {
-				os.Remove(p)
-				continue
-			}
+		quiet := time.Since(j.Updated)
+		if j.Done && quiet > jobKeep || quiet > jobDeadAfter+jobKeep {
+			os.Remove(p)
+			continue
+		}
+		if !j.Done && quiet > jobDeadAfter {
 			j.Done, j.Error = true, "stopped without finishing (nook restarted?)"
 		}
 		out = append(out, j)
