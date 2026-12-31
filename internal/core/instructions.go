@@ -117,7 +117,7 @@ The API, for other CI or by hand:
   POST   %[4]sSITE[?pr=N]   body: the folder as .tar.gz (raw, or multipart field "site")
   DELETE %[4]sSITE[?pr=N]   remove it
   GET    %[3]s/api/v1/whoami
-`, site, names.Preview(site, 12), strings.TrimSuffix(base, "/api/v1/sites/"), base)
+`, site, names.Preview(site, 12, s.BaseDomain), strings.TrimSuffix(base, "/api/v1/sites/"), base)
 
 	w(`
 ================ 3. What to publish ================
