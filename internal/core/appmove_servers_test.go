@@ -217,6 +217,13 @@ func (w *twoServers) wantOnly(id string) {
 	if w.runs(other) {
 		w.t.Errorf("blog runs on %s too", other)
 	}
+	for _, server := range []string{serverItLeaves, serverItJoins} {
+		left, _ := filepath.Glob(w.path(server, "root", "srv/nook", "blog.before-restore*"))
+		staged, _ := filepath.Glob(w.path(server, "root", "srv/nook/.restore/*"))
+		if len(left)+len(staged) > 0 {
+			w.t.Errorf("an earlier try left its files on %s: %v %v", server, left, staged)
+		}
+	}
 	w.wantNeverBoth()
 }
 

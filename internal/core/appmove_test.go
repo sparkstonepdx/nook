@@ -122,6 +122,13 @@ func (s *oneAppServer) moving(state appMoveState) {
 	}
 }
 
+func (s *oneAppServer) isFromTheStore() {
+	changeInstalled(func(installed map[string]Installed) error {
+		installed["blog"] = Installed{App: "blog", Site: "web", Version: "1.0.0"}
+		return nil
+	})
+}
+
 func (s *oneAppServer) wantAppMove(want appMoveState) {
 	s.t.Helper()
 	s.waitUntil("blog's move is "+string(want), func() bool { return readAppMove("blog").State == want && appMovesRest() })
@@ -183,8 +190,12 @@ func TestNothingStartsAnAppThatMoves(t *testing.T) {
 			if s.starts() != before {
 				t.Errorf("started:\n%s", s.read(s.systemdLog))
 			}
-			if watcherState("blog") == "active" {
-				t.Error("the dashboard says its files are watched")
+			if WatchSites(); watcherState("blog") != "inactive" {
+				t.Errorf("the dashboard says that watching its files is %s", watcherState("blog"))
+			}
+			s.isFromTheStore()
+			if err := beginUpdate("blog", pendingUpdate{To: "2.0.0"}); err == nil || !strings.Contains(err.Error(), "being moved") {
+				t.Errorf("an update whose download finished: %v", err)
 			}
 		})
 	}
@@ -580,6 +591,40 @@ func TestOneMoveOfAnAppAtATime(t *testing.T) {
 	}
 	if err := CallOffAppMove("../../etc/nook/config"); err == nil {
 		t.Error("took a path for a move")
+	}
+}
+
+// Started by hand, because the old server is gone: there's nothing to go back to, so nothing is deleted.
+func TestAppStartedByHandStaysWhenItDoesNotWork(t *testing.T) {
+	s := newOneAppServer(t)
+	works := updateWorks
+	updateWorks = func(string, string, CatalogApp) error { return errors.New("no answer") }
+	t.Cleanup(func() { updateWorks = works })
+	saveAppMove(appMoveRecord{ID: "one", App: "blog", State: appReady, Sites: []string{"web"}})
+	if err := New(io.Discard).AppMoveByHand("blog", "start", false); !errors.Is(err, errOtherMayRunApp) {
+		t.Errorf("without asking about the other server: %v", err)
+	}
+	if err := New(io.Discard).AppMoveByHand("blog", "start", true); err != nil {
+		t.Fatal(err)
+	}
+	s.wantAppMove(appArrived)
+	if why := readAppMove("blog").Why; !strings.Contains(why, "no answer") || !fileExists(filepath.Join(config.AppsDir, "blog")) {
+		t.Errorf("why: %q", why)
+	}
+}
+
+// Waking an app that was paused only for its last backup would hold up starting it again.
+func TestStoppedAppIsNotPausedForItsBackup(t *testing.T) {
+	s := newOneAppServer(t)
+	if answer := New(io.Discard).AppMoveStep(AppMoveAsk{App: "blog", ID: "one", Step: string(leaveAsked)}); answer.State != appStopped || answer.Bundle == nil {
+		t.Fatalf("%+v", answer)
+	}
+	if strings.Contains(s.read(s.systemdLog), "freeze") {
+		t.Error("paused it")
+	}
+	s.app("shop")
+	if err := New(io.Discard).Bind("shop", "email", "app:blog/web", nil); err == nil {
+		t.Error("connected an app to one that's leaving")
 	}
 }
 

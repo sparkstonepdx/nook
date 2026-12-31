@@ -185,6 +185,10 @@ func TestNothingStartsAnAppWhileItsDataMoves(t *testing.T) {
 			t.Errorf("%s: %v", what, err)
 		}
 	}
+	s.isFromTheStore()
+	if err := beginUpdate("blog", pendingUpdate{To: "2.0.0"}); err == nil || !strings.Contains(err.Error(), "being moved") {
+		t.Errorf("an update began: %v", err)
+	}
 	if s.starts() != before {
 		t.Errorf("started:\n%s", s.read(s.systemdLog))
 	}
