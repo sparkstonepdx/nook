@@ -1,6 +1,6 @@
 {
   "name": "nook",
-  "version": "1.74.0",
+  "version": "1.74.1",
   "private": true,
   "license": "AGPL-3.0-only",
   "description": "Version and changelog for nook releases (the code is Go; this file exists for Changesets).",

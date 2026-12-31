@@ -1,5 +1,11 @@
 # nook
 
+## 1.74.1
+
+### Patch Changes
+
+- b4db06f: Redirects in `_redirects` to a page on the same site (`/old /new 301`) work again. They answered with a blank page; only redirects to a full address worked.
+
 ## 1.74.0
 
 ### Minor Changes
