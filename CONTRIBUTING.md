@@ -2,7 +2,7 @@
 
 nook's license is the [GNU Affero General Public License, version 3](LICENSE).
 
-Before your first contribution can be merged, please read the [contributor license agreement](CLA.md) and agree to it in a comment on your pull request. In short:
+By submitting a contribution to nook, you agree to the [contributor license agreement](CLA.md). Please read it first. In short:
 
 - You keep the copyright to what you write.
 - Sparkstone can use it and license it, including under other terms.

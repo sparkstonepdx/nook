@@ -25,10 +25,8 @@ If Sparkstone publishes or distributes your contribution, under any terms, it wi
 
 You provide your contribution as it is, without warranties of any kind. You don't have to support it.
 
-## How to agree
+## How you agree
 
-Comment this on your first pull request, from the GitHub account you contribute with:
+You agree to this agreement by submitting a contribution to nook, for example by opening a pull request or pushing a commit to one. You don't need to sign anything. If you don't agree, please don't submit a contribution.
 
-> I have read the nook contributor license agreement, version 1, and I agree to it.
-
-You only need to do this once for each version. A new version applies only to what you contribute after you agree to it.
+Each contribution is covered by the version of this agreement that was in the repository when you submitted it. A later version doesn't change the terms for what you already submitted.
