@@ -77,18 +77,22 @@ func TestAwaitAnswers(t *testing.T) {
 
 func TestVersionTellsAReusedInodeApart(t *testing.T) {
 	folder, version := siteFolder(t)
-	first, _ := os.Stat(folder)
-	os.Remove(folder)
-	os.Mkdir(folder, 0o755)
-	second, _ := os.Stat(folder)
-	again, _ := FolderVersion(CurrentFolder, folder)
-	if again == version {
-		t.Fatalf("two folders, one version: %s", version)
+	inode, _, hasGeneration := strings.Cut(version, "-")
+	if !SameVersion(inode, version) || SameVersion("1"+inode, version) {
+		t.Error("an inode recorded by an older nook should still count, and nothing else")
 	}
-	if !os.SameFile(first, second) {
-		t.Log("this filesystem gave the new folder another inode")
+	if !hasGeneration {
+		t.Skip("this filesystem has no inode generations")
 	}
-	if inode, _, _ := strings.Cut(version, "-"); !SameVersion(inode, version) || SameVersion("1"+inode, version) || SameVersion(version, again) {
-		t.Fatal("an inode recorded by an older nook should still count, and nothing else")
+	seen := map[string]bool{version: true}
+	const folders = 200
+	for range folders { // as fast as they come, so nothing here can depend on the time between them
+		os.Remove(folder)
+		os.Mkdir(folder, 0o755)
+		again, err := FolderVersion(CurrentFolder, folder)
+		if err != nil || seen[again] {
+			t.Fatalf("two folders, one version: %s %v", again, err)
+		}
+		seen[again] = true
 	}
 }

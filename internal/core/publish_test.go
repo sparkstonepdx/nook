@@ -144,8 +144,9 @@ func TestReusedInodeIsANewDeploy(t *testing.T) {
 	first, _ := os.Stat(folder)
 	os.RemoveAll(folder)
 	os.Mkdir(folder, 0o755)
-	if again, _ := os.Stat(folder); !os.SameFile(first, again) {
-		t.Skip("this filesystem gave the new folder another inode")
+	again, _ := os.Stat(folder)
+	if version, _ := publishing.FolderVersion(publishing.CurrentFolder, folder); !os.SameFile(first, again) || !strings.Contains(version, "-") {
+		t.Skip("this filesystem gave the new folder another inode, or has no inode generations")
 	}
 	os.WriteFile(filepath.Join(folder, "run"), []byte("#!/bin/sh\necho two\n"), 0o755)
 	server.mustSync("wren")
