@@ -335,6 +335,14 @@ func TestDataMoveIsRefusedBeforeAnythingStops(t *testing.T) {
 	}
 }
 
+func TestNothingConnectsToAnAppThatLeaves(t *testing.T) {
+	s := newDataServer(t)
+	saveAppMove(appMoveRecord{ID: "one", App: "pg-17", State: appStopped, Other: "admin.beta.example"})
+	if err := New(io.Discard).Bind("blog", "postgres", newData, nil); err == nil || !strings.Contains(err.Error(), "pg-17 is moving") || s.uses() != oldData {
+		t.Errorf("connected blog to it: %v", err)
+	}
+}
+
 func TestPasswordsOfAMoveAreOnlyRoots(t *testing.T) {
 	s := newDataServer(t)
 	started, letGo := s.holdCopy()

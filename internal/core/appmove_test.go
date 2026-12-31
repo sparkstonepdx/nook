@@ -622,10 +622,6 @@ func TestStoppedAppIsNotPausedForItsBackup(t *testing.T) {
 	if strings.Contains(s.read(s.systemdLog), "freeze") {
 		t.Error("paused it")
 	}
-	s.app("shop")
-	if err := New(io.Discard).Bind("shop", "email", "app:blog/web", nil); err == nil {
-		t.Error("connected an app to one that's leaving")
-	}
 }
 
 // A second token for a lost answer replaces the first, which nobody ever saw.
