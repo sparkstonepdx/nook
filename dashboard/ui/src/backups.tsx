@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createResource, createRoot, createSignal } from "solid-js";
 import { A } from "@solidjs/router";
 import { api, attempt, runCmd, say } from "./api";
+import { newBackupSetup, nextBackupSetup, showsBackupSetup, type BackupSetupEvent } from "./backup-setup";
 import { Confirm, Field, Sheet } from "./components";
 import { bytes } from "./format";
 import { live } from "./live";
@@ -17,6 +18,9 @@ type Snapshot = { id: string; short_id: string; time: string; hostname: string; 
 
 // live once a page that shows it opens (not at startup, which may be the login page), and kept across pages
 const [status, setStatus] = createSignal<BackupStatus>();
+// kept across pages too: a password shown once must still be there after a look at another page
+const [setup, setSetup] = createSignal(newBackupSetup);
+const moveSetup = (event: BackupSetupEvent) => setSetup((state) => nextBackupSetup(state, event));
 let poke: (() => void) | undefined;
 const refetchStatus = () => poke?.();
 const load = () => {
@@ -47,7 +51,7 @@ export function Backups() {
   return (
     <div class="stack backups">
       <Show when={status()} fallback={<p class="hint">Reading…</p>}>
-        {(s) => <Show when={s().configured} fallback={<BackupSetup />}><BackupState s={s()} /></Show>}
+        {(s) => <Show when={!showsBackupSetup(setup(), s().configured)} fallback={<BackupSetup />}><BackupState s={s()} /></Show>}
       </Show>
     </div>
   );
@@ -80,9 +84,9 @@ function BackupState(props: { s: BackupStatus }) {
 
 function BackupSetup() {
   const [existing, setExisting] = createSignal(false);
-  const [busy, setBusy] = createSignal(false);
-  const [password, setPassword] = createSignal("");
-  const [error, setError] = createSignal("");
+  const password = () => { const now = setup(); return now.name === "password" ? now.password : ""; };
+  const problem = () => { const now = setup(); return now.name === "form" ? now.problem : ""; };
+  const saving = () => setup().name === "saving";
   return (
     <Show when={!password()} fallback={
       <div class="stack">
@@ -91,18 +95,19 @@ function BackupSetup() {
           <input class="input mono" readonly value={password()} onFocus={(e) => e.currentTarget.select()} />
           <button type="button" class="btn btn-secondary" onClick={() => { navigator.clipboard?.writeText(password()); say("Password copied"); }}>Copy</button>
         </div>
-        <button class="btn" onClick={() => { setPassword(""); refetchStatus(); }}>I've saved it</button>
+        <button class="btn" onClick={() => { moveSetup({ name: "password saved" }); refetchStatus(); }}>I've saved it</button>
       </div>
     }>
       <form class="stack" onSubmit={async (e) => {
         e.preventDefault();
         const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
-        setBusy(true); setError("");
+        moveSetup({ name: "submitted" });
         try {
-          const r = await api<{ password: string }>("/api/backup/setup", { repo: f.repo, key: f.key, time: f.time, set: { secret: f.secret, password: existing() ? f.password : "" } });
-          if (r.password) setPassword(r.password); else { say("Backups are set up", { kind: "success" }); refetchStatus(); }
-        } catch (err) { setError((err as Error).message); }
-        setBusy(false);
+          const r = await api<{ password?: string }>("/api/backup/setup", { repo: f.repo, key: f.key, time: f.time, set: { secret: f.secret, password: existing() ? f.password : "" } });
+          moveSetup({ name: "set up", password: r.password ?? "" });
+          if (!r.password) say("Backups are set up", { kind: "success" });
+          refetchStatus();
+        } catch (err) { moveSetup({ name: "failed", problem: (err as Error).message }); }
       }}>
         <p class="hint">nook copies your apps, their data and its own settings to storage you rent elsewhere, encrypted. It does this every day and before each nook update. Any S3-compatible storage works, like Cloudflare R2 or Backblaze B2.</p>
         <Field label="Destination" hint="s3:https://ENDPOINT/BUCKET/PATH. For R2: s3:https://ACCOUNT_ID.r2.cloudflarestorage.com/BUCKET/nook">
@@ -118,8 +123,8 @@ function BackupSetup() {
           <span><span>Use backups you already have</span><small>From another server, or from this one before you reinstalled it. You'll need their password.</small></span>
         </label>
         <Show when={existing()}><Field label="Their password"><input class="input mono" name="password" type="password" required autocomplete="off" /></Field></Show>
-        <Show when={error()}><div class="note note-bad"><span>{error()}</span></div></Show>
-        <div class="actions-row"><button class="btn" disabled={busy()}>{busy() ? "Setting up…" : "Set up backups"}</button></div>
+        <Show when={problem()}><div class="note note-bad"><span>{problem()}</span></div></Show>
+        <div class="actions-row"><button class="btn" disabled={saving()}>{saving() ? "Setting up…" : "Set up backups"}</button></div>
       </form>
     </Show>
   );
