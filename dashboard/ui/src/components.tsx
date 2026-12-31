@@ -364,13 +364,14 @@ export function SheetRow(props: { label: string; onOpen: () => void; children?: 
 
 // A deploy token, shown once: the token with its own Copy, and the gh command that stores it in the repo,
 // apart from the setup instructions (which never contain it).
-export function TokenBox(props: { token: string; repo?: string }) {
+/** note replaces the line that says it can't be shown again. */
+export function TokenBox(props: { token: string; repo?: string; note?: string }) {
   const repo = () => props.repo || "OWNER/REPO";
   const gh = () => `gh secret set NOOK_TOKEN --repo ${repo()} --body '${props.token}'`;
   const copy = (text: string, what: string) => { navigator.clipboard?.writeText(text); say(`${what} copied`); };
   return (
     <div class="token-box stack">
-      <div class="note note-warn"><span>Shown once: the server keeps only its hash. Store it as the repo's <span class="mono">NOOK_TOKEN</span> secret now.</span></div>
+      <div class="note note-warn"><span>{props.note ?? <>Shown once: the server keeps only its hash. Store it as the repo's <span class="mono">NOOK_TOKEN</span> secret now.</>}</span></div>
       <Field label="Deploy token">
         <div class="field-row">
           <input class="input mono" readonly value={props.token} onFocus={(e) => e.currentTarget.setSelectionRange(0, e.currentTarget.value.length)} />

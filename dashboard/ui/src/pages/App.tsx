@@ -6,10 +6,11 @@ import { SiteBadge, cpuPct, grantLabel, isPreview, mainSiteOf, memoryText, sorte
 import { AccessSheet, DeleteSheet, LimitsSheet, SiteSheet } from "../appsheets";
 import { AppBackupSheet, appBackupText } from "../backups";
 import { LinkRow, PageHead, useLeave } from "../components";
+import { jobWords, sideWords } from "../appmove-words";
+import { JobButton, MoveRow, createAppMoves, type AppMoves } from "../appmoves";
 import { loadDirectory } from "../directory";
 import { readAppDocs } from "../appdocs";
 import { ago } from "../format";
-import { MoveRow } from "../links";
 import { live } from "../live";
 import { parseLine } from "../logview";
 import { createServices, providerName, waitingFor } from "../services";
@@ -22,6 +23,7 @@ export default function AppPage() {
   const params = useParams();
   const leave = useLeave();
   const overview = live<Overview>("overview");
+  const moves = createAppMoves();
   const app = () => overview.data()?.apps.find((candidate) => candidate.name === params.app);
   const after = async (done?: Promise<unknown>) => { await done; overview.poke(); };
   const [openSite, setOpenSite] = createSignal("");
@@ -39,12 +41,18 @@ export default function AppPage() {
   };
 
   return (
-    <Show when={app()} fallback={<NoApp name={params.app!} loading={!overview.data()} error={overview.error()} />}>
+    <Show when={app()} fallback={<NoApp name={params.app!} moves={moves} loading={!overview.data()} error={overview.error()} />}>
       {(current) => (
         <>
           <PageHead back={{ href: "/", label: "Apps" }} title={<span class="app-title"><AppIcon app={current()} />{current().name}</span>}>
             <Show when={mainSite()}>{(site) => <a class="btn" href={`https://${site().host}`} target="_blank" rel="noopener">Open</a>}</Show>
           </PageHead>
+          <Show when={current().moving}>
+            {(moving) => <div class="note note-warn app-note"><span>{sideWords(current().name, moving()).title}. {sideWords(current().name, moving()).detail}</span></div>}
+          </Show>
+          <Show when={current().dataTo}>
+            <div class="note note-warn app-note"><span>{current().name} is stopped while its data moves to {providerName(current().dataTo!)}. <A class="link" href={`/apps/${current().name}/services`}>See the move</A></span></div>
+          </Show>
           <Show when={watcherStopped(current())}>
             <div class="note note-bad app-note"><span>New versions of {current().name} won't go live, because nook has stopped watching its files. <button class="link" onClick={() => after(runCmd(`Checked ${current().name} again`, `/api/apps/${current().name}/sync`))}>Check now</button></span></div>
           </Show>
@@ -61,7 +69,7 @@ export default function AppPage() {
               <SetUp app={current()} />
               <LookAfter app={current()} onOpen={setSheet} />
               <section class="section app-ending stack">
-                <MoveRow app={current().name} onMoved={() => leave("/")} />
+                <MoveRow app={current().name} moves={moves} />
                 <button class="btn btn-ghost danger remove" onClick={() => setSheet("delete")}>Delete {current().name}</button>
               </section>
             </div>
@@ -78,10 +86,13 @@ export default function AppPage() {
   );
 }
 
-function NoApp(props: { name: string; loading: boolean; error: string }) {
+function NoApp(props: { name: string; moves: AppMoves; loading: boolean; error: string }) {
   return (
     <>
       <PageHead back={{ href: "/", label: "Apps" }} title={props.name} />
+      <Show when={props.moves.moved(props.name)}>
+        {(job) => <div class="stack app-note"><p>{jobWords(job()).title}. {jobWords(job()).detail}</p><div class="actions-row"><JobButton job={job()} moves={props.moves} /></div></div>}
+      </Show>
       <Show when={!props.error} fallback={<div class="note note-bad">{props.error}</div>}>
         <p class="empty">{props.loading ? "Loading…" : `There's no app called ${props.name} on this server.`}</p>
       </Show>

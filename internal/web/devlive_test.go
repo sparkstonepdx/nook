@@ -1,11 +1,14 @@
 package web
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,9 +28,13 @@ func TestDevLive(t *testing.T) {
 	st.SetAccess("mo", Member, []string{"web"})
 	start := time.Now()
 	calls := map[string]int{}
+	var instead sync.Map // op: what it answers, as posted to /dev/answer?op=OP
 	s := &Server{Store: st, UI: os.DirFS("../../dashboard/public")}
 	s.Socket = streamHelper(t, func(req *rpc.Request) rpc.Response {
 		calls[req.Op]++
+		if answer, ok := instead.Load(req.Op); ok {
+			return rpc.Response{OK: true, Data: answer.(json.RawMessage)}
+		}
 		el := int(time.Since(start).Seconds())
 		switch req.Op {
 		case "overview":
@@ -61,6 +68,10 @@ func TestDevLive(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/dev/invite", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(st.MakeInvite(""))) })
 	mux.HandleFunc("/dev/calls", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, calls) })
+	mux.HandleFunc("/dev/answer", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		instead.Store(r.URL.Query().Get("op"), json.RawMessage(body))
+	})
 	mux.Handle("/", s)
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {

@@ -1,11 +1,11 @@
 import { For, Show, createResource, createRoot, createSignal } from "solid-js";
 import { api, runCmd, say, server, switchServer, user, type CmdResult } from "./api";
-import { ConfirmStrip, Field, Sheet, TokenBox } from "./components";
+import { ConfirmStrip, Field, Sheet } from "./components";
 import { ago } from "./format";
 
 export type Link = { id: string; name: string; url: string; kind: "same" | "manager" | "client"; role?: "operator" | "admin"; entity?: string; since: number; seen?: number };
 type Srv = { id: string; name: string; here: boolean; entity: string; role?: string };
-const YOURS = "Yours";
+export const YOURS = "Yours";
 type LinkInfo = { self?: { id: string; name: string }; error?: string; links: Link[] };
 
 // This server and the servers linked with it: loaded once someone's logged in (and again for each login), never
@@ -234,68 +234,6 @@ function LinkSheet(props: { open: boolean; onClose: () => void }) {
           </div>
         </Show>
       </div>
-    </Sheet>
-  );
-}
-
-// On an app's page: moving it to another linked server.
-export function MoveRow(props: { app: string; onMoved: () => void }) {
-  const [open, setOpen] = createSignal(false);
-  return (
-    <Show when={current()?.entity === YOURS && sameEntity().length > 1}>
-      <ul class="list">
-        <li><button class="row" onClick={() => setOpen(true)}><span class="row-main"><span>Move to another server</span><small>Its folder, data and settings, through a backup both servers use</small></span><span class="row-end"><span class="chev">›</span></span></button></li>
-      </ul>
-      <MoveSheet app={props.app} open={open()} onClose={() => setOpen(false)} onMoved={props.onMoved} />
-    </Show>
-  );
-}
-
-function MoveSheet(props: { app: string; open: boolean; onClose: () => void; onMoved: () => void }) {
-  const targets = () => sameEntity().filter((s) => s.id !== current()?.id);
-  const [to, setTo] = createSignal("");
-  const [asking, setAsking] = createSignal(false);
-  const [busy, setBusy] = createSignal(false);
-  const [done, setDone] = createSignal<(CmdResult & { token?: string; server?: string }) | null>(null);
-  const target = () => targets().find((s) => s.id === (to() || targets()[0]?.id));
-  const close = () => { const moved = done()?.ok; setDone(null); setAsking(false); props.onClose(); if (moved) props.onMoved(); };
-  return (
-    <Sheet open={props.open} title={`Move ${props.app}`} onClose={close} wide>
-      <Show when={done()} fallback={
-        <div class="stack">
-          <p class="hint">{props.app} stops on {current()?.name}, is backed up, and starts on the other server from that backup, with its settings. Both servers need to back up to the same repository. An app using or providing a service (a database) can't move this way yet.</p>
-          <Field label="To">
-            <select class="select" value={target()?.id} onChange={(e) => setTo(e.currentTarget.value)}>
-              <For each={targets()}>{(s) => <option value={s.id}>{s.name}{s.here ? " (this dashboard)" : ""}</option>}</For>
-            </select>
-          </Field>
-          <div class="actions-row">
-            <Show when={asking()} fallback={<button class="btn" disabled={busy() || !target()} onClick={() => setAsking(true)}>{busy() ? "Moving…" : `Move to ${target()?.name ?? ""}`}</button>}>
-              <ConfirmStrip ask={`Move ${props.app}? Its sites are down until it's started there and DNS points at ${target()?.name}. The copy on ${current()?.name} is deleted once it's running there.`} yes="Move"
-                onNo={() => setAsking(false)} onYes={async () => {
-                  setAsking(false); setBusy(true);
-                  try { setDone(await api(`/api/apps/${props.app}/move`, { to: target()!.here ? links()!.self!.id : target()!.id })); }
-                  catch (err) { setDone({ ok: false, code: -1, cmd: "", out: (err as Error).message }); }
-                  setBusy(false);
-                }} />
-            </Show>
-          </div>
-        </div>
-      }>
-        {(d) => (
-          <div class="stack">
-            <Show when={d().ok} fallback={<div class="note note-bad" role="alert"><span>{props.app} didn't move. What happened is below.</span></div>}>
-              <div class="note note-warn"><span>{props.app} is running on {servers().find((s) => s.id === d().server)?.name}. Point its domains' DNS there, and give its repo this new deploy token (the old one named this server).</span></div>
-              <Show when={d().token}><TokenBox token={d().token!} /></Show>
-            </Show>
-            <details open={!d().ok}><summary>What it printed</summary><pre class="output">{d().out}</pre></details>
-            <div class="actions-row">
-              <Show when={d().ok && d().server}><button class="btn btn-secondary" onClick={() => switchServer(d().server === links()?.self?.id ? "" : d().server!, "/")}>Open it there</button></Show>
-              <button class="btn" onClick={close}>Close</button>
-            </div>
-          </div>
-        )}
-      </Show>
     </Sheet>
   );
 }

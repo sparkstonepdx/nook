@@ -1,11 +1,13 @@
 import { A } from "@solidjs/router";
 import { For, Show, createMemo, createResource, type JSX } from "solid-js";
 import { api, runCmd } from "./api";
-import { capitalized, siteIssue, watcherStopped, type App, type MoveState, type Site } from "./apps";
+import { capitalized, isMoving, siteIssue, watcherStopped, type App, type MoveState, type Site } from "./apps";
 import { Confirm } from "./components";
 import { listOf } from "./format";
 import type { Advice, Headroom } from "./headroom";
-import { WaitingRequests, waitingFor, type createServices } from "./services";
+import { jobWords, sideWords, type MoveWords } from "./appmove-words";
+import { JobButton, MoveByHandButtons, type AppMoves } from "./appmoves";
+import { WaitingRequests, providerName, waitingFor, type createServices } from "./services";
 import type { SystemStatus } from "./system";
 
 // The first thing on the home page: what's broken or waiting on a person, each with what to do about it.
@@ -28,7 +30,49 @@ function siteNeed(app: App, site: Site): Need {
   return { level: "tight", title: `${name} isn't answering`, detail: site.healthError, action };
 }
 
+const dataNeed = (app: App): Need => ({ level: "watch", title: `${app.name} is stopped while its data moves to ${providerName(app.dataTo!)}`,
+  action: <LinkButton href={`/apps/${app.name}/services`}>See the move</LinkButton> });
+
+function NeedRow(props: { level: Need["level"]; title: string; detail?: string; children: JSX.Element }) {
+  return (
+    <li class="row">
+      <span class={`status-dot status-${props.level}`} aria-hidden="true" />
+      <span class="row-main"><span>{props.title}</span><Show when={props.detail}><small>{props.detail}</small></Show></span>
+      <span class="row-end">{props.children}</span>
+    </li>
+  );
+}
+
+const levelOf = (words: MoveWords): Need["level"] => (words.tight ? "tight" : "watch");
+
+// Moves of single apps change by the second. Each row is made once for its move, so a live update doesn't close what's open in it.
+function MoveNeeds(props: { apps: App[]; moves: AppMoves; after: (done: Promise<unknown>) => void }) {
+  return (
+    <>
+      <For each={props.moves.jobs().map((job) => job.id)}>
+        {(id) => (
+          <Show when={props.moves.jobs().find((job) => job.id === id)}>
+            {(job) => <NeedRow level={levelOf(jobWords(job()))} title={jobWords(job()).title} detail={jobWords(job()).detail}><JobButton job={job()} moves={props.moves} /></NeedRow>}
+          </Show>
+        )}
+      </For>
+      <For each={movedByHand(props.apps, props.moves).map((app) => app.name)}>
+        {(name) => (
+          <Show when={props.apps.find((app) => app.name === name)?.moving}>
+            {(moving) => <NeedRow level={levelOf(sideWords(name, moving()))} title={sideWords(name, moving()).title} detail={sideWords(name, moving()).detail}><MoveByHandButtons app={name} moving={moving()} after={props.after} /></NeedRow>}
+          </Show>
+        )}
+      </For>
+    </>
+  );
+}
+
+/** The apps whose move this dashboard doesn't run, so all it can offer is this server's side. */
+const movedByHand = (apps: App[], moves: AppMoves) => apps.filter((app) => app.moving && !moves.covers(app.name));
+
 function appNeeds(app: App, after: (done: Promise<unknown>) => void): Need[] {
+  if (app.dataTo) return [dataNeed(app)];
+  if (isMoving(app)) return []; // MoveNeeds has it
   const needs = app.sites.filter(siteIssue).map((site) => siteNeed(app, site));
   if (watcherStopped(app)) {
     needs.push({ level: "tight", title: `New versions of ${app.name} won't go live`, detail: "nook has stopped watching its files.",
@@ -78,7 +122,7 @@ function moveNeed(state: HeldState, after: (done: Promise<unknown>) => void): Ne
 
 const webServerNeed: Need = { level: "tight", title: "Your sites can't be reached", detail: "The web server has stopped.", get action() { return <LinkButton href="/server">See server</LinkButton>; } };
 
-export function NeedsYou(props: { apps: App[]; move?: MoveState; webServerRunning: boolean; headroom?: Headroom; services: ReturnType<typeof createServices>; after: (done: Promise<unknown>) => void }) {
+export function NeedsYou(props: { apps: App[]; move?: MoveState; webServerRunning: boolean; headroom?: Headroom; services: ReturnType<typeof createServices>; moves: AppMoves; after: (done: Promise<unknown>) => void }) {
   const [system] = createResource(() => api<SystemStatus>("/api/system"));
   const systemStatus = () => (system.error ? undefined : system());
   // one row for as long as the state stays, so its question isn't closed by the next live update
@@ -96,20 +140,14 @@ export function NeedsYou(props: { apps: App[]; move?: MoveState; webServerRunnin
     return [...all.filter((need) => need.level === "tight"), ...all.filter((need) => need.level === "watch")];
   };
   const waiting = () => waitingFor(props.services.view.error ? undefined : props.services.view());
+  const moving = () => props.moves.jobs().length + movedByHand(props.apps, props.moves).length;
   return (
-    <Show when={needs().length || waiting().length}>
+    <Show when={needs().length || moving() || waiting().length}>
       <section class="section needs-you">
         <h2>Needs you</h2>
         <ul class="list">
-          <For each={needs()}>
-            {(need) => (
-              <li class="row">
-                <span class={`status-dot status-${need.level}`} aria-hidden="true" />
-                <span class="row-main"><span>{need.title}</span><Show when={need.detail}><small>{need.detail}</small></Show></span>
-                <span class="row-end">{need.action}</span>
-              </li>
-            )}
-          </For>
+          <MoveNeeds apps={props.apps} moves={props.moves} after={props.after} />
+          <For each={needs()}>{(need) => <NeedRow level={need.level} title={need.title} detail={need.detail}>{need.action}</NeedRow>}</For>
           <WaitingRequests services={props.services} dots />
         </ul>
       </section>
