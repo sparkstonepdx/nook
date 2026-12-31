@@ -612,7 +612,8 @@ func LinkCheck(s LinkSigned) (Link, error) {
 
 // linkRefused are ops another server may never run here: the links themselves, moves and setups, deploys.
 var linkRefused = map[string]bool{"pairStep": true, "deploy": true, "undeploy": true, "tokenApp": true, "appTokenCheck": true, "ciEnv": true,
-	"serverScan": true, "serverSetup": true, "serverSetupStatus": true, "serverSetupInfo": true}
+	"serverScan": true, "serverSetup": true, "serverSetupStatus": true, "serverSetupInfo": true,
+	"appMoveStart": true, "appMoves": true, "appMoveCallOff": true, "appMovePutAway": true}
 
 // operatorOps is what a manager with the operator role may run: deploys, the store, env, domains and
 // certificates, system and nook updates, logs, and looking. Not: deleting or moving apps, users (they're never
@@ -632,7 +633,7 @@ var operatorOps = map[string]bool{
 
 // managerRefused is what no manager runs, admin or not: backups' settings (a client's backups go only where the
 // client set them, #111), taking an app's data off the server, and making an app token, which reads an app's data.
-var managerRefused = map[string]bool{"backupSetup": true, "appMoveOut": true, "appMoveIn": true, "appMoveBack": true, "appTokenCreate": true}
+var managerRefused = map[string]bool{"backupSetup": true, "appMoveOut": true, "appMoveIn": true, "appMoveStep": true, "appMoveByHand": true, "appTokenCreate": true}
 
 // LinkAllowed says whether a linked server may run op here.
 func LinkAllowed(l Link, op string) error {

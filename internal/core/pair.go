@@ -247,7 +247,13 @@ func (h *Host) takeFinalBackup(refuse func(moveState) error) error {
 		return err
 	}
 	h.say("moving: stopping every app, then a last backup")
-	stopApps := moveWork{beforeSaving: refuse, afterSaving: func(moveState) error { h.stopAllApps(); return nil }}
+	refuseOrWait := func(before moveState) error {
+		if err := anyMoveGoing(); err != nil {
+			return err
+		}
+		return refuse(before)
+	}
+	stopApps := moveWork{beforeSaving: refuseOrWait, afterSaving: func(moveState) error { h.stopAllApps(); return nil }}
 	if err := moveBy(lastBackupAsked, stopApps); err != nil {
 		return err
 	}
@@ -279,7 +285,7 @@ func (h *Host) stopAllApps() {
 // itself stays stopped: another server may run it.
 func (h *Host) startAllApps() {
 	for _, app := range Apps() {
-		if isUnwatched(app) {
+		if isUnwatched(app) || heldByMove(app) != nil {
 			continue
 		}
 		for _, site := range RunningSites(app) {

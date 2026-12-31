@@ -14,7 +14,9 @@ import (
 	"github.com/sparkstonepdx/nook/internal/config"
 )
 
-func onHold(app string) bool { return isUnwatched(app) || isPaused(app) || AppsHeld() != nil }
+func onHold(app string) bool {
+	return isUnwatched(app) || isPaused(app) || heldByMove(app) != nil || AppsHeld() != nil
+}
 
 // betweenSteps begins or ends a hold while nothing works on the apps' files: a sync or a step of a store update that's
 // going finishes first, and the next one sees the hold.

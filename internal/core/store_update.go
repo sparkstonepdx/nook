@@ -274,7 +274,7 @@ func beginUpdate(app string, pending pendingUpdate) error {
 			return fmt.Errorf("%s was deleted", app)
 		case rec.Update != nil:
 			return stillUpdating(rec)
-		case isUnwatched(app):
+		case isUnwatched(app) || notInAnyMove(app) != nil:
 			return fmt.Errorf("%s is being moved or restored. Update it when that's done", app)
 		}
 		rec.Update = &pending

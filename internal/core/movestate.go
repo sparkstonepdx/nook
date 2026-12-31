@@ -203,13 +203,17 @@ func saveMoveState(state moveState) error {
 	if err != nil {
 		return err
 	}
-	if err := config.WriteAtomic(moveFile, append(b, '\n'), 0o600); err != nil {
+	return writeToDisk(moveFile, append(b, '\n'))
+}
+
+func writeToDisk(path string, content []byte) error {
+	if err := config.WriteAtomic(path, content, 0o600); err != nil {
 		return err
 	}
-	if err := syncToDisk(moveFile); err != nil {
+	if err := syncToDisk(path); err != nil {
 		return err
 	}
-	return syncToDisk(filepath.Dir(moveFile))
+	return syncToDisk(filepath.Dir(path))
 }
 
 func syncToDisk(path string) error {

@@ -42,11 +42,11 @@ var Ops = map[string]bool{
 	"updateStatus": true, "updateNow": true, "updateCheck": true,
 	"tokenApp": true, "deploy": true, "undeploy": true, "tokenList": true, "tokenCreate": true, "tokenRevoke": true,
 	"appTokens": true, "appTokenCreate": true, "appTokenRevoke": true, "appTokenCheck": true, "nameRelease": true,
-	"services": true, "bind": true, "unbind": true, "migrate": true, "instructions": true, "appDocs": true, "setRepo": true, "setLogin": true, "setPorts": true, "ciEnv": true,
+	"services": true, "bind": true, "unbind": true, "migrate": true, "migrateCallOff": true, "instructions": true, "appDocs": true, "setRepo": true, "setLogin": true, "setPorts": true, "ciEnv": true,
 	"store": true, "storeJobs": true, "backupStatus": true, "appDisk": true, "pairStep": true, "moveResume": true, "backupSetup": true, "backupRun": true, "backupSnapshots": true, "backupRestore": true, "backupSkip": true, "storeInstall": true, "storeUpdate": true, "storePolicy": true, "storeServerPackages": true, "catalogAdd": true, "headroom": true, "setLimits": true, "catalogRemove": true, "storeImage": true, "certs": true, "certSet": true, "certRemove": true, "caddyPlugin": true, "caddyUpgrade": true,
 	"directory": true, "directorySet": true, "dnsPlan": true, "dnsSet": true,
 	"links": true, "linkCode": true, "linkJoin": true, "linkRemove": true, "linkHello": true, "linkServe": true, "linkCheck": true, "linkCA": true, "ownDNS": true, "ownDNSSet": true, "ownDNSKick": true, "linkUpdate": true, "linkSend": true, "linkAudit": true, "linkSign": true, "linkPolicy": true,
-	"appMoveOut": true, "appMoveIn": true, "appMoveBack": true,
+	"appMoveOut": true, "appMoveIn": true, "appMoveStep": true, "appMoveStart": true, "appMoves": true, "appMoveCallOff": true, "appMovePutAway": true, "appMoveByHand": true,
 	"serverScan": true, "serverSetup": true, "serverSetupStatus": true, "serverSetupInfo": true,
 	"systemStatus": true, "systemCheck": true, "systemUpdate": true, "systemAuto": true, "systemRestart": true,
 }

@@ -64,6 +64,11 @@ func (h *Host) publish(apps []string) error {
 			h.say("%s: its files are being backed up or restored. nook publishes changes to it right after that", apps[i])
 			continue
 		}
+		if err := heldByMove(apps[i]); err != nil {
+			askForSync(apps[i])
+			h.say("%v. nook publishes changes to it when it runs here again", err)
+			continue
+		}
 		change, err := h.writeApp(apps[i])
 		note(err)
 		if err == nil && !slices.Contains(written, apps[i]) {

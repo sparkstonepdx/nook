@@ -285,6 +285,9 @@ func (h *Host) StoreInstall(o InstallOpts) (app string, err error) {
 // ready; the helper takes the update to its end (store_update.go), and goes back if the new version doesn't work.
 // force reinstalls even when the version is the same.
 func (h *Host) StoreUpdate(app string, force bool) (err error) {
+	if err := notInAnyMove(app); err != nil {
+		return err
+	}
 	rec, ok := readInstalled()[app]
 	if !ok {
 		return fmt.Errorf("%s wasn't installed from the store", app)

@@ -271,7 +271,7 @@ func (h *Host) RestoreServer(r ServerRestore) error {
 	sort.Strings(apps)
 	var restored, failed []string
 	for _, app := range apps {
-		if err := h.restoreServerApp(c, from, app, users[app]["uid"], users[app]["gid"]); err != nil {
+		if err := h.restoreServerApp(c, from, app, latestSnapshot, users[app]["uid"], users[app]["gid"]); err != nil {
 			h.say("%s: %v", app, err)
 			failed = append(failed, app)
 			continue
@@ -322,7 +322,9 @@ func (n serverNames) write() error {
 	return config.WriteAtomic(filepath.Join(restoreRoot+"/etc/nook", "server-id"), []byte(n.server+"\n"), 0o644)
 }
 
-func (h *Host) restoreServerApp(c BackupConfig, from, app string, uid, gid int) error {
+const latestSnapshot = "latest"
+
+func (h *Host) restoreServerApp(c BackupConfig, from, app, snapshot string, uid, gid int) error {
 	home := filepath.Join(config.AppsDir, app)
 	dst := restoreRoot + home
 	if _, err := os.Lstat(dst); err == nil {
@@ -338,7 +340,7 @@ func (h *Host) restoreServerApp(c BackupConfig, from, app string, uid, gid int) 
 	}
 	defer os.RemoveAll(stage)
 	h.say("%s: restoring its folder", app)
-	if _, err := restic(c, "restore", "latest", "--host", from, "--tag", "nook,app:"+app, "--target", stage, "--include", home); err != nil {
+	if _, err := restic(c, "restore", snapshot, "--host", from, "--tag", "nook,app:"+app, "--target", stage, "--include", home); err != nil {
 		return err
 	}
 	got := filepath.Join(stage, home)

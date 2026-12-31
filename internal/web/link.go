@@ -276,77 +276,20 @@ func (s *Server) call(server, me string, req rpc.Request) (*rpc.Response, error)
 	return s.forward(server, me, req)
 }
 
-// moveApp moves app from one server to another, both this one or linked ones (core/appmove.go).
+// moveApp has this server's helper move app from one server to another, both this one or linked ones
+// (core/appmove_job.go). It answers once the move has begun.
 func (s *Server) moveApp(c *ctx) (any, error) {
-	app, from, to := c.params["app"], c.r.Header.Get("X-Nook-Server"), c.str("to")
-	self := ""
-	if i := s.links(); i.Self != nil {
-		self = i.Self.ID
-	}
-	if from == "" {
-		from = self
-	}
-	if to == "" {
-		to = self
-	}
-	if from == to {
-		return nil, fail(400, "pick another server to move it to")
-	}
-	var log strings.Builder
-	done := func(ok bool, extra map[string]any) map[string]any {
-		r := map[string]any{"ok": ok, "code": map[bool]int{true: 0, false: 1}[ok], "cmd": "move " + app + " to " + to, "out": log.String()}
-		for k, v := range extra {
-			r[k] = v
-		}
-		return r
-	}
-	errText := func(resp *rpc.Response, err error) string {
-		if err != nil {
-			return err.Error()
-		}
-		return resp.Error
-	}
+	return s.here(c, "appMoveStart", map[string]string{"app": c.params["app"], "from": c.r.Header.Get("X-Nook-Server"), "to": c.str("to")})
+}
 
-	out, err := s.call(from, c.me, rpc.Request{Op: "appMoveOut", Params: map[string]string{"app": app}})
-	if err != nil || out.Error != "" {
-		log.WriteString("couldn't take it off " + from + ": " + errText(out, err) + "\n")
-		return done(false, nil), nil
+// here asks this server's helper, whichever server the dashboard acts on.
+func (s *Server) here(c *ctx, op string, params map[string]string) (any, error) {
+	resp, err := rpc.Call(s.Socket, rpc.Request{Op: op, By: c.me, Params: params}, 10*time.Minute)
+	if err != nil {
+		return nil, fail(502, err.Error())
 	}
-	var got struct {
-		Bundle json.RawMessage `json:"bundle"`
-		Out    string          `json:"out"`
+	if resp.Error != "" {
+		return nil, fail(max(resp.Status, 400), resp.Error)
 	}
-	json.Unmarshal(out.Data, &got)
-	log.WriteString(got.Out)
-
-	in, err := s.call(to, c.me, rpc.Request{Op: "appMoveIn", Set: map[string]string{"bundle": string(got.Bundle)}})
-	if err != nil || in.Error != "" {
-		log.WriteString("couldn't set it up on " + to + ": " + errText(in, err) + "\n")
-		back, err := s.call(from, c.me, rpc.Request{Op: "appMoveBack", Params: map[string]string{"app": app}})
-		if err != nil || !back.OK {
-			log.WriteString("and couldn't start it again on " + from + ": " + errText(back, err) + " (start it there: Sync)\n")
-		} else {
-			log.WriteString(back.Out)
-		}
-		return done(false, nil), nil
-	}
-	var res struct {
-		Token   string `json:"token"`
-		Out     string `json:"out"`
-		Warning string `json:"warning"`
-	}
-	json.Unmarshal(in.Data, &res)
-	log.WriteString(res.Out)
-	if res.Warning != "" {
-		log.WriteString(res.Warning + "\n")
-	}
-
-	del, err := s.call(from, c.me, rpc.Request{Op: "deleteApp", Params: map[string]string{"app": app, "confirm": app}})
-	if err != nil || !del.OK {
-		log.WriteString("it's moved, but removing the old copy failed: " + errText(del, err) + " (it's stopped there: delete it on that server)\n")
-	} else {
-		log.WriteString("removed the old copy\n")
-	}
-	log.WriteString("Now point its domains' DNS at the new server, and give its repo the new deploy token.\n")
-	return done(true, map[string]any{"token": res.Token, "server": to}), nil
+	return resp.Data, nil
 }

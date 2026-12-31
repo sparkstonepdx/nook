@@ -158,6 +158,9 @@ func (h *Host) SetIPAccess(on bool) error {
 
 // SiteOp is restart / stop / start / remove for one site.
 func (h *Host) SiteOp(app, site, op string) error {
+	if err := notInAnyMove(app); err != nil {
+		return err
+	}
 	u, err := LookupApp(app)
 	if err != nil {
 		return err
@@ -256,6 +259,15 @@ type AppInfo struct {
 	Changed   int64        `json:"changed"`  // unix time a site of it last changed (a deploy swaps a site's folder in)
 	Ports     []PublicPort `json:"ports"`    // public ports granted to it
 	PortsAsk  []PublicPort `json:"portsAsk"` // public ports its sites ask for and don't have
+	Moving    *AppMoving   `json:"moving,omitempty"`
+	DataTo    string       `json:"dataTo,omitempty"` // the provider its data is moving to, while the app is stopped for that
+}
+
+// AppMoving is this server's side of an app's move that isn't over.
+type AppMoving struct {
+	State   appMoveState `json:"state"`
+	Other   string       `json:"other"`
+	Problem string       `json:"problem,omitempty"`
 }
 
 func mb(v string) string {
@@ -276,6 +288,12 @@ func (h *Host) Overview() map[string]any {
 		_, red := caddyfile.Hosts(appConfig(a))
 		record, _ := publishing.Read(a)
 		info := AppInfo{Name: a, Watcher: watcherState(a), Redirects: red, Sites: []SiteInfo{}, Grants: [][]string{}, Login: AppLogin(a), Ports: orEmpty(GrantedPorts(a)), PortsAsk: orEmpty(askedPorts(a))}
+		if move := readAppMove(a); move.State.active() {
+			info.Moving = &AppMoving{State: move.State, Other: move.Other, Problem: move.Problem}
+		}
+		if move, ok := readMigration(a); ok && move.State.holds() {
+			info.DataTo = move.To
+		}
 		if info.Redirects == nil {
 			info.Redirects = []string{}
 		}

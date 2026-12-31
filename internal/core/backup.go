@@ -480,6 +480,10 @@ func (h *Host) backupEverything(c BackupConfig, reason string) (err error) {
 			h.say("%s: left out", app)
 			continue
 		}
+		if err := notMoving(app); err != nil { // a newer snapshot would have the one it moves with cleaned up
+			h.say("%s: left out. %v", app, err)
+			continue
+		}
 		r := h.backupApp(c, app)
 		if r.Error != "" && r.Snapshot == "" {
 			failed = append(failed, app)
@@ -547,7 +551,7 @@ func (h *Host) backupApp(c BackupConfig, app string) AppBackup {
 			r.Hooks++
 		}
 	}
-	if r.Hooks == 0 {
+	if r.Hooks == 0 && !fileExists(heldPath(app)) { // a stopped app can't change its files, and may start again meanwhile
 		if freezeApp(app) {
 			r.Frozen = true
 			defer thawApp(app)
@@ -680,6 +684,9 @@ func BackupSnapshots(app, from string) ([]Snapshot, error) {
 // data.before-restore-TIME first. Restic writes into a root-only folder beside the apps, ownership is set from
 // there, and only then is it moved in, so nothing the app can touch is written through.
 func (h *Host) BackupRestoreApp(app, snapshot string) error {
+	if err := notInAnyMove(app); err != nil {
+		return err
+	}
 	c := LoadBackupConfig()
 	if !c.Configured() {
 		return errNoBackups

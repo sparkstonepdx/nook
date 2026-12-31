@@ -83,6 +83,9 @@ func normCPU(s string) string {
 }
 
 func (h *Host) SetLimits(app, memory, cpu, tasks string) error {
+	if err := notMoving(app); err != nil {
+		return err
+	}
 	if _, err := LookupApp(app); err != nil {
 		return err
 	}
@@ -255,6 +258,26 @@ func (h *Host) Delete(app, confirm string) error {
 		return err
 	}
 	defer unlock()
+	if err := notInAnyMove(app); err != nil {
+		return err
+	}
+	if err := providesToAMove(app); err != nil {
+		return err
+	}
+	return h.deleteLocked(app)
+}
+
+// deleteApp is Delete for a copy that a move leaves behind.
+func (h *Host) deleteApp(app string) error {
+	unlock, err := Lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return h.deleteLocked(app)
+}
+
+func (h *Host) deleteLocked(app string) error {
 	stopWatching(app)
 	defer watchAgain(app) // a new app with this name is watched
 	h.noticeCaddyRestart()
@@ -310,6 +333,9 @@ func (h *Host) Delete(app, confirm string) error {
 
 // Grant adds or removes a grant, then re-syncs the app.
 func (h *Host) Grant(add bool, g grants.Grant) error {
+	if err := notMoving(g.App); err != nil {
+		return err
+	}
 	g.Name = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(g.Name)), "*.")
 	if g.IsPorts() && add {
 		ports, err := checkPortGrant(g.App, g.Ports)

@@ -105,6 +105,9 @@ func sitesUsing(app string, scope Scope) []string {
 
 // EnvApply sets and unsets values in one scope, then restarts the running sites that load it.
 func (h *Host) EnvApply(app string, scope Scope, set map[string]string, unset []string, restart bool) error {
+	if err := notMoving(app); err != nil {
+		return err
+	}
 	if scope.Kind == "deploy" {
 		return fmt.Errorf("deploy env is replaced by each deploy; set the value in the site scope (--site %s) to override it", scope.Name)
 	}
@@ -190,6 +193,10 @@ func dropSiteEnv(app, site string) {
 }
 
 func (h *Host) restartSites(app string, sites []string) {
+	if err := heldByMove(app); err != nil {
+		h.say("%v. It starts with what changed after that", err)
+		return
+	}
 	var done []string
 	for _, s := range sites {
 		if systemctl("restart", UnitName(app, s)) == nil {
@@ -227,6 +234,9 @@ func SiteNames(app string) []string {
 // deploy scope. replace=true makes the scope hold exactly set; otherwise set is merged and unset removed.
 // It restarts the running sites that load the scope and returns the key names it now holds.
 func (h *Host) CIEnv(app string, scope Scope, set map[string]string, unset []string, replace bool) ([]string, []string, error) {
+	if err := notMoving(app); err != nil {
+		return nil, nil, err
+	}
 	if scope.Kind != "ci" && scope.Kind != "deploy" {
 		return nil, nil, fmt.Errorf("the env API writes only the ci and deploy scopes")
 	}

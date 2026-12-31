@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"os/exec"
 	"strings"
 	"testing"
@@ -37,22 +38,27 @@ func TestMigrateTargets(t *testing.T) {
 
 func TestPipeHooks(t *testing.T) {
 	sh := func(s string) *exec.Cmd { return exec.Command("sh", "-c", s) }
-	n, err := pipeHooks(sh("printf 'row1\\nrow2\\n'"), sh(`[ "$(cat)" = "$(printf 'row1\nrow2')" ]`), time.Minute)
+	within := func(limit time.Duration) context.Context {
+		ctx, cancel := context.WithTimeout(context.Background(), limit)
+		t.Cleanup(cancel)
+		return ctx
+	}
+	n, err := pipeHooks(within(time.Minute), sh("printf 'row1\\nrow2\\n'"), sh(`[ "$(cat)" = "$(printf 'row1\nrow2')" ]`))
 	if err != nil || n != 10 {
 		t.Fatalf("pipe: %d %v", n, err)
 	}
-	if _, err := pipeHooks(sh("echo half; echo 'pg_dump: lost connection' >&2; exit 1"), sh("cat >/dev/null"), time.Minute); err == nil || !strings.Contains(err.Error(), "export") || !strings.Contains(err.Error(), "lost connection") {
+	if _, err := pipeHooks(within(time.Minute), sh("echo half; echo 'pg_dump: lost connection' >&2; exit 1"), sh("cat >/dev/null")); err == nil || !strings.Contains(err.Error(), "export") || !strings.Contains(err.Error(), "lost connection") {
 		t.Fatalf("export failure: %v", err)
 	}
-	if _, err := pipeHooks(sh("echo data"), sh("cat >/dev/null; echo 'database not empty' >&2; exit 3"), time.Minute); err == nil || !strings.Contains(err.Error(), "import") || !strings.Contains(err.Error(), "not empty") {
+	if _, err := pipeHooks(within(time.Minute), sh("echo data"), sh("cat >/dev/null; echo 'database not empty' >&2; exit 3")); err == nil || !strings.Contains(err.Error(), "import") || !strings.Contains(err.Error(), "not empty") {
 		t.Fatalf("import failure: %v", err)
 	}
 	// an import that quits early must not leave the export hanging
-	if _, err := pipeHooks(sh("yes | head -c 50000000"), sh("exit 1"), 20*time.Second); err == nil {
+	if _, err := pipeHooks(within(20*time.Second), sh("yes | head -c 50000000"), sh("exit 1")); err == nil {
 		t.Fatal("import quit early, no error")
 	}
 	start := time.Now()
-	if _, err := pipeHooks(sh("sleep 30"), sh("cat"), 300*time.Millisecond); err == nil || time.Since(start) > 10*time.Second {
+	if _, err := pipeHooks(within(300*time.Millisecond), sh("sleep 30"), sh("cat")); err == nil || time.Since(start) > 10*time.Second {
 		t.Fatalf("timeout: %v after %s", err, time.Since(start))
 	}
 }

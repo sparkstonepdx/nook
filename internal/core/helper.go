@@ -53,6 +53,8 @@ func ServeHelper() error {
 	}
 	// after those two, which go on with the apps these start; before anyone can ask for a new move
 	(&Host{S: config.Load(), Out: log.Writer()}).recoverMove()
+	recoverAppMoves()
+	recoverMigrations()
 	go recoverFrozen()
 	os.Remove(config.HelperSocket)
 	ln, err := net.Listen("unix", config.HelperSocket)
@@ -470,27 +472,27 @@ func Dispatch(req *rpc.Request) rpc.Response {
 			return rpc.Response{Error: err.Error(), Status: st}
 		}
 		return rpc.Response{OK: true, Data: out}
-	case "appMoveOut":
-		var out bytes.Buffer
-		b, err := New(&out).AppMoveOut(p["app"])
-		return data(AppMovedOut{Bundle: b, Out: out.String()}, err)
-	case "appMoveIn":
-		var b AppBundle
-		if err := json.Unmarshal([]byte(req.Set["bundle"]), &b); err != nil {
-			return data(nil, errors.New("bad bundle"))
+	case "appMoveOut", "appMoveIn": // how older versions moved an app
+		return data(nil, errors.New("this server moves apps in a newer way. Update nook on the server whose dashboard you're using, then try again"))
+	case "appMoveStep":
+		ask := AppMoveAsk{App: p["app"], ID: p["id"], Step: p["step"], Other: p["other"], Repo: p["repo"], By: req.By}
+		if body := req.Set["bundle"]; body != "" {
+			if err := json.Unmarshal([]byte(body), &ask.Bundle); err != nil {
+				return data(nil, errors.New("bad bundle"))
+			}
 		}
-		var out bytes.Buffer
-		tok, err := New(&out).AppMoveIn(b)
-		if err != nil && tok == "" {
-			return data(nil, fmt.Errorf("%v\n%s", err, out.String()))
-		}
-		r := AppMovedIn{Token: tok, Out: out.String()}
-		if err != nil {
-			r.Warning = err.Error()
-		}
-		return data(r, nil)
-	case "appMoveBack":
-		return command("nook-admin move-app back "+p["app"], func(h *Host) error { return h.AppMoveBack(p["app"]) })
+		return data(newMoveHost().AppMoveStep(ask), nil)
+	case "appMoveStart":
+		job, err := StartAppMove(p["app"], p["from"], p["to"], req.By)
+		return data(job, err)
+	case "appMoves":
+		return data(AppMoveJobList{Jobs: AppMoveJobs()}, nil)
+	case "appMoveCallOff":
+		return data(struct{}{}, CallOffAppMove(p["id"]))
+	case "appMovePutAway":
+		return data(struct{}{}, PutAwayAppMove(p["id"]))
+	case "appMoveByHand":
+		return command("nook-admin move-app "+p["do"]+" "+p["app"], func(h *Host) error { return h.AppMoveByHand(p["app"], p["do"], p["sure"] == "true") })
 	case "serverScan":
 		port, _ := strconv.Atoi(p["port"])
 		keys, err := ScanHostKeys(SetupTarget{Host: p["host"], Port: port, User: p["user"]})
@@ -548,6 +550,8 @@ func Dispatch(req *rpc.Request) rpc.Response {
 			return data(nil, err)
 		}
 		return data(Started{Started: true}, nil)
+	case "migrateCallOff":
+		return data(struct{}{}, CallOffMigrate(p["app"]))
 	case "unbind":
 		return command("nook-admin unbind "+p["app"]+" "+p["interface"], func(h *Host) error { return h.Unbind(p["app"], p["interface"]) })
 	case "tokenApp":
