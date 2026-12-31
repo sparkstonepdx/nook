@@ -33,9 +33,11 @@ func hasUnit(app, site string) bool {
 	return fileExists(filepath.Join(config.UnitsDir, UnitName(app, site))) || PortOf(app, site) > 0
 }
 
-// workOnUnits has systemd do what record says is left, except for the units in leave, and takes out what it did.
-func workOnUnits(record *publishing.Record, reload bool, leave map[string]bool, save func()) error {
+// workOnUnits has systemd do what app's record says is left, and takes out what it did. It leaves the units in leave,
+// and starts nothing of an app that's stopped to be moved or restored: the sync at the end of that does.
+func workOnUnits(app string, record *publishing.Record, reload bool, leave map[string]bool, save func()) error {
 	units := slices.Sorted(maps.Keys(record.Unfinished))
+	stopped := isUnwatched(app)
 	for _, unit := range units {
 		reload = reload || record.Unfinished[unit] == publishing.Removed
 	}
@@ -46,6 +48,9 @@ func workOnUnits(record *publishing.Record, reload bool, leave map[string]bool, 
 	}
 	for _, unit := range units {
 		work := record.Unfinished[unit]
+		if stopped && work != publishing.Removed {
+			continue
+		}
 		if leave[unit] && (work != publishing.Removed || fileExists(filepath.Join(config.UnitsDir, unit))) {
 			continue
 		}
@@ -107,14 +112,14 @@ func (h *Host) needRestart(app string) *boundApp {
 func (h *Host) restartBound(apps map[string]*boundApp) error {
 	for _, app := range slices.Sorted(maps.Keys(apps)) {
 		bound := apps[app]
-		if err := workOnUnits(&bound.record, bound.reload, nil, bound.save); err != nil {
+		if err := workOnUnits(app, &bound.record, bound.reload, nil, bound.save); err != nil {
 			return err
 		}
 		if !bound.lastOneDied {
 			bound.record.End()
 			bound.save()
 		}
-		if len(bound.runningSites) > 0 {
+		if len(bound.runningSites) > 0 && len(bound.record.Unfinished) == 0 {
 			h.say("%s: restarted %s", app, strings.Join(bound.runningSites, ", "))
 		}
 	}

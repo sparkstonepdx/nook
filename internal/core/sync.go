@@ -514,7 +514,7 @@ func (h *Host) writeApp(app string) (appChange, error) {
 	}
 	err = notStopped
 	if err == nil {
-		err = workOnUnits(&record, reload, leaveAsIs, saveRecord)
+		err = workOnUnits(app, &record, reload, leaveAsIs, saveRecord)
 	}
 	if err == nil {
 		err = h.restartBound(boundTo)

@@ -374,6 +374,49 @@ func TestTheHelperFinishesAKilledSyncAsItStarts(t *testing.T) {
 	}
 }
 
+// An app that's stopped to be moved or restored isn't started by work that was left, and is when it's watched again.
+func TestWorkThatWasLeftWaitsForAStoppedApp(t *testing.T) {
+	for name, leave := range map[string]func(k *killedSync){
+		"its own": func(k *killedSync) {
+			k.write(inSites("api", "nook.json"), `{"health": "/ok"}`)
+			k.syncUntil("wren", 1, nookDies)
+			stopWatching("wren")
+		},
+		"a runtime it's bound to": func(k *killedSync) {
+			stopWatching("wren")
+			k.deploy("robin", "php", "nook.json", runtimeManifest, "php", "new")
+			k.mustSync("robin")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			k := newKilledSync(t)
+			k.app("robin")
+			k.app("wren")
+			k.deploy("robin", "php", "nook.json", runtimeManifest)
+			k.deploy("wren", "api", "run", "one")
+			writeBindings([]Binding{{App: "wren", Interface: "php", Provider: "app:robin/php"}})
+			k.mustSync("robin")
+			k.mustSync("wren")
+			restart := "restart " + UnitName("wren", "api")
+			before := k.calls(restart)
+			leave(k)
+			if err := New(io.Discard).SyncAll(); err != nil {
+				t.Fatal(err)
+			}
+			if n := k.calls(restart) - before; n > 0 {
+				t.Errorf("started %d times while it has to stay stopped", n)
+			}
+			watchAgain("wren")
+			runs := watchWith(t, k.testServer)
+			runs.expect(t, "wren")
+			runs.goOn <- nil
+			if err := k.outOfStep(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
 // nook is killed as it takes a service or a job away, and then it's wanted again as it was.
 func TestAHalfRemovedServiceIsStartedAgain(t *testing.T) {
 	var allowed []byte
