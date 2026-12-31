@@ -1,5 +1,11 @@
 # nook
 
+## 1.77.1
+
+### Patch Changes
+
+- 1efec9f: The deploy instructions link to the right address for the docs.
+
 ## 1.77.0
 
 ### Minor Changes
