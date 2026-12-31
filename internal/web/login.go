@@ -113,23 +113,15 @@ func (s *Store) siteUser(r *http.Request, host string) (string, User) {
 	if err != nil {
 		return "", User{}
 	}
-	f := strings.Split(c.Value, ".")
-	if len(f) != 4 {
+	session, signed := s.readCookie(c.Value, "site:"+host+"|")
+	if !signed {
 		return "", User{}
 	}
-	payload := f[0] + "." + f[1] + "." + f[2]
-	if subtle.ConstantTimeCompare([]byte(f[3]), []byte(s.mac("site:"+host+"|"+payload))) != 1 {
+	u, current := session.current(s.Users())
+	if !current {
 		return "", User{}
 	}
-	exp, err := strconv.ParseInt(f[2], 10, 64)
-	if err != nil || exp < time.Now().UnixMilli() {
-		return "", User{}
-	}
-	u, ok := s.Users()[f[0]]
-	if !ok || strconv.Itoa(u.Gen) != f[1] {
-		return "", User{}
-	}
-	return f[0], u
+	return session.user, u
 }
 
 func hostOnly(h string) string {
@@ -163,6 +155,9 @@ func (srv *Server) loginCheck(w http.ResponseWriter, r *http.Request) {
 	w.Header()["X-Nook-Pass"] = []string{""}
 	if k := r.Header.Get("X-Nook-Card"); k != "" && subtle.ConstantTimeCompare([]byte(k), []byte(srv.Store.cardKey())) == 1 {
 		w.WriteHeader(204)
+		return
+	}
+	if srv.checkAppToken(w, r) {
 		return
 	}
 	if tok, ok := requestToken(r, true); ok {
@@ -241,7 +236,8 @@ func (srv *Server) sso(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	back := url.Values{"app": {app}, "host": {host}, "path": {path}, "sig": {q.Get("sig")}}
-	me := srv.Store.SessionUser(r.Header.Get("Cookie"))
+	session, u := srv.Store.Session(r.Header.Get("Cookie"))
+	me := session.user
 	if me == "" {
 		if q.Get("again") == "" {
 			// Arriving from another site, the browser holds back the dashboard's SameSite=Strict cookie. One
@@ -255,7 +251,6 @@ func (srv *Server) sso(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login?next="+url.QueryEscape("/sso?"+back.Encode()), http.StatusFound)
 		return
 	}
-	u := srv.Store.Users()[me]
 	if !u.CanUse(app) {
 		page(w, 403, "No access", fmt.Sprintf("Your nook login, %s, can't open %s. Ask an admin to add the app to your account.", me, host), "/", "Your apps")
 		return
@@ -292,6 +287,7 @@ func (srv *Server) nookPath(w http.ResponseWriter, r *http.Request) {
 // logout (GET on the dashboard, where a site's log out lands) ends the dashboard session.
 func (srv *Server) logout(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	srv.Store.endSession(r.Header.Get("Cookie"))
 	w.Header().Add("Set-Cookie", ClearCookie)
 	page(w, 200, "Logged out", "You're logged out of nook.", "/login", "Log in")
 }

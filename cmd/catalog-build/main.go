@@ -26,10 +26,12 @@ import (
 	"time"
 
 	"github.com/sparkstonepdx/nook/internal/core"
+	"github.com/sparkstonepdx/nook/internal/names"
 )
 
 type source struct {
 	core.CatalogApp
+	Docs   string `json:"docs"` // the Markdown file's path in the repo; the index gets its text
 	Source struct {
 		GitHub  string            `json:"github"`    // owner/repo
 		Tag     string            `json:"tag"`       // pin a release; default: the latest
@@ -89,6 +91,18 @@ func pin(root string, img *core.Image) error {
 	return nil
 }
 
+// readDocs reads an app's docs from the catalog repo (paths are relative to the repo root).
+func readDocs(root, file string) (string, error) {
+	if file == "" {
+		return "", nil
+	}
+	if !names.DocsPath(file) {
+		return "", fmt.Errorf("docs is a Markdown file in this repo, like packages/push/docs.md, not %q", file)
+	}
+	b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
+	return string(b), err
+}
+
 func build(path string) (core.CatalogApp, error) {
 	var s source
 	b, err := os.ReadFile(path)
@@ -99,6 +113,9 @@ func build(path string) (core.CatalogApp, error) {
 		return core.CatalogApp{}, fmt.Errorf("%s: %v", path, err)
 	}
 	a := s.CatalogApp
+	if a.Docs, err = readDocs(filepath.Dir(filepath.Dir(path)), s.Docs); err != nil {
+		return a, fmt.Errorf("%s: %v", path, err)
+	}
 	if a.Apt != nil { // from apt: nothing to download or pin; the newest major stands for the version
 		if a.Version == "" && len(a.Versions) > 0 {
 			a.Version = a.Versions[len(a.Versions)-1]
@@ -221,7 +238,11 @@ func main() {
 	if failed {
 		os.Exit(1)
 	}
-	out, _ := json.MarshalIndent(c, "", "  ")
+	out, err := core.EncodeCatalog(c)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
 	os.Stdout.Write(append(out, '\n'))
 }
 

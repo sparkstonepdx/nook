@@ -25,10 +25,10 @@ jobs:
     env:
       NOOK_TOKEN: ${{ secrets.NOOK_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - if: github.event.action != 'closed'
-        uses: actions/setup-node@v4
-        with: { node-version: 22 }
+        uses: actions/setup-node@v7
+        with: { node-version: 24 }
       - if: github.event.action != 'closed'
         run: npm ci && npm run site
       - if: env.NOOK_TOKEN == ''

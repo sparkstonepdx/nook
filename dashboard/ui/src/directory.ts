@@ -11,9 +11,9 @@ export const [directory, { refetch: refetchDirectory, mutate: setDirectory }] = 
 );
 export const loadDirectory = () => (on() ? refetchDirectory() : setOn(true));
 
-export const iconURL = (c: DirCard) => (c.icon ? `/api/directory/icon/${c.icon}` : "");
-export const faviconURL = (c: DirCard) => (c.favicon ? `/api/directory/icon/${c.favicon}` : "");
-export const maskableURL = (c: DirCard) => (c.maskable ? `/api/directory/icon/${c.maskable}` : "");
+export const iconURL = (c: Pick<DirCard, "icon">) => (c.icon ? `/api/directory/icon/${c.icon}` : "");
+export const faviconURL = (c: Pick<DirCard, "favicon">) => (c.favicon ? `/api/directory/icon/${c.favicon}` : "");
+export const maskableURL = (c: Pick<DirCard, "maskable">) => (c.maskable ? `/api/directory/icon/${c.maskable}` : "");
 
 export async function setListed(host: string, listed: boolean) {
   setDirectory((l) => l?.map((c) => (c.host === host ? { ...c, listed } : c))); // show it at once

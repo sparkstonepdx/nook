@@ -50,10 +50,37 @@ func requestToken(r *http.Request, basic bool) (string, bool) {
 	return tok, ok && bearerRE.MatchString(tok)
 }
 
+// authorizationSecret is whatever a request carries as a Bearer token or a Basic password; "" for none.
+func authorizationSecret(r *http.Request) string {
+	secret, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		_, secret, _ = r.BasicAuth()
+	}
+	return strings.TrimSpace(secret)
+}
+
+// isPreflight is whether Caddy is asking about the question a browser puts to another site before it sends a token
+// there. By the CORS rules it never carries the token, so asking for one would keep every browser out.
+func isPreflight(r *http.Request) bool {
+	return r.Header.Get("X-Forwarded-Method") == "OPTIONS" && r.Header.Get("Origin") != "" &&
+		r.Header.Get("Access-Control-Request-Method") != "" && r.Header.Get("Authorization") == ""
+}
+
 func (s *Server) serveDeployAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	ip := clientIP(r)
 	check := r.URL.Path == "/api/v1/token-check"
+	if check && isPreflight(r) {
+		// The app answers it, saying which pages may call it, and gets nothing that says who is asking.
+		for _, name := range []string{"X-Nook-App", "X-Nook-Pass", "X-Nook-Token-For", "X-Nook-Token-Scopes"} {
+			w.Header()[name] = []string{""}
+		}
+		w.WriteHeader(204)
+		return
+	}
+	if check && s.checkAppToken(w, r) {
+		return
+	}
 	tok, ok := requestToken(r, check)
 	if check {
 		w.Header()["X-Nook-Pass"] = []string{""} // a token the app checks itself (below); never nook's own

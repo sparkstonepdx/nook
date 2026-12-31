@@ -1,5 +1,169 @@
 # nook
 
+## 1.78.0
+
+### Minor Changes
+
+- 7459376: Web pages on another site can call an app that needs a token: the browser's CORS preflight now reaches the app instead of getting a 401.
+
+## 1.77.1
+
+### Patch Changes
+
+- 1efec9f: The deploy instructions link to the right address for the docs.
+
+## 1.77.0
+
+### Minor Changes
+
+- 5d3b96b: The Deploy page and `nook-admin token list` say who made each deploy token, so you know which to revoke when someone leaves. Tokens made before this version don't say.
+  
+  People with a dot in their username, like `ann.lee`, stay logged in. Before, they went straight back to the login page.
+
+## 1.76.3
+
+### Patch Changes
+
+- d631641: Taking access away now takes effect at once, and changes that stop half way can be finished.
+  
+  - When you remove someone, or take away their access to the dashboard, the dashboard pages they have open go to the login page right away, or to their own apps if they keep some. The same happens when a login runs out. A password change they had already sent can't bring their login back, and invites and server link codes they made stop working.
+  - When you unlink a server, what's open between the two closes right away, and a request that was already on its way can't bring the link back.
+  - If changing the default domain stops half way, the Server page says so, and you can press Change to finish it. If the web server refuses a new dashboard address, nook keeps the old one.
+  - Linked servers hear about a new dashboard address however long its certificate takes, and always get the latest one.
+  - If moving sites to a new wildcard certificate fails, nook tries again.
+  - People who only have some apps see their apps again. Since 1.73.0 their page was blank.
+
+## 1.76.2
+
+### Patch Changes
+
+- 9d12441: An update no longer says the dashboard is "still running the old binary" when it restarted fine.
+
+## 1.76.1
+
+### Patch Changes
+
+- d38cbb6: The app list no longer waits for health checks. A site that hasn't answered yet says "Checking", and the rest of the list shows straight away.
+
+## 1.76.0
+
+### Minor Changes
+
+- f1f5bcd: The bottom bar on a phone has an icon for each section.
+
+## 1.75.0
+
+### Minor Changes
+
+- d989fbf: nook is built with Go 1.27, and the dashboard with up-to-date libraries.
+
+## 1.74.1
+
+### Patch Changes
+
+- b4db06f: Redirects in `_redirects` to a page on the same site (`/old /new 301`) work again. They answered with a blank page; only redirects to a full address worked.
+
+## 1.74.0
+
+### Minor Changes
+
+- bc718b5: Store apps can say what to leave out of backups, and run a script first: `"backup"` in a catalog entry works as it does in `nook.json`.
+
+## 1.73.0
+
+### Minor Changes
+
+- e1f0e61: The dashboard's app list shows sooner, above all on a phone: its files are sent compressed, the other pages load after the list, and nook asks the server about all your apps at once. The list also stays still under your finger while it updates.
+
+## 1.72.2
+
+### Patch Changes
+
+- 0ea298c: The backup password stays on screen until you say you've saved it. Before, it could disappear within a second of setting up backups.
+
+## 1.72.1
+
+### Patch Changes
+
+- 8f45852: The dashboard no longer says your sites can't be reached while the web server is only loading a change. A site that isn't live says why: the real reason it may not use its address, or that nook is still working on earlier changes. Failed deploys say the same. The deploy history notes when the web server is slow to load a change, or doesn't.
+
+## 1.72.0
+
+### Minor Changes
+
+- 3e39f94: Apps can bring their own docs: `"docs": "docs.md"` in `nook.json` or a catalog entry. The app's page links to them, people who were given the app can read them too, and they show this server's own addresses and settings.
+
+### Patch Changes
+
+- 29f9c1c: App names turn lowercase as you type them, so a phone keyboard's capital letter no longer gets in the way.
+- e66bb2a: In the Store, an installed app's Settings button opens the app's page.
+
+## 1.71.0
+
+### Minor Changes
+
+- 6253306: The Store is in plainer words, and its Install tab is now Browse, so it isn't mistaken for Installed.
+
+## 1.70.0
+
+### Minor Changes
+
+- 104b050: Server and People are laid out like an app's page. Server has how full it is on one side and everything you can change on the other: updates, backups, domains, the default domain, the dashboard's address, certificates, services and the page visitors see at a missing path. Certificates and the missing page have their own pages. People has an Invite button and every token in one list. All of it is in plainer words.
+
+## 1.69.0
+
+### Minor Changes
+
+- 409945c: Needs you, on the home page, also shows security fixes waiting for the server and when it needs a restart. Fixes that install by themselves are left out unless installing them failed.
+
+## 1.68.0
+
+### Minor Changes
+
+- fbd7abe: A new home page, and four sections instead of seven: Apps, Store, Server and People. Home starts with what needs you, each with a button that deals with it, then a card for every app: the card opens its page, the arrow opens its site. Server has its own page, with Backups, Domains and Services under it, and Tokens is under People.
+
+## 1.67.0
+
+### Minor Changes
+
+- 4ee0323: Each app has its own page: how it's doing on one side (its sites, usage and recent output), everything you can change on the other (deploys, settings, domains, services, access, limits, backups). It replaces the opened row and the Manage sheet on Apps. The words on it, and on Domains and Services, are plainer: connect instead of bind, address instead of hostname, settings instead of env.
+
+## 1.66.0
+
+### Minor Changes
+
+- 10998d6: Tokens page: nook makes, checks and revokes tokens for apps that ask with `"tokens"` in `nook.json` or a catalog entry. The app says what a token can be for (`app`, `name`, `all`) and names its own scopes, and gets `X-Nook-Token-For` and `X-Nook-Token-Scopes` instead of the token. Reserved names cover things that aren't apps on the server, and no app can be created with one.
+
+## 1.65.0
+
+### Minor Changes
+
+- 70b9223: Catalog entries can be marked experimental (`"experimental": true`): the Store, the install form and `nook-admin store list` say so. They install and update like any other app.
+
+## 1.64.1
+
+### Patch Changes
+
+- 13b2cad: "Install on nook" links from a catalog's site open the app's install sheet again. The dashboard took their `?app=ID` for its own home-screen marker and dropped it.
+
+## 1.64.0
+
+### Minor Changes
+
+- bbe5ec3: A catalog entry can say the oldest nook it works on (`"nook": "1.64.0"`): an older server lists the app with the version it needs, and won't install or update to it. An entry a server can't read no longer stops the whole catalog from loading.
+
+## 1.63.0
+
+### Minor Changes
+
+- c6b876d: Web sites can serve gRPC: `"grpc": true` in nook.json or a catalog entry sends gRPC requests to the app over h2c. Everything else reaches it as before.
+
+## 1.62.0
+
+### Minor Changes
+
+- 44a5cb9: Public ports can be UDP: `"ports": ["3478/udp"]` in nook.json or a catalog entry, granted like TCP ones (`nook-admin ports APP grant 3478/udp`, or a port grant on the Domains page).
+
 ## 1.61.3
 
 ### Patch Changes

@@ -211,7 +211,7 @@ func TestBindRules(t *testing.T) {
 	if got := bindRules(20001, true, 20000, 29999); got != "SocketBindAllow=tcp:20001\nSocketBindDeny=1-1023\nSocketBindDeny=20000-29999\n" {
 		t.Fatalf("listen any: %q", got)
 	}
-	if got := withPublicPorts(bindRules(20001, true, 20000, 29999), []int{443}); !strings.Contains(got, "SocketBindAllow=tcp:443\n") {
+	if got := withPublicPorts(bindRules(20001, true, 20000, 29999), tcpPorts(443)); !strings.Contains(got, "SocketBindAllow=tcp:443\n") {
 		t.Errorf("public ports with listen any: %q", got)
 	}
 	// an ephemeral range overlapping the app range keeps deny-any (port 0 denied) with the ranges allowed back
@@ -262,18 +262,18 @@ func TestCatalogRuntimeAndPorts(t *testing.T) {
 	if bad.check() == nil {
 		t.Fatal("a runtime with a run file would be a web app")
 	}
-	mail := CatalogApp{ID: "mail", Name: "Mail", Version: "v1", Kind: "service", Binary: "mail", Artifacts: art, Ports: []int{25, 465, 587, 993}}
+	mail := CatalogApp{ID: "mail", Name: "Mail", Version: "v1", Kind: "service", Binary: "mail", Artifacts: art, Ports: append(tcpPorts(25, 465, 587, 993), stunPort)}
 	if err := mail.check(); err != nil {
 		t.Fatal(err)
 	}
-	for _, ports := range [][]int{{22}, {443}, {0}} {
+	for _, ports := range [][]PublicPort{tcpPorts(22), tcpPorts(443), tcpPorts(0), {{Number: 443, UDP: true}}} {
 		m := mail
 		m.Ports = ports
 		if m.check() == nil {
 			t.Errorf("accepted ports %v", ports)
 		}
 	}
-	cron := CatalogApp{ID: "job", Name: "Job", Version: "v1", Kind: "cron", Schedule: "daily", Binary: "job", Artifacts: art, Ports: []int{25}}
+	cron := CatalogApp{ID: "job", Name: "Job", Version: "v1", Kind: "cron", Schedule: "daily", Binary: "job", Artifacts: art, Ports: tcpPorts(25)}
 	if cron.check() == nil {
 		t.Fatal("a cron job doesn't listen")
 	}

@@ -3,20 +3,26 @@ package names
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
 var (
-	appRE   = regexp.MustCompile(`^[a-z][a-z0-9-]{1,23}$`)
-	labelRE = `[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?`
-	siteRE  = regexp.MustCompile(`^(` + labelRE + `\.)*` + labelRE + `$`)
-	hostRE  = regexp.MustCompile(`^(` + labelRE + `\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
-	keyRE   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	userRE  = regexp.MustCompile(`^[a-z0-9._-]{2,32}$`)
+	appRE      = regexp.MustCompile(`^[a-z][a-z0-9-]{1,23}$`)
+	labelRE    = `[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?`
+	siteRE     = regexp.MustCompile(`^(` + labelRE + `\.)*` + labelRE + `$`)
+	hostRE     = regexp.MustCompile(`^(` + labelRE + `\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
+	keyRE      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	reservedRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	docsPathRE = regexp.MustCompile(`^(\./)?[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}\.md$`)
+	userRE     = regexp.MustCompile(`^[a-z0-9._-]{2,32}$`)
 )
 
 // App reports whether s is a valid app name (also the Linux user nook-<name>).
 func App(s string) bool { return appRE.MatchString(s) }
+
+// Reserved reports whether s can be a reserved name: what an app token can be for when it isn't an app.
+func Reserved(s string) bool { return reservedRE.MatchString(s) }
 
 // Site reports whether s is a valid site folder name: a subdomain label ("blog") or a hostname ("client.com").
 func Site(s string) bool { return len(s) <= 253 && siteRE.MatchString(s) }
@@ -26,6 +32,11 @@ func Host(s string) bool { return len(s) <= 253 && hostRE.MatchString(s) }
 
 // EnvKey reports whether s is a valid environment variable name.
 func EnvKey(s string) bool { return keyRE.MatchString(s) }
+
+// DocsPath reports whether s can be a nook.json's "docs": a Markdown file inside its folder.
+func DocsPath(s string) bool {
+	return docsPathRE.MatchString(s) && !slices.Contains(strings.Split(s, "/"), "..")
+}
 
 // DashboardUser reports whether s is a valid dashboard login name.
 func DashboardUser(s string) bool { return userRE.MatchString(s) }

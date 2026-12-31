@@ -3,8 +3,14 @@ import { A, useParams } from "@solidjs/router";
 import { api, attempt, say } from "../api";
 import { Field, PageHead, TokenBox, Confirm } from "../components";
 
-type Token = { id: string; app: string; label: string; created: number };
+type Token = { id: string; app: string; label: string; created: number; by?: string };
 type Tokens = { tokens: Token[]; base: string };
+
+const MADE_ON_SERVER = "(on the server)"; // MadeOnServer in internal/core/link.go
+const madeWhere = (token: Token) => {
+  if (!token.by) return "made";
+  return token.by === MADE_ON_SERVER ? "made on the server" : `made by ${token.by}`;
+};
 
 export default function DeployPage() {
   const params = useParams();
@@ -17,14 +23,13 @@ export default function DeployPage() {
 
   return (
     <>
-      <PageHead title="Deploy" back={{ href: "/", label: "Apps" }} detail={params.app} />
+      <PageHead title="Deploy" back={{ href: `/apps/${params.app}`, label: params.app! }} />
       <p class="lede">
-        Any CI deploys with one HTTPS request: POST the folder as a .tar.gz to the site's URL with a deploy token.
-        Add <span class="mono">?pr=N</span> for a preview, and <span class="mono">-F "env.KEY=value"</span> to send that site's env.
+        Publish {params.app} from its code. Make a token, save it in your GitHub repo, then add the workflow below. After that, each change to the main branch goes live by itself.
       </p>
       <Show when={data.error}><div class="note note-bad">{String(data.error!.message)}</div></Show>
       <Show when={selfSigned()}>
-        <div class="note note-warn">The dashboard has no address yet, so deploys would go to the IP's self-signed certificate, which curl refuses. Set one on the Domains page.</div>
+        <div class="note note-warn">Deploys won't work yet, because this dashboard has no address of its own. Set one on the Server page first.</div>
       </Show>
 
       <section class="section">
@@ -37,12 +42,12 @@ export default function DeployPage() {
             </div>
           </Show>
           <ul class="list">
-            <For each={data()?.tokens} fallback={<li class="row"><span class="empty">No tokens. Make one below.</span></li>}>
+            <For each={data()?.tokens} fallback={<li class="row"><span class="empty">No tokens yet. Make one below.</span></li>}>
               {(t) => (
                 <li class="row">
-                  <span class="row-main"><span>{t.label || "no label"}</span><small><span class="mono">{t.id}</span> · made {new Date(t.created * 1000).toLocaleDateString()}</small></span>
+                  <span class="row-main"><span>{t.label || "no label"}</span><small><span class="mono">{t.id}</span> · {madeWhere(t)} {new Date(t.created * 1000).toLocaleDateString()}</small></span>
                   <span class="row-end">
-                    <Confirm label="Revoke" yes="Revoke" ask={`Revoke token ${t.id}? Deploys using it stop working right away.`} onYes={async () => {
+                    <Confirm label="Revoke" yes="Revoke" ask={`Revoke ${t.label || t.id}? Whatever deploys with it will stop working right away.`} onYes={async () => {
                       await attempt("Couldn't revoke it", async () => { await api(`/api/apps/${params.app}/tokens/${t.id}/revoke`, {}); say(`Revoked ${t.id}`, { kind: "success" }); });
                       refetch();
                     }} />
@@ -76,7 +81,7 @@ export default function DeployPage() {
           </div>
         </div>
         <div class="stack">
-          <p class="hint">The workflow and everything else a repo needs, apart from the token above. <span class="mono">nook-admin instructions {params.app}</span> prints them too.</p>
+          <p class="hint">Everything your repo needs, apart from the token.</p>
           <form class="card" onSubmit={async (e) => {
             e.preventDefault();
             const repo = String(new FormData(e.currentTarget).get("repo")).trim();

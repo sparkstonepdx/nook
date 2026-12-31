@@ -186,39 +186,25 @@ func fetchFrom(s CatalogSource) (*Catalog, error) {
 	if err := update.VerifyWith(s.Key, data, sig); err != nil {
 		return nil, fmt.Errorf("%s catalog: %v", s.Name, err)
 	}
-	var c Catalog
-	if err := json.Unmarshal(data, &c); err != nil {
+	c, err := decodeCatalog(s, data)
+	if err != nil {
 		return nil, fmt.Errorf("%s catalog: %v", s.Name, err)
 	}
-	var ok []CatalogApp
-	for _, a := range c.Apps {
-		if a.Apt != nil && !s.Official() {
-			continue // apt runs package scripts as root: official catalog only (#42)
-		}
-		if a.Apt != nil && a.Apt.Repo != "" {
-			if r, found := c.Repos[a.Apt.Repo]; !found || r.check() != nil {
-				continue
-			}
-		}
-		if err := a.check(); err == nil {
-			a.Catalog, a.CatalogName, a.Official = s.ID, s.Name, s.Official()
-			ok = append(ok, a)
-		}
-	}
-	c.Apps = ok
 	c.FetchedAt = time.Now().UTC().Format(time.RFC3339)
+	c.ReadBy = update.Version
 	b, _ := json.Marshal(c)
 	os.MkdirAll(catalogCacheDir(), 0o755)
 	config.WriteAtomic(filepath.Join(catalogCacheDir(), s.ID+".json"), b, 0o644)
-	return &c, nil
+	return c, nil
 }
 
-// loadFrom returns a catalog's cached copy, fetching it when it's missing, over an hour old, or refresh
-// is set. Offline, the last verified copy is used.
+// loadFrom returns a catalog's cached copy, fetching it when it's missing, over an hour old, read by
+// another version of nook (which may have left out entries this one can use), or refresh is set.
+// Offline, the last verified copy is used.
 func loadFrom(s CatalogSource, refresh bool) (*Catalog, error) {
 	var c Catalog
 	if b, err := os.ReadFile(filepath.Join(catalogCacheDir(), s.ID+".json")); err == nil && json.Unmarshal(b, &c) == nil {
-		if t, err := time.Parse(time.RFC3339, c.FetchedAt); err == nil && time.Since(t) < time.Hour && !refresh {
+		if t, err := time.Parse(time.RFC3339, c.FetchedAt); err == nil && time.Since(t) < time.Hour && c.ReadBy == update.Version && !refresh {
 			return &c, nil
 		}
 	}

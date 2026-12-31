@@ -144,7 +144,7 @@ func tokenCmd(args []string) {
 		if len(pos) != 1 {
 			die(usage)
 		}
-		tok, info, err := core.TokenCreate(pos[0], label)
+		tok, info, err := core.TokenCreate(pos[0], label, core.MadeOnServer)
 		die(err)
 		fmt.Printf("%s\n\nDeploy token %s for %s. Shown once; store it as the NOOK_TOKEN secret.\nDeploy URL: %s<site>\n", tok, info.ID, pos[0], core.DeployBase(config.Load()))
 	case "list":
@@ -153,7 +153,11 @@ func tokenCmd(args []string) {
 			app = args[1]
 		}
 		for _, t := range core.TokenList(app) {
-			fmt.Printf("%s  %-16s %s  %s\n", t.ID, t.App, time.Unix(t.Created, 0).Format("2006-01-02"), t.Label)
+			maker := ""
+			if t.By != "" {
+				maker = "  made by " + t.By
+			}
+			fmt.Printf("%s  %-16s %s  %s%s\n", t.ID, t.App, time.Unix(t.Created, 0).Format("2006-01-02"), t.Label, maker)
 		}
 	case "rm", "revoke":
 		if len(args) != 3 {
@@ -200,7 +204,7 @@ func instructionsCmd(args []string) {
 		if label == "" {
 			label = "instructions"
 		}
-		t, _, err := core.TokenCreate(app, label)
+		t, _, err := core.TokenCreate(app, label, core.MadeOnServer)
 		die(err)
 		tok = t
 	}

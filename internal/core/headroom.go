@@ -18,6 +18,7 @@ package core
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -37,6 +38,8 @@ import (
 const (
 	sampleEvery = 5 * time.Minute
 	keepSamples = 30 * 24 * time.Hour
+
+	adviceLooksBack = 7 * 24 * time.Hour
 )
 
 func statsDir() string    { return filepath.Join(config.LibDir, "stats") }
@@ -293,6 +296,17 @@ func recordSample(s Sample) {
 	}
 }
 
+// sampleTime is when a line's sample was taken, without decoding the rest: "t" comes first (recordSample).
+func sampleTime(line []byte) (int64, bool) {
+	rest, ok := bytes.CutPrefix(line, []byte(`{"t":`))
+	digits, _, more := bytes.Cut(rest, []byte(","))
+	if !ok || !more {
+		return 0, false
+	}
+	t, err := strconv.ParseInt(string(digits), 10, 64)
+	return t, err == nil
+}
+
 func readSamples(since time.Duration) []Sample {
 	f, err := os.Open(samplesPath())
 	if err != nil {
@@ -304,6 +318,9 @@ func readSamples(since time.Duration) []Sample {
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
 	for sc.Scan() {
+		if t, ok := sampleTime(sc.Bytes()); ok && t < cut {
+			continue
+		}
 		var s Sample
 		if json.Unmarshal(sc.Bytes(), &s) == nil && s.T >= cut {
 			out = append(out, s)
@@ -384,6 +401,14 @@ func Headroom(rng string) HeadroomView {
 	for i := range v.Apps {
 		v.Apps[i].CPULimit = quotaPct(UnitProps("nook-"+v.Apps[i].App+".slice", "CPUQuotaPerSecUSec")["CPUQuotaPerSecUSec"])
 	}
+	return v
+}
+
+// HeadroomStatus is Headroom without its charts and app figures: what the home page shows. The advice looks back a
+// week at most, so older samples aren't read.
+func HeadroomStatus() HeadroomView {
+	v := analyse(readSamples(adviceLooksBack), time.Now())
+	v.Apps = []AppTrend{}
 	return v
 }
 

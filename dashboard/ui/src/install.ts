@@ -33,8 +33,9 @@ export function setupInstall() {
   setVisits(read("visits"));
   window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); setInstallPrompt(e as InstallPrompt); });
   window.addEventListener("appinstalled", () => { setInstallPrompt(null); markInstalled(); });
-  // the manifest opens the installed app at /?app: the one sure sign in every browser
-  if (new URLSearchParams(location.search).has("app")) {
+  // the manifest opens the installed app at /?app: the one sure sign in every browser. With a value it's the Store's
+  // (/store/install?app=ID)
+  if (new URLSearchParams(location.search).get("app") === "") {
     markInstalled();
     const u = new URL(location.href);
     u.searchParams.delete("app");
@@ -68,11 +69,8 @@ export async function install() {
 
 /** From the second visit, where the browser can install, unless put off or already installed. */
 export const shouldAskInstall = () =>
-  !askHidden() && !isStandalone() && !wasInstalled() && visits() >= 2 && visits() >= read("install-later") &&
+  !askHidden() && !isStandalone() && !wasInstalled() && visits() >= 2 &&
   (!!installPrompt() || isIOS() || isAndroid());
 
-/** Not now: ask again five visits from now. */
-export function askLater() {
-  write("install-later", read("visits") + 5);
-  setAskHidden(true);
-}
+/** Not now: ask again the next time the dashboard loads. */
+export const askLater = () => { setAskHidden(true); };

@@ -2,6 +2,8 @@ import { createSignal } from "solid-js";
 
 export type CmdResult = { ok: boolean; code: number; cmd: string; out: string };
 
+export type PublicPort = number | `${number}/udp`;
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
@@ -10,12 +12,21 @@ export class ApiError extends Error {
 export const [user, setUser] = createSignal<string | null | undefined>(undefined);
 // admins get the whole dashboard; members only a launcher of their apps' sites
 export const [admin, setAdmin] = createSignal(false);
+// the apps a member may use; empty for admins, who may use all of them
+export const [memberApps, setMemberApps] = createSignal<string[]>([]);
 export type Session = { user: string | null; admin?: boolean; apps?: string[] };
 export async function loadSession() {
   try {
     const s = await api<Session>("/api/session");
-    setAdmin(!!s.admin); setUser(s.user);
+    setAdmin(!!s.admin); setMemberApps(s.apps ?? []); setUser(s.user);
   } catch { setUser(null); }
+}
+
+/** The live connection dropped: if that's because this person lost access, take what they had open off the screen. */
+export async function checkAccess() {
+  const session = await api<Session>("/api/session").catch(() => undefined);
+  if (!session) return; // the server can't be reached, which says nothing about access
+  setAdmin(!!session.admin); setMemberApps(session.apps ?? []); setUser(session.user);
 }
 
 // When a login worked but the browser didn't keep its cookie, why, and the way in that does work. Safari keeps no

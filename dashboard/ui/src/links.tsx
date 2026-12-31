@@ -74,7 +74,7 @@ export function OtherServersApps() {
                 <ul class="list">
                   <For each={ov()!.apps}>
                     {(a) => (
-                      <li><button class="row" onClick={() => switchServer(s.here ? "" : s.id, "/")}>
+                      <li><button class="row" onClick={() => switchServer(s.here ? "" : s.id, `/apps/${a.name}`)}>
                         <span class="row-main"><span class="app-name">{a.name}</span><small>{a.sites.length} {a.sites.length === 1 ? "site" : "sites"}</small></span>
                         <span class="row-end"><span class="chev">›</span></span>
                       </button></li>
@@ -90,7 +90,7 @@ export function OtherServersApps() {
   );
 }
 
-const roleText = { operator: "operator: deploys, store, env, domains, updates and logs", admin: "full admin, but never backups' settings" } as const;
+const roleText = { operator: "an operator: deploys, the store, settings, domains, updates and logs", admin: "a full admin, except for backup settings" } as const;
 
 function linkDetail(l: Link) {
   const seen = l.seen ? ` · last heard from ${ago(l.seen)}` : "";
@@ -128,7 +128,7 @@ export function LinkedServers() {
               )}
             </For>
             <li class="row">
-              <span class="row-main"><span>Link a server</span><small>Another server of yours, a client's server to manage from here, or let someone manage this one.</small></span>
+              <span class="row-main"><span>Link a server</span><small>Use another server of yours from here, manage a client's, or let someone manage this one.</small></span>
               <span class="row-end"><button class="btn btn-secondary btn-sm" disabled={!!i().error} title={i().error} onClick={() => setOpen(true)}>Link</button></span>
             </li>
           </ul>
@@ -197,7 +197,7 @@ function LinkSheet(props: { open: boolean; onClose: () => void }) {
           } catch (err) { setError((err as Error).message); }
           setBusy(false);
         }}>
-          <Field label="The other server's link code" hint="Made on that server: Server page, Servers, Link.">
+          <Field label="The other server's link code" hint="Make it on that server: open Server, then Link a server.">
             <input class="input mono" required autocomplete="off" spellcheck={false} placeholder="nooklink_admin.example.com/…" value={code()} onInput={(e) => setCode(e.currentTarget.value)} />
           </Field>
           <Field label="Client" hint="Only for a client's server you'll manage: its servers are grouped under this name, apart from yours.">
@@ -219,7 +219,7 @@ function LinkSheet(props: { open: boolean; onClose: () => void }) {
                 <button type="button" aria-pressed={role() === "operator"} classList={{ on: role() === "operator" }} onClick={() => setRole("operator")}>Operator</button>
                 <button type="button" aria-pressed={role() === "admin"} classList={{ on: role() === "admin" }} onClick={() => setRole("admin")}>Full admin</button>
               </div>
-              <p class="hint">{role() === "operator" ? "Deploys, the store, env, domains, system and nook updates, logs. Not deleting or moving apps, restores, ports, or restarting the server." : "Everything you can do here except backups' settings and moving apps off."} Never your users or apps' data.</p>
+              <p class="hint">{role() === "operator" ? "Deploys, the store, settings, domains, system and nook updates, logs. Not deleting or moving apps, restores, ports, or restarting the server." : "Everything you can do here except backups' settings and moving apps off."} Never your users or apps' data.</p>
             </Show>
             <div class="actions-row"><button class="btn btn-secondary" onClick={async () => {
               try { setMine((await api<{ code: string }>("/api/links/code", { kind: kind(), role: kind() === "managed" ? role() : "" }, "")).code); }
@@ -238,7 +238,7 @@ function LinkSheet(props: { open: boolean; onClose: () => void }) {
   );
 }
 
-// In an app's Manage sheet: moving it to another linked server.
+// On an app's page: moving it to another linked server.
 export function MoveRow(props: { app: string; onMoved: () => void }) {
   const [open, setOpen] = createSignal(false);
   return (
@@ -258,7 +258,7 @@ function MoveSheet(props: { app: string; open: boolean; onClose: () => void; onM
   const [busy, setBusy] = createSignal(false);
   const [done, setDone] = createSignal<(CmdResult & { token?: string; server?: string }) | null>(null);
   const target = () => targets().find((s) => s.id === (to() || targets()[0]?.id));
-  const close = () => { setDone(null); setAsking(false); props.onClose(); if (done()?.ok) props.onMoved(); };
+  const close = () => { const moved = done()?.ok; setDone(null); setAsking(false); props.onClose(); if (moved) props.onMoved(); };
   return (
     <Sheet open={props.open} title={`Move ${props.app}`} onClose={close} wide>
       <Show when={done()} fallback={

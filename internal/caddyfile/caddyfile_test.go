@@ -47,8 +47,8 @@ func TestRenderRules(t *testing.T) {
 	text := Render("app", []Site{{Host: "a.test", Root: "/w/a", Rules: rules}, {Host: "b.test", Root: "/w/b"}}, nil, nil)
 	want := "a.test {\n\troot * /w/a\n\thandle /_redirects {\n\t\terror 404\n\t}\n" +
 		"\t@nook_r0 {\n\t\tpath_regexp nook_r0 `^/sync/?$`\n\t\tnot file\n\t}\n\thandle @nook_r0 {\n\t\trewrite * /sync.html\n\t\tfile_server {\n\t\t\tprecompressed gzip\n\t\t}\n\t}\n" +
-		"\t@nook_r1 {\n\t\tpath_regexp nook_r1 `^/blog/(?P<slug>[^/]+)/?$`\n\t\tnot file\n\t}\n\thandle @nook_r1 {\n\t\tredir /posts/{re.nook_r1.slug} 302\n\t}\n" +
-		"\t@nook_r2 {\n\t\tpath_regexp nook_r2 `^/forced/?$`\n\t}\n\thandle @nook_r2 {\n\t\tredir /x 301\n\t}\n" +
+		"\t@nook_r1 {\n\t\tpath_regexp nook_r1 `^/blog/(?P<slug>[^/]+)/?$`\n\t\tnot file\n\t}\n\thandle @nook_r1 {\n\t\tredir * /posts/{re.nook_r1.slug} 302\n\t}\n" +
+		"\t@nook_r2 {\n\t\tpath_regexp nook_r2 `^/forced/?$`\n\t}\n\thandle @nook_r2 {\n\t\tredir * /x 301\n\t}\n" +
 		"\thandle {\n\t\ttry_files {path} {path}/ /200.html\n\t\tfile_server {\n\t\t\tprecompressed gzip\n\t\t}\n\t}\n\thandle_errors {"
 	if !strings.Contains(text, want) {
 		t.Fatalf("got:\n%s", text)
@@ -257,5 +257,66 @@ func TestOwnTokensRender(t *testing.T) {
 	// open paths skip the check, so a token there still never goes on
 	if strings.Count(login, "header_up -Authorization") != 1 || !strings.Contains(login, "handle @nook_open {\n\t\troute {\n\t\t\trequest_header -X-Nook-App\n\t\t\trequest_header -X-Nook-User\n\t\t\treverse_proxy 127.0.0.1:20001 {\n\t\t\t\theader_up -X-Nook-Card\n\t\t\t\theader_up -Authorization") {
 		t.Errorf("open path:\n%s", login)
+	}
+}
+
+// A site whose tokens nook makes: a client's own headers are dropped on every way in, and nook's answer sets them.
+func TestTokenIssuerRender(t *testing.T) {
+	open := []string{"/health"}
+	out := map[string]string{
+		"token": Render("x", []Site{{Host: "a.example.com", Port: 20001, TokenAuth: true, TokenIssuer: "files/a", Open: open}}, nil, nil),
+		"login": Render("x", []Site{{Host: "a.example.com", Port: 20001, TokenAuth: true, OwnTokens: true, TokenIssuer: "files/a", Open: open, Login: "files", Dashboard: "admin.example.com"}}, nil, nil),
+	}
+	for kind, text := range out {
+		if !strings.Contains(text, "issuer=files/a\n") || !strings.Contains(text, " X-Nook-Token-For X-Nook-Token-Scopes\n") {
+			t.Errorf("%s: the check isn't asked about app tokens:\n%s", kind, text)
+		}
+		for _, header := range []string{"X-Nook-Token-For", "X-Nook-Token-Scopes"} {
+			if strings.Count(text, "request_header -"+header+"\n") != 2 {
+				t.Errorf("%s: a client could send its own %s:\n%s", kind, header, text)
+			}
+		}
+	}
+	if !strings.Contains(out["token"], "token-check?issuer=") || !strings.Contains(out["login"], "&own=1&issuer=") {
+		t.Errorf("the check's address:\n%s\n%s", out["token"], out["login"])
+	}
+}
+
+func grpcSites() []Site {
+	return []Site{
+		{Host: "plain.x.com", Port: 20001, GRPC: true},
+		{Host: "token.x.com", Port: 20002, GRPC: true, TokenAuth: true},
+		{Host: "open.x.com", Port: 20003, GRPC: true, TokenAuth: true, Open: []string{"/v1/health"}},
+		{Host: "login.x.com", Port: 20004, GRPC: true, Login: "app", Dashboard: "admin.x.com", Open: []string{"/ws"}},
+	}
+}
+
+func TestGRPC(t *testing.T) {
+	sites := grpcSites()
+	out := Render("x", sites, nil, nil)
+	if !strings.Contains(out, "plain.x.com {\n\t@nook_grpc header Content-Type application/grpc*\n\treverse_proxy @nook_grpc h2c://127.0.0.1:20001\n\treverse_proxy 127.0.0.1:20001\n}\n") {
+		t.Fatalf("plain site:\n%s", out)
+	}
+	// open and login proxy twice each: open paths, and past the check
+	if over, plain := strings.Count(out, "reverse_proxy @nook_grpc h2c://127.0.0.1:"), strings.Count(out, "reverse_proxy 127.0.0.1:"); over != 6 || plain != 6 {
+		t.Fatalf("%d h2c proxies and %d plain ones, want 6 of each:\n%s", over, plain, out)
+	}
+	if n := strings.Count(out, "header_up -Authorization"); n != 6 {
+		t.Fatalf("the token is dropped on %d proxies, want 6:\n%s", n, out)
+	}
+	for i := range sites {
+		sites[i].GRPC = false
+	}
+	if without := Render("x", sites, nil, nil); strings.Contains(without, "grpc") || strings.Contains(without, "h2c") {
+		t.Fatalf("only for sites that ask:\n%s", without)
+	}
+	bin, err := exec.LookPath("caddy")
+	if err != nil {
+		t.Skip("no caddy")
+	}
+	f := filepath.Join(t.TempDir(), "Caddyfile")
+	os.WriteFile(f, []byte(out), 0o644)
+	if b, err := exec.Command(bin, "adapt", "--config", f, "--adapter", "caddyfile").CombinedOutput(); err != nil {
+		t.Fatalf("caddy adapt: %v\n%s\n%s", err, b, out)
 	}
 }

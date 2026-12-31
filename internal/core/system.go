@@ -339,6 +339,6 @@ func SystemRestart() error {
 // NotifySystem tells the admin about security fixes waiting, through nook's update alerts.
 func NotifySystem(s SystemStatus) {
 	if s.Security > 0 && !s.Auto {
-		update.Notify("Security updates waiting", fmt.Sprintf("%d security fixes for the server's packages. Install them from the dashboard's Server section.", s.Security))
+		update.Notify("Security updates waiting", fmt.Sprintf("%d security fixes for the server's packages. Install them from the dashboard's Server page.", s.Security))
 	}
 }
