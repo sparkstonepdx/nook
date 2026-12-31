@@ -462,3 +462,25 @@ func TestJoiningTellsTheHelperWhoIsAnAdmin(t *testing.T) {
 		t.Fatalf("the helper was told %s, want %s", got, want)
 	}
 }
+
+func TestMembersTabGetsNoValuesAndEndsWithTheirLogin(t *testing.T) {
+	s, web, reads := liveDashboard(t)
+	if _, err := s.Store.SetAccess("sam", Member, []string{"notes"}); err != nil {
+		t.Fatal(err)
+	}
+	sam := openTab(t, web, s, "sam")
+	for topic := range topics {
+		sam.send(liveMsg{T: "sub", ID: topic, Topic: topic, Params: map[string]string{"app": "notes", "site": "www"}})
+		if m := sam.next(); m.T != "error" || m.Data != nil {
+			t.Fatalf("a member's subscription to %s got %+v", topic, m)
+		}
+		sam.send(liveMsg{T: "poke", ID: topic})
+	}
+	if n := reads.Load(); n != 0 {
+		t.Fatalf("a member had the helper read %d values", n)
+	}
+	s.Store.Remove("sam")
+	if !sam.ends() {
+		t.Fatal("still open after their login was removed")
+	}
+}

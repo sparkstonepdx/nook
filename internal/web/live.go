@@ -226,6 +226,7 @@ type liveConn struct {
 	c     *ws.Conn
 	me    string            // who's asking: a dashboard user, or user@server from a linked one
 	link  string            // the linked server's id, when it's one
+	quiet bool              // a member's: it gets no values, and only ends when their login does
 	subs  map[string]func() // id: stop it
 	pokes map[string]func() // id: read it now
 	mu    sync.Mutex
@@ -289,6 +290,10 @@ func (lc *liveConn) run() {
 func (lc *liveConn) subscribe(m liveMsg) {
 	t, ok := topics[m.Topic]
 	fail := func(e string) { lc.send(liveMsg{T: "error", ID: m.ID, Error: e, Closed: true}) }
+	if lc.quiet {
+		fail("Only admins can do that.")
+		return
+	}
 	if !ok {
 		fail("no such topic " + m.Topic)
 		return
@@ -422,11 +427,12 @@ func (s *Server) relay(r io.Reader, sub *liveSub, server string) bool {
 	return false
 }
 
-// liveAPI is a tab's websocket: a logged-in admin's, from this dashboard's own pages.
+// liveAPI is a tab's websocket, from this dashboard's own pages. Every page keeps one, a member's too, so that a tab
+// learns at once that its login has ended. Only an admin's gets values.
 func (s *Server) liveAPI(w http.ResponseWriter, r *http.Request) {
 	cookie := r.Header.Get("Cookie")
 	session, login := s.Store.Session(cookie)
-	if !login.Admin() {
+	if login.standing() == noLogin {
 		http.Error(w, "logged out", 401)
 		return
 	}
@@ -438,13 +444,17 @@ func (s *Server) liveAPI(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	release, ok := s.Store.hold(cookie, User.Admin, func() { c.Close() })
+	needs := User.Admin
+	if !login.Admin() {
+		needs = User.isLogin
+	}
+	release, ok := s.Store.hold(cookie, needs, func() { c.Close() })
 	if !ok { // lost it since the check above
 		c.Close()
 		return
 	}
 	defer release()
-	(&liveConn{s: s, c: c, me: session.user, subs: map[string]func(){}, pokes: map[string]func(){}}).run()
+	(&liveConn{s: s, c: c, me: session.user, quiet: !login.Admin(), subs: map[string]func(){}, pokes: map[string]func(){}}).run()
 }
 
 // holdLink has the helper keep a stream open for as long as this server is linked with id: its end is the link's.

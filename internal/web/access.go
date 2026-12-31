@@ -40,6 +40,8 @@ func (u User) standing() standing {
 	}
 }
 
+func (u User) isLogin() bool { return u.standing() != noLogin }
+
 // loginRecord is everything kept about one name.
 type loginRecord struct {
 	login   User   // the zero User unless someone has the name now

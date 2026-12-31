@@ -15,6 +15,7 @@ let ready = false;
 let backoff = 1000;
 let nextId = 1;
 let dropped = false;
+let pagesOpen = 0; // pages that need a login
 const reconnected: (() => void)[] = [];
 /** fn runs each time the socket comes back after dropping: nook-web restarted (an update, say). */
 export const onReconnect = (fn: () => void) => { reconnected.push(fn); };
@@ -22,8 +23,17 @@ export const onReconnect = (fn: () => void) => { reconnected.push(fn); };
 const send = (m: object) => { if (sock && ready) sock.send(JSON.stringify(m)); };
 const subMsg = (id: string, s: Sub) => ({ t: "sub", id, topic: s.topic, params: s.params, server: s.server || undefined });
 
+const wanted = () => subs.size > 0 || pagesOpen > 0;
+
+/** Keep the socket for as long as the calling component is there: the server ends it when this login ends. */
+export function keepConnected() {
+  pagesOpen++;
+  connect();
+  onCleanup(() => { pagesOpen--; });
+}
+
 function connect() {
-  if (sock) return;
+  if (sock || !wanted()) return;
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/ws`);
   sock = ws;
   ws.onopen = () => {
@@ -49,7 +59,7 @@ function connect() {
     if (ready) dropped = true;
     sock = null;
     ready = false;
-    if (subs.size) setTimeout(connect, backoff);
+    if (wanted()) setTimeout(connect, backoff);
     backoff = Math.min(backoff * 2, 15_000);
     checkAccess();
   };

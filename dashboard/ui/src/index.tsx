@@ -7,6 +7,7 @@ import "./app.css";
 import { admin, loadSession, onServer, server, user } from "./api";
 import { Nav, Notices, ReloadBanner, ResultSheet, UpdateBanner, UpdateFooter, sayIfUpdated, useUpdate } from "./components";
 import { setupInstall } from "./install";
+import { keepConnected } from "./live";
 import { Docs, otherPage } from "./laterpages";
 import { watchForUpdates } from "./update";
 import Login from "./pages/Login";
@@ -44,12 +45,19 @@ function Shell(props: ParentProps) {
 // the one page of an app that people without the dashboard can open too
 const APP_DOCS = /^\/apps\/[^/]+\/docs\/?$/;
 
+// every page notices at once when its login ends (it ran out, or was taken away), and goes to the login page
+function StayConnected() {
+  keepConnected();
+  return null;
+}
+
 // pages that need a login
 function Authed(props: ParentProps) {
   const loc = useLocation();
   return (
     <Show when={user() !== undefined}>
       <Show when={user()} fallback={<Navigate href={`/login?next=${encodeURIComponent(location.pathname + location.search)}`} />}>
+        <StayConnected />
         <Show when={admin()} fallback={<Show when={APP_DOCS.test(loc.pathname)} fallback={<MemberHome />}><main class="container page">{props.children}</main></Show>}>
           <Nav />
           <Page>{props.children}</Page>
