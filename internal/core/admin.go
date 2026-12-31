@@ -177,6 +177,11 @@ func (h *Host) SiteOp(app, site, op string) error {
 	if !names.Site(site) {
 		return fmt.Errorf("invalid site name")
 	}
+	if op == "restart" || op == "start" {
+		if err := AppsHeld(); err != nil {
+			return err
+		}
+	}
 	unit := UnitName(app, site)
 	if fileExists(filepath.Join(config.UnitsDir, CronUnit(app, site)+".timer")) {
 		if op != "restart" && op != "remove" {
@@ -353,6 +358,7 @@ func (h *Host) Overview() map[string]any {
 	return map[string]any{
 		"baseDomain": h.S.BaseDomain,
 		"apps":       apps,
+		"move":       readMoveState(),
 		"system":     map[string]string{"free": free, "df": df, "caddy": caddy},
 		"defaults":   map[string]string{"memory": h.S.MemoryMax, "cpu": h.S.CPUQuota, "tasks": h.S.TasksMax},
 	}

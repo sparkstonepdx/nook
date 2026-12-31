@@ -34,10 +34,10 @@ func hasUnit(app, site string) bool {
 }
 
 // workOnUnits has systemd do what app's record says is left, and takes out what it did. It leaves the units in leave,
-// and starts nothing of an app that's stopped to be moved or restored: the sync at the end of that does.
+// and starts nothing of an app that's on hold: the sync at the end of the hold does.
 func workOnUnits(app string, record *publishing.Record, reload bool, leave map[string]bool, save func()) error {
 	units := slices.Sorted(maps.Keys(record.Unfinished))
-	stopped := isUnwatched(app)
+	stopped := onHold(app)
 	for _, unit := range units {
 		reload = reload || record.Unfinished[unit] == publishing.Removed
 	}

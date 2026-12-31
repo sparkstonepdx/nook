@@ -37,6 +37,7 @@ exit 0
 `
 	bin := filepath.Join(dir, "restic")
 	os.WriteFile(bin, []byte(script), 0o755)
+	useMoveFiles(t, dir)
 	old := []any{resticBin, backupEnv, backupJSON, serverIDFile, backupDir, backupUnitDir}
 	resticBin, backupEnv, backupJSON, serverIDFile, backupDir, backupUnitDir =
 		bin, filepath.Join(dir, "backup.env"), filepath.Join(dir, "backup.json"), filepath.Join(dir, "server-id"), filepath.Join(dir, "state"), dir

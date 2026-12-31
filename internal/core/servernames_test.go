@@ -38,6 +38,7 @@ func newNamedServer(t *testing.T) *namedServer {
 		&lockFile: config.LockFile, &serverNamesFile: filepath.Join(config.LibDir, "server-names.json"), &tokenSpecsDir: config.StateDir,
 		&certsFile: filepath.Join(root, "certs.json"), &tlsCaddy: filepath.Join(root, "tls.caddy"), &linkDir: filepath.Join(root, "link"),
 		&linksFile: filepath.Join(root, "links.json"), &appTokensFile: filepath.Join(root, "app-tokens.json"),
+		&moveFile: filepath.Join(root, "move.json"),
 	} {
 		original := *path
 		*path = moved

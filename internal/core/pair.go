@@ -3,14 +3,20 @@ package core
 // Moving to a new server (#68 part 3). The old server makes a one-time pairing code; the new one, freshly
 // installed, takes it and does the rest:
 //
-//	1. hello  the old server hands over its backup settings (same bucket, same password) and its id
-//	2. stop   the old server stops its apps (so nothing changes after the last snapshot) and backs up once more
-//	3. the new server restores that backup (restore-server, taking over the old id) and starts everything
-//	4. you point DNS at the new address; the old server stays as it is, apps stopped, until you retire it
+//	1. hello    the old server hands over its backup settings (same bucket, same password) and its id
+//	2. prepare  the old server stops its apps (so nothing changes after the last snapshot) and backs up once more
+//	3. the new server restores that backup (restore-server, taking over the old id), with its apps held
+//	4. start    the new server asks the old one whether it may start them. Only a yes starts anything, and the old
+//	            server says yes once, so calling the move off there and starting here can't both happen
+//	5. you point DNS at the new address; the old server stays as it is, apps stopped, until you retire it
 //	   (`nook-admin move resume` on it starts its apps again if you call the move off)
+//
+// movestate.go holds which step each side is at. A new server on an older nook asks for "stop" in place of prepare
+// and start: it starts its apps right after its restore, so the old server counts as moved from the moment it answers.
 //
 // The code is the old dashboard's address and a secret, good for 24 hours. The new server talks to the old one
 // over HTTPS at /api/v1/pair/STEP with the secret as its bearer token; the old server keeps only its hash.
+// If the connection breaks during the last backup, that backup goes on; asking again waits for the same one.
 // Downtime is the final backup plus the restore, then DNS.
 //
 // The same pairing, kept, is where adopting fits later: two servers both serving, an app moved between them by
@@ -18,6 +24,7 @@ package core
 
 import (
 	"cmp"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -29,9 +36,9 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sparkstonepdx/nook/internal/config"
@@ -47,7 +54,6 @@ const pairTTL = 24 * time.Hour
 type pairState struct {
 	Hash    string `json:"hash"`
 	Expires int64  `json:"expires"`
-	Stopped int64  `json:"stopped,omitempty"` // when a move stopped this server's apps
 }
 
 func readPair() pairState {
@@ -68,8 +74,23 @@ func pairHash(secret string) string {
 	return hex.EncodeToString(h[:])
 }
 
+// spendPairCode makes the current code useless.
+func spendPairCode() error { return writePair(pairState{}) }
+
+// canMoveAway says why this server's apps can't move to a new one now, if they can't.
+func canMoveAway() error {
+	switch readMoveState() {
+	case moveServing, moveStopping, moveStopped:
+		return nil
+	}
+	return AppsHeld()
+}
+
 // PairCode makes this server's one-time pairing code (replacing any earlier one).
 func (h *Host) PairCode() (string, error) {
+	if err := canMoveAway(); err != nil {
+		return "", err
+	}
 	d := config.LoadDashboard()
 	if d.Host == "" {
 		return "", errors.New("set the dashboard's address first (Domains page): the new server reaches this one there")
@@ -91,6 +112,10 @@ func pairCheck(secret string) error {
 	if p.Hash == "" || time.Now().Unix() > p.Expires {
 		return errors.New("no pairing code is waiting: make one on the old server with nook-admin move code")
 	}
+	return pairMatches(p, secret)
+}
+
+func pairMatches(p pairState, secret string) error {
 	if subtle.ConstantTimeCompare([]byte(pairHash(secret)), []byte(p.Hash)) != 1 {
 		return errors.New("that pairing code isn't this server's")
 	}
@@ -105,98 +130,213 @@ type PairHello struct {
 	Secret   string `json:"secret"`
 	Password string `json:"password"`
 	Apps     int    `json:"apps"`
+	// AsksFirst: this server knows the prepare and start steps. An older nook doesn't send it.
+	AsksFirst bool `json:"asksFirst"`
 }
 
 // PairStep runs one step of a move on the old server, for a caller holding the pairing code.
 func (h *Host) PairStep(secret, step string) (any, error) {
+	if step == "start" { // the code may run out during a long restore: what counts is that it's still this move's
+		return h.letNewServerStart(secret)
+	}
 	if err := pairCheck(secret); err != nil {
 		return nil, err
 	}
 	c := LoadBackupConfig()
+	if readMoveState() == moveMoved {
+		return nil, errAlreadyMoved
+	}
+	if err := canMoveAway(); err != nil {
+		return nil, err
+	}
 	switch step {
 	case "hello":
 		if !c.Configured() {
 			return nil, errors.New("this server has no backups set up: set them up first (Backups page), since moving goes through them")
 		}
-		return PairHello{ServerID: c.ServerID, Repo: c.Repo, KeyID: c.KeyID, Secret: c.secret, Password: c.password, Apps: len(Apps())}, nil
-	case "stop":
-		h.say("moving: stopping every app, then a last backup")
-		h.stopAllApps()
-		p := readPair()
-		p.Stopped = time.Now().Unix()
-		writePair(p)
-		if err := h.BackupRun("moving to another server"); err != nil {
-			h.startAllApps() // nothing moved: carry on serving
-			return nil, fmt.Errorf("the last backup failed, so the apps are running again: %v", err)
+		return PairHello{ServerID: c.ServerID, Repo: c.Repo, KeyID: c.KeyID, Secret: c.secret, Password: c.password, Apps: len(Apps()), AsksFirst: true}, nil
+	case "prepare":
+		if err := h.prepareToMove(nil); err != nil {
+			return nil, err
 		}
-		return map[string]any{"serverId": c.ServerID, "stopped": p.Stopped}, nil
+		return PairAnswer{ServerID: c.ServerID}, nil
+	case "stop": // from an older nook, which won't ask before it starts the apps, or go on with a store update
+		if err := h.prepareToMove(noUnfinishedUpdates); err != nil {
+			return nil, err
+		}
+		return h.letNewServerStart(secret)
 	}
 	return nil, fmt.Errorf("unknown step %q", step)
 }
 
-// stopAllApps stops every app's sites, cron timers and deploy watchers, leaving them as they are on disk.
-func (h *Host) stopAllApps() {
-	for _, a := range Apps() {
-		stopWatching(a)
-		for _, s := range RunningSites(a) {
-			systemctl("stop", UnitName(a, s))
-		}
-		if timers, _ := filepath.Glob("/etc/systemd/system/" + CronUnit(a, "*") + ".timer"); timers != nil {
-			for _, t := range timers {
-				systemctl("stop", strings.TrimPrefix(t, "/etc/systemd/system/"))
-			}
-		}
-	}
+// PairAnswer is a yes to a step.
+type PairAnswer struct {
+	ServerID string `json:"serverId"`
 }
 
-// startAllApps undoes stopAllApps.
-func (h *Host) startAllApps() {
-	for _, a := range Apps() {
-		watchAgain(a)
-		for _, s := range RunningSites(a) {
-			systemctl("start", UnitName(a, s))
-		}
-		if timers, _ := filepath.Glob("/etc/systemd/system/" + CronUnit(a, "*") + ".timer"); timers != nil {
-			for _, t := range timers {
-				systemctl("start", strings.TrimPrefix(t, "/etc/systemd/system/"))
-			}
-		}
-	}
-}
-
-// MoveResume starts this server's apps again after a move it was the old side of is called off.
-func (h *Host) MoveResume() error {
-	h.startAllApps()
+func (h *Host) letNewServerStart(secret string) (any, error) {
 	p := readPair()
-	p.Stopped, p.Hash = 0, "" // the code is spent either way
-	writePair(p)
-	h.say("this server's apps are running again; make a new code to try the move again")
+	if p.Hash == "" {
+		return nil, errCalledOff
+	}
+	if err := pairMatches(p, secret); err != nil {
+		return nil, err
+	}
+	if err := moveBy(startAsked, moveWork{}); err != nil {
+		return nil, err
+	}
+	return PairAnswer{ServerID: LoadBackupConfig().ServerID}, nil
+}
+
+type finalBackup struct {
+	finished chan struct{}
+	err      error // once finished
+}
+
+var (
+	finalBackupMu      sync.Mutex
+	runningFinalBackup *finalBackup // nil when none runs
+)
+
+func noUnfinishedUpdates(moveState) error {
+	for _, rec := range readInstalled() {
+		if rec.Update != nil {
+			return fmt.Errorf("%w. Try the move again after that", stillUpdating(rec))
+		}
+	}
 	return nil
+}
+
+// prepareToMove stops the apps and takes the last backup, unless refuse has a reason not to. Asked again while that
+// runs, it waits for the same one.
+func (h *Host) prepareToMove(refuse func(moveState) error) error {
+	finalBackupMu.Lock()
+	if running := runningFinalBackup; running != nil {
+		finalBackupMu.Unlock()
+		<-running.finished
+		return running.err
+	}
+	mine := &finalBackup{finished: make(chan struct{})}
+	runningFinalBackup = mine
+	finalBackupMu.Unlock()
+
+	mine.err = h.takeFinalBackup(refuse)
+
+	finalBackupMu.Lock()
+	runningFinalBackup = nil
+	finalBackupMu.Unlock()
+	close(mine.finished)
+	return mine.err
+}
+
+func (h *Host) takeFinalBackup(refuse func(moveState) error) error {
+	// everything that can be refused is refused here, while the apps still run
+	c := LoadBackupConfig()
+	if !c.Configured() {
+		return errNoBackups
+	}
+	lock, err := lockBackups()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := EnsureRestic(h.Out); err != nil {
+		return err
+	}
+	if err := ensureMoveGate(); err != nil {
+		return err
+	}
+	h.say("moving: stopping every app, then a last backup")
+	stopApps := moveWork{beforeSaving: refuse, afterSaving: func(moveState) error { h.stopAllApps(); return nil }}
+	if err := moveBy(lastBackupAsked, stopApps); err != nil {
+		return err
+	}
+	if backupErr := h.backupEverything(c, "moving to another server", func() {}); backupErr != nil {
+		startApps := moveWork{afterSaving: func(moveState) error { h.startAllApps(); return nil }}
+		if err := moveBy(lastBackupFailed, startApps); err != nil { // nothing moved: carry on serving
+			return err
+		}
+		return fmt.Errorf("the last backup failed, so the apps are running again: %v", backupErr)
+	}
+	return moveBy(lastBackupDone, moveWork{})
+}
+
+// stopAllApps stops every app's sites and cron timers, leaving them as they are on disk. The move's state keeps their
+// files from being published.
+func (h *Host) stopAllApps() {
+	noteHold()
+	for _, app := range Apps() {
+		for _, site := range RunningSites(app) {
+			systemctl("stop", UnitName(app, site))
+		}
+		for _, job := range CronJobs(app) {
+			systemctl("stop", CronUnit(app, job)+".timer")
+		}
+	}
+}
+
+// startAllApps undoes stopAllApps, and has what arrived in between published. An app that was stopped to move by
+// itself stays stopped: another server may run it.
+func (h *Host) startAllApps() {
+	for _, app := range Apps() {
+		if isUnwatched(app) {
+			continue
+		}
+		for _, site := range RunningSites(app) {
+			systemctl("start", UnitName(app, site))
+		}
+		for _, job := range CronJobs(app) {
+			systemctl("start", CronUnit(app, job)+".timer")
+		}
+		askForSync(app)
+	}
 }
 
 // ---- the new server's side ----
 
-// pairClient talks to the old server (a var for tests).
-var pairClient = &http.Client{Timeout: 2 * time.Hour}
+// pairClient talks to the old server (a var for tests). The last backup takes as long as it takes, so it has no
+// time limit of its own; the steps that answer at once get pairAnswerLimit.
+var pairClient = &http.Client{}
+
+const pairAnswerLimit = 2 * time.Minute
 
 // pairBase is how the new server reaches the old one: https and its dashboard address (a var for tests).
 var pairBase = func(host string) string { return "https://" + host }
 
+// errNoAnswer: the old server may or may not have done the step.
+var errNoAnswer = errors.New("no answer from the old server")
+
 func pairCall(host, secret, step string, out any) error {
-	req, _ := http.NewRequest("POST", pairBase(host)+"/api/v1/pair/"+step, nil)
+	ctx := context.Background()
+	if step == "hello" || step == "start" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, pairAnswerLimit)
+		defer cancel()
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", pairBase(host)+"/api/v1/pair/"+step, nil)
+	if err != nil {
+		return err
+	}
 	req.Header.Set("Authorization", "Bearer "+secret)
 	resp, err := pairClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("couldn't reach the old server at %s: %v", host, err)
+		return fmt.Errorf("%w at %s: %v", errNoAnswer, host, err)
 	}
 	defer resp.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode != 200 {
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return fmt.Errorf("%w at %s: %v", errNoAnswer, host, err)
+	}
+	if resp.StatusCode != http.StatusOK {
 		var e struct {
 			Error string `json:"error"`
 		}
 		json.Unmarshal(b, &e)
-		return fmt.Errorf("the old server (%s) said: %s", step, cmp.Or(e.Error, resp.Status))
+		said := cmp.Or(e.Error, resp.Status)
+		if resp.StatusCode >= http.StatusInternalServerError { // nook there, or something in front of it, gave up waiting
+			return fmt.Errorf("%w at %s: %s", errNoAnswer, host, said)
+		}
+		return fmt.Errorf("the old server (%s) said: %s", step, said)
 	}
 	return json.Unmarshal(b, out)
 }
@@ -207,6 +347,11 @@ var moveApps = Apps
 // moveRestore is RestoreServer (a var for tests).
 var moveRestore = func(h *Host, r ServerRestore) error { return h.RestoreServer(r) }
 
+const (
+	runItAgain = "To try again, run the same nook-admin move from command here"
+	goBack     = "To go back to the old server, run nook-admin move resume there. That starts its apps and its backups again"
+)
+
 // MoveFrom moves the server behind code onto this one, which should be a fresh install.
 func (h *Host) MoveFrom(code string) error {
 	m := pairRE.FindStringSubmatch(strings.TrimSpace(code))
@@ -214,7 +359,12 @@ func (h *Host) MoveFrom(code string) error {
 		return errors.New("a pairing code looks like nookpair_admin.example.com/…: make one on the old server with nook-admin move code")
 	}
 	host, secret := m[1], m[2]
-	if apps := moveApps(); len(apps) > 0 {
+	state := readMoveState()
+	if _, err := nextMoveState(state, arrivalBegan); err != nil {
+		return AppsHeld()
+	}
+	tryingAgain := state == moveArriving
+	if apps := moveApps(); len(apps) > 0 && !tryingAgain {
 		return fmt.Errorf("this server already has apps (%s): move onto a fresh install", strings.Join(apps, ", "))
 	}
 	var hello PairHello
@@ -227,12 +377,28 @@ func (h *Host) MoveFrom(code string) error {
 		return fmt.Errorf("connecting to its backups: %v", err)
 	}
 	h.say("stopping its apps and taking a last backup (its sites are down from here until DNS points here)")
-	var stopped map[string]any
-	if err := pairCall(host, secret, "stop", &stopped); err != nil {
+	stopStep := "stop"
+	if hello.AsksFirst {
+		stopStep = "prepare"
+	}
+	var answer PairAnswer
+	if err := pairCall(host, secret, stopStep, &answer); errors.Is(err, errNoAnswer) {
+		return fmt.Errorf("%v\nThe old server's apps may be stopped, and its last backup may still be running. Nothing has started here.\n%s: it waits for that backup.\n%s.", err, runItAgain, goBack)
+	} else if err != nil {
 		return err
 	}
-	if err := moveRestore(h, ServerRestore{From: hello.ServerID}); err != nil {
-		return fmt.Errorf("%v (the old server's apps are stopped: run nook-admin move resume there to bring them back)", err)
+	askToStart := func() error {
+		if !hello.AsksFirst {
+			return nil
+		}
+		h.say("asking the old server whether the apps may start here")
+		return pairCall(host, secret, "start", &answer)
+	}
+	if err := moveRestore(h, ServerRestore{From: hello.ServerID, Force: tryingAgain, BeforeStart: askToStart}); err != nil {
+		if !errors.Is(err, errPartlyRestored) {
+			return fmt.Errorf("%v\nNothing has started here.\n%s.\n%s.\nIf the old server is off for good, run nook-admin move resume --other-server-is-off here to start the apps here", err, runItAgain, goBack)
+		}
+		return fmt.Errorf("%v\nThe other apps run here now. The old server still has everything, with its apps stopped", err)
 	}
 	ip := config.Load().SSHHost
 	h.say("moved. Point DNS for every domain the old server served (the Domains page lists them) at %s; the old server keeps its apps stopped until you retire it.", cmp.Or(ip, "this server's address"))

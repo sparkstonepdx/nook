@@ -6,10 +6,11 @@ package core
 //	             and which uid each app had (one snapshot, tags nook + server)
 //	each app     /srv/nook/APP, less builds/ and the folders its nook.json skips (one snapshot each, tags nook +
 //	             app:APP). A site's {"backup": {"run": "./backup.sh"}} writes a consistent dump first; an app
-//	             with no hook is frozen (its cgroup paused, nothing restarts) while it's read.
+//	             with no hook is frozen (its cgroup paused, nothing restarts) while it's read (freeze.go).
 //
 // Every snapshot carries the server's id as its restic host, so servers can share a bucket: each forgets and
-// prunes only its own, and an app's snapshot from one server can be restored on another (adopting, moving).
+// prunes only its own, and an app's snapshot from one server can be restored on another (adopting, moving). A server
+// whose apps are stopped by a move doesn't back up at all (movestate.go).
 //
 // Settings are /etc/nook/backup.env (0600): BACKUP_REPO (s3:https://ENDPOINT/BUCKET/PATH), AWS_ACCESS_KEY_ID,
 // AWS_SECRET_ACCESS_KEY, RESTIC_PASSWORD (shown once at setup: keep it elsewhere too, it's the only way to read
@@ -44,6 +45,7 @@ var (
 	backupEnv    = "/etc/nook/backup.env"
 	backupJSON   = "/etc/nook/backup.json"   // {"skip": ["app", ...]}
 	serverIDFile = "/etc/nook/server-id"     // this server's id: the restic host on its snapshots
+	backupIDFile = "/etc/nook/backup-id"     // another name for its snapshots, once another server may use the id
 	backupDir    = config.LibDir + "/backup" // status.json, users.json, the lock
 	resticBin    = "/usr/local/lib/nook/restic"
 )
@@ -94,7 +96,7 @@ func (c BackupConfig) Configured() bool { return c.Repo != "" && c.password != "
 func LoadBackupConfig() BackupConfig {
 	m := config.Read(backupEnv)
 	c := BackupConfig{Repo: m["BACKUP_REPO"], KeyID: m["AWS_ACCESS_KEY_ID"], secret: m["AWS_SECRET_ACCESS_KEY"], password: m["RESTIC_PASSWORD"],
-		Time: m["BACKUP_TIME"], Keep: m["BACKUP_KEEP"], ServerID: serverID(), Skip: []string{}}
+		Time: m["BACKUP_TIME"], Keep: m["BACKUP_KEEP"], ServerID: backupID(), Skip: []string{}}
 	if !backupTimeRE.MatchString(c.Time) {
 		c.Time = "03:17"
 	}
@@ -121,12 +123,34 @@ func serverID() string {
 	}
 	h, _ := os.Hostname()
 	h = strings.ToLower(regexp.MustCompile(`[^a-zA-Z0-9-]`).ReplaceAllString(h, "-"))
-	b := make([]byte, 3)
-	rand.Read(b)
-	id := strings.Trim(h, "-") + "-" + fmt.Sprintf("%x", b)
+	id := withRandomEnding(strings.Trim(h, "-"))
 	os.MkdirAll(filepath.Dir(serverIDFile), 0o755)
 	config.WriteAtomic(serverIDFile, []byte(id+"\n"), 0o644)
 	return id
+}
+
+const randomEndingBytes = 3
+
+func withRandomEnding(name string) string {
+	b := make([]byte, randomEndingBytes)
+	rand.Read(b)
+	return fmt.Sprintf("%s-%x", name, b)
+}
+
+// backupID is the restic host on this server's snapshots: its id, unless it took a name of its own.
+func backupID() string {
+	if b, err := os.ReadFile(backupIDFile); err == nil {
+		if id := strings.TrimSpace(string(b)); id != "" {
+			return id
+		}
+	}
+	return serverID()
+}
+
+// takeOwnBackupName gives this server's snapshots a name no other server has, for when another one may carry on
+// under its id. The snapshots so far keep the old name.
+func takeOwnBackupName() error {
+	return config.WriteAtomic(backupIDFile, []byte(withRandomEnding(serverID())+"\n"), 0o644)
 }
 
 // resticCmd runs restic against the configured repo. Secrets go in its environment, never on its command line.
@@ -256,6 +280,8 @@ func writeBackupTimer(at string) error {
 
 // ---- running ----
 
+var errNoBackups = errors.New("backups aren't set up yet")
+
 type AppBackup struct {
 	App      string `json:"app"`
 	Snapshot string `json:"snapshot,omitempty"`
@@ -285,6 +311,7 @@ type BackupStatus struct {
 	Checked    int64       `json:"checked,omitempty"` // last restic check
 	CheckError string      `json:"checkError,omitempty"`
 	LastOK     int64       `json:"lastOk,omitempty"`
+	AppsHeld   bool        `json:"appsHeld,omitempty"` // a move keeps this server's apps stopped, and its backups with them
 }
 
 func statusPath() string { return filepath.Join(backupDir, "status.json") }
@@ -308,6 +335,7 @@ func GetBackupStatus() BackupStatus {
 	c := LoadBackupConfig()
 	s := readBackupStatus()
 	s.Configured, s.Repo, s.ServerID, s.Time, s.Keep, s.Skip = c.Configured(), c.Repo, c.ServerID, c.Time, c.Keep, c.Skip
+	s.AppsHeld = AppsHeld() != nil
 	if s.Apps == nil {
 		s.Apps = []AppBackup{}
 	}
@@ -397,20 +425,24 @@ func writeUsers() error {
 func (h *Host) BackupRun(reason string) error { return h.backupRun(reason, func() {}) }
 
 // backupRun is BackupRun, calling begun once nothing can stop it from starting any more.
-func (h *Host) backupRun(reason string, begun func()) (err error) {
+func (h *Host) backupRun(reason string, begun func()) error {
 	c := LoadBackupConfig()
 	if !c.Configured() {
-		return errors.New("backups aren't set up yet")
+		return errNoBackups
 	}
-	os.MkdirAll(backupDir, 0o700)
-	lock, err := os.OpenFile(lockPath(), os.O_RDWR|os.O_CREATE, 0o600)
+	lock, err := lockBackups()
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
-		return errors.New("a backup is already running")
+	if err := AppsHeld(); err != nil {
+		return err
 	}
+	return h.backupEverything(c, reason, begun)
+}
+
+// backupEverything is backupRun for a caller that holds the backup lock.
+func (h *Host) backupEverything(c BackupConfig, reason string, begun func()) (err error) {
 	prev := readBackupStatus()
 	st := BackupStatus{Running: true, Started: time.Now().Unix(), Reason: reason, Apps: []AppBackup{}, Checked: prev.Checked, CheckError: prev.CheckError, LastOK: prev.LastOK}
 	writeBackupStatus(st)
@@ -428,6 +460,11 @@ func (h *Host) backupRun(reason string, begun func()) (err error) {
 	if err := EnsureRestic(h.Out); err != nil {
 		return fmt.Errorf("couldn't get restic, the program that makes the backups: %v", err)
 	}
+	freezing, err := h.beginFreezing()
+	if err != nil {
+		return err
+	}
+	defer freezing.Close()
 	begun()
 
 	// unlocked restic locks from a run that was killed
@@ -436,7 +473,7 @@ func (h *Host) backupRun(reason string, begun func()) (err error) {
 	writeUsers()
 	h.say("server: nook's settings, users, certificates")
 	sb, err := backupPaths(c, []string{"nook", "server"}, serverPaths(),
-		[]string{config.WWWDir, config.RuntimeDir, filepath.Join(config.LibDir, ".store-*"), filepath.Join(backupDir, "cache"), filepath.Join(backupDir, "lock"), "/etc/nook/backup.env"})
+		[]string{config.WWWDir, config.RuntimeDir, filepath.Join(config.LibDir, ".store-*"), filepath.Join(backupDir, "cache"), lockPath(), freezeLockPath(), moveLockPath(), "/etc/nook/backup.env", moveFile, pairFile})
 	if err != nil {
 		return fmt.Errorf("server: %v", err)
 	}
@@ -530,10 +567,9 @@ func (h *Host) backupApp(c BackupConfig, app string) AppBackup {
 		}
 	}
 	if r.Hooks == 0 {
-		slice := "nook-" + app + ".slice"
-		if systemctl("freeze", slice) == nil {
+		if freezeApp(app) {
 			r.Frozen = true
-			defer systemctl("thaw", slice)
+			defer thawApp(app)
 		}
 	}
 	got, err := backupPaths(c, []string{"nook", "app:" + app}, []string{u.Home}, excludes)
@@ -637,14 +673,17 @@ type Snapshot struct {
 func BackupSnapshots(app, from string) ([]Snapshot, error) {
 	c := LoadBackupConfig()
 	if !c.Configured() {
-		return nil, errors.New("backups aren't set up yet")
+		return nil, errNoBackups
 	}
-	host := cmp.Or(from, c.ServerID)
+	hosts := []string{"--host", cmp.Or(from, c.ServerID)}
+	if from == "" && c.ServerID != serverID() { // and the ones from before it took its own name
+		hosts = append(hosts, "--host", serverID())
+	}
 	tag := "app:" + app
 	if app == "" {
 		tag = "server"
 	}
-	out, err := restic(c, "snapshots", "--json", "--host", host, "--tag", "nook,"+tag)
+	out, err := restic(c, append(append([]string{"snapshots", "--json"}, hosts...), "--tag", "nook,"+tag)...)
 	if err != nil {
 		return nil, err
 	}
@@ -662,7 +701,7 @@ func BackupSnapshots(app, from string) ([]Snapshot, error) {
 func (h *Host) BackupRestoreApp(app, snapshot string) error {
 	c := LoadBackupConfig()
 	if !c.Configured() {
-		return errors.New("backups aren't set up yet")
+		return errNoBackups
 	}
 	u, err := LookupApp(app)
 	if err != nil {
@@ -674,6 +713,11 @@ func (h *Host) BackupRestoreApp(app, snapshot string) error {
 	if snapshot != "latest" && !regexp.MustCompile(`^[0-9a-f]{8,64}$`).MatchString(snapshot) {
 		return errors.New("a snapshot is an id like 4f2a9c1e, or latest")
 	}
+	lock, err := lockBackups()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	if err := EnsureRestic(h.Out); err != nil {
 		return err
 	}
@@ -703,27 +747,8 @@ func (h *Host) BackupRestoreApp(app, snapshot string) error {
 		}
 		return nil
 	})
-	slice := "nook-" + app + ".slice"
-	frozen := systemctl("freeze", slice) == nil
-	aside := data + ".before-restore-" + time.Now().Format("20060102-150405")
-	if _, err := os.Lstat(data); err == nil {
-		if err := os.Rename(data, aside); err != nil {
-			if frozen {
-				systemctl("thaw", slice)
-			}
-			return err
-		}
-		h.say("the data that was there is in %s", filepath.Base(aside))
-	}
-	if err := os.Rename(got, data); err != nil {
-		os.Rename(aside, data)
-		if frozen {
-			systemctl("thaw", slice)
-		}
+	if err := h.swapData(app, data, got); err != nil {
 		return err
-	}
-	if frozen {
-		systemctl("thaw", slice)
 	}
 	// the app has new data under it: start it over
 	for _, s := range siteNames(u) {
@@ -733,10 +758,34 @@ func (h *Host) BackupRestoreApp(app, snapshot string) error {
 	return nil
 }
 
+// swapData sets app's data aside and puts restored in its place, with the app paused.
+func (h *Host) swapData(app, data, restored string) error {
+	freezing, err := h.beginFreezing()
+	if err != nil {
+		return err
+	}
+	defer freezing.Close()
+	if freezeApp(app) {
+		defer thawApp(app)
+	}
+	aside := data + ".before-restore-" + time.Now().Format("20060102-150405")
+	if _, err := os.Lstat(data); err == nil {
+		if err := os.Rename(data, aside); err != nil {
+			return err
+		}
+		h.say("the data that was there is in %s", filepath.Base(aside))
+	}
+	if err := os.Rename(restored, data); err != nil {
+		os.Rename(aside, data)
+		return err
+	}
+	return nil
+}
+
 // backupAdvice is a line for the Server page when backups failed or haven't run for a day and a half.
 func backupAdvice(s BackupStatus, now time.Time) (Advice, bool) {
 	switch {
-	case !s.Configured || s.Running:
+	case !s.Configured || s.Running || s.AppsHeld:
 		return Advice{}, false
 	case s.Finished > 0 && !s.OK:
 		return Advice{Level: "tight", Title: "The last backup failed", Detail: s.Error + ". Run one from the Backups section once it's fixed."}, true

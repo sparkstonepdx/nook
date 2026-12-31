@@ -43,7 +43,7 @@ var Ops = map[string]bool{
 	"tokenApp": true, "deploy": true, "undeploy": true, "tokenList": true, "tokenCreate": true, "tokenRevoke": true,
 	"appTokens": true, "appTokenCreate": true, "appTokenRevoke": true, "appTokenCheck": true, "nameRelease": true,
 	"services": true, "bind": true, "unbind": true, "migrate": true, "instructions": true, "appDocs": true, "setRepo": true, "setLogin": true, "setPorts": true, "ciEnv": true,
-	"store": true, "storeJobs": true, "backupStatus": true, "appDisk": true, "pairStep": true, "backupSetup": true, "backupRun": true, "backupSnapshots": true, "backupRestore": true, "backupSkip": true, "storeInstall": true, "storeUpdate": true, "storePolicy": true, "storeServerPackages": true, "catalogAdd": true, "headroom": true, "setLimits": true, "catalogRemove": true, "storeImage": true, "certs": true, "certSet": true, "certRemove": true, "caddyPlugin": true, "caddyUpgrade": true,
+	"store": true, "storeJobs": true, "backupStatus": true, "appDisk": true, "pairStep": true, "moveResume": true, "backupSetup": true, "backupRun": true, "backupSnapshots": true, "backupRestore": true, "backupSkip": true, "storeInstall": true, "storeUpdate": true, "storePolicy": true, "storeServerPackages": true, "catalogAdd": true, "headroom": true, "setLimits": true, "catalogRemove": true, "storeImage": true, "certs": true, "certSet": true, "certRemove": true, "caddyPlugin": true, "caddyUpgrade": true,
 	"directory": true, "directorySet": true, "dnsPlan": true, "dnsSet": true,
 	"links": true, "linkCode": true, "linkJoin": true, "linkRemove": true, "linkHello": true, "linkServe": true, "linkCheck": true, "linkCA": true, "ownDNS": true, "ownDNSSet": true, "ownDNSKick": true, "linkUpdate": true, "linkSend": true, "linkAudit": true, "linkSign": true, "linkPolicy": true, "linkHold": true, "linksChanged": true,
 	"appMoveOut": true, "appMoveIn": true, "appMoveBack": true,
@@ -51,15 +51,21 @@ var Ops = map[string]bool{
 	"systemStatus": true, "systemCheck": true, "systemUpdate": true, "systemAuto": true, "systemRestart": true,
 }
 
+// NoTimeLimit are the ops that take as long as they take: a step of a move answers when the last backup is done.
+var NoTimeLimit = map[string]bool{"pairStep": true}
+
 const maxMessage = 4 << 20
 
+// Call sends one request and waits up to timeout for its answer, or for as long as it takes for a NoTimeLimit op.
 func Call(socket string, req Request, timeout time.Duration) (*Response, error) {
 	c, err := net.DialTimeout("unix", socket, 5*time.Second)
 	if err != nil {
 		return nil, fmt.Errorf("the nook-admin helper isn't running (%v)", err)
 	}
 	defer c.Close()
-	c.SetDeadline(time.Now().Add(timeout))
+	if !NoTimeLimit[req.Op] {
+		c.SetDeadline(time.Now().Add(timeout))
+	}
 	if err := json.NewEncoder(c).Encode(req); err != nil {
 		return nil, err
 	}

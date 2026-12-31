@@ -374,46 +374,66 @@ func TestTheHelperFinishesAKilledSyncAsItStarts(t *testing.T) {
 	}
 }
 
-// An app that's stopped to be moved or restored isn't started by work that was left, and is when it's watched again.
-func TestWorkThatWasLeftWaitsForAStoppedApp(t *testing.T) {
-	for name, leave := range map[string]func(k *killedSync){
-		"its own": func(k *killedSync) {
-			k.write(inSites("api", "nook.json"), `{"health": "/ok"}`)
-			k.syncUntil("wren", 1, nookDies)
-			stopWatching("wren")
+// An app that's on hold isn't started by work that was left, and is when the hold ends.
+func TestWorkThatWasLeftWaitsForTheHoldToEnd(t *testing.T) {
+	must := func(t *testing.T, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	quiet := func() *Host { return New(io.Discard) }
+	holds := map[string]struct{ begin, end func(t *testing.T) }{
+		"restored": {func(*testing.T) { stopWatching("wren") }, func(*testing.T) { watchAgain("wren") }},
+		"backed up": {
+			func(t *testing.T) {
+				if !freezeApp("wren") {
+					t.Fatal("not paused")
+				}
+			},
+			func(*testing.T) { thawApp("wren") },
 		},
-		"a runtime it's bound to": func(k *killedSync) {
-			stopWatching("wren")
-			k.deploy("robin", "php", "nook.json", runtimeManifest, "php", "new")
-			k.mustSync("robin")
+		"on a server that moves": {
+			func(t *testing.T) { must(t, saveMoveState(moveStopped)) },
+			func(t *testing.T) { must(t, quiet().MoveResume(false)) },
 		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			k := newKilledSync(t)
-			k.app("robin")
-			k.app("wren")
-			k.deploy("robin", "php", "nook.json", runtimeManifest)
-			k.deploy("wren", "api", "run", "one")
-			writeBindings([]Binding{{App: "wren", Interface: "php", Provider: "app:robin/php"}})
-			k.mustSync("robin")
-			k.mustSync("wren")
-			restart := "restart " + UnitName("wren", "api")
-			before := k.calls(restart)
-			leave(k)
-			if err := New(io.Discard).SyncAll(); err != nil {
-				t.Fatal(err)
-			}
-			if n := k.calls(restart) - before; n > 0 {
-				t.Errorf("started %d times while it has to stay stopped", n)
-			}
-			watchAgain("wren")
-			runs := watchWith(t, k.testServer)
-			runs.expect(t, "wren")
-			runs.goOn <- nil
-			if err := k.outOfStep(); err != nil {
-				t.Error(err)
-			}
-		})
+	}
+	itsOwn := func(k *killedSync, begin func()) {
+		k.write(inSites("api", "nook.json"), `{"health": "/ok"}`)
+		if killedAt := k.syncUntil("wren", 1, nookDies); killedAt != "systemctl daemon-reload" {
+			k.t.Fatalf("killed at %q", killedAt)
+		}
+		begin()
+	}
+	aRuntimeItsBoundTo := func(k *killedSync, begin func()) {
+		begin()
+		k.deploy("robin", "php", "nook.json", runtimeManifest, "php", "new")
+		k.sync("robin")
+	}
+	for name, hold := range holds {
+		for what, leave := range map[string]func(*killedSync, func()){"its own": itsOwn, "a runtime it's bound to": aRuntimeItsBoundTo} {
+			t.Run(name+", "+what, func(t *testing.T) {
+				k := newKilledSync(t)
+				server := &oneAppServer{testServer: k.testServer, t: t, systemdLog: filepath.Join(k.dir, "calls")}
+				k.app("robin")
+				k.app("wren")
+				k.deploy("robin", "php", "nook.json", runtimeManifest)
+				k.deploy("wren", "api", "run", "one")
+				writeBindings([]Binding{{App: "wren", Interface: "php", Provider: "app:robin/php"}})
+				k.mustSync("robin")
+				k.mustSync("wren")
+				before := server.starts()
+				leave(k, func() { hold.begin(t) })
+				quiet().SyncAll()
+				watching := server.watchSites()
+				server.waitUntil("the watcher rests", watching.resting)
+				if n := server.starts() - before; n > 0 {
+					t.Errorf("started %d times while it's on hold", n)
+				}
+				hold.end(t)
+				server.waitUntil("wren runs what it should", func() bool { return k.outOfStep() == nil && !publishingBehind("wren") })
+			})
+		}
 	}
 }
 

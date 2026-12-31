@@ -5,7 +5,9 @@ import type { PublicPort } from "./api";
 
 export type Site = { name: string; host: string; running: boolean; live: boolean; refused?: string; failed?: string; port: string; ActiveState?: string; SubState?: string; MainPID?: string; MemoryCurrent?: string; NRestarts?: string; kind: "static" | "web" | "service" | "cron"; schedule?: string; next?: string; last?: string; result?: string; health?: string; healthy?: boolean; checking?: boolean; healthError?: string; strict?: boolean };
 export type App = { name: string; changed: number; memory: string; memoryMax: string; cpu: string; tasks: string; tasksMax: string; watcher: string; sites: Site[]; redirects: string[]; grants: string[][]; login: boolean; loginApp: boolean; ports: PublicPort[]; portsAsk: PublicPort[] };
-export type Overview = { baseDomain: string; apps: App[]; system: { free: string; df: string; caddy: string }; defaults: { memory: string; cpu: string; tasks: string } };
+/** Where this server is in a move of everything on it (core/movestate.go). Only "serving" runs its apps here. */
+export type MoveState = "serving" | "stopping" | "stopped" | "moved" | "arriving" | "unknown";
+export type Overview = { baseDomain: string; apps: App[]; move?: MoveState; system: { free: string; df: string; caddy: string }; defaults: { memory: string; cpu: string; tasks: string } };
 
 export const mb = (v?: string) => (v && /^\d+$/.test(v) ? `${Math.round(Number(v) / 1048576)}M` : "");
 export const grantLabel = (k: string, n: string) => (k === "domain" ? `${n} + *.${n}` : k === "sub" ? `*.${n}` : k === "port-domain" || k === "port-host" ? `${n} ports` : n);

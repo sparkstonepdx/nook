@@ -74,3 +74,27 @@ func TestLegacyPreviewStaysUntilTheNewOneIsLive(t *testing.T) {
 		})
 	}
 }
+
+// The web server can load a paused app's preview for another app's sake. Its files are being read by a backup then.
+func TestLegacyPreviewStaysWhileItsAppIsOnHold(t *testing.T) {
+	const legacy, preview = "blog-pr-3", "pr-3.blog.example.com"
+	server := newTestServer(t)
+	server.app("wren")
+	server.app("robin")
+	u, _ := LookupApp("wren")
+	server.deploy("wren", legacy, "index.html", "old")
+	server.mustSync("wren")
+	server.set("reload-exit", "1")
+	server.deploy("wren", preview, "index.html", "new")
+	server.sync("wren")
+
+	if !freezeApp("wren") {
+		t.Fatal("not paused")
+	}
+	server.set("reload-exit", "0")
+	server.deploy("robin", "docs", "index.html", "robin's")
+	server.mustSync("robin")
+	if state := server.state("wren", preview).State; state != publishing.Live || !u.hasSite(legacy) {
+		t.Fatalf("the new one is %s, and the old one is there: %v", state, u.hasSite(legacy))
+	}
+}

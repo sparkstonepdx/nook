@@ -259,6 +259,14 @@ func beginUpdate(app string, pending pendingUpdate) error {
 	id := make([]byte, updateIDBytes)
 	rand.Read(id)
 	pending.ID = hex.EncodeToString(id)
+	finish, err := beginUpdateStep()
+	if err != nil {
+		return err
+	}
+	defer finish()
+	if err := AppsHeld(); err != nil {
+		return err
+	}
 	return changeInstalled(func(installed map[string]Installed) error {
 		rec, ok := installed[app]
 		switch {

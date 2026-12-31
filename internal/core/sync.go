@@ -53,9 +53,18 @@ func (h *Host) publish(apps []string) error {
 			firstErr = err
 		}
 	}
+	if err := AppsHeld(); err != nil { // Caddy still loads what else changed; the apps are synced when they start again
+		note(err)
+		apps = nil
+	}
 	var written []string
 	namesChanged := false
 	for i := 0; i < len(apps); i++ {
+		if isPaused(apps[i]) {
+			askForSync(apps[i])
+			h.say("%s: its files are being backed up or restored. nook publishes changes to it right after that", apps[i])
+			continue
+		}
 		change, err := h.writeApp(apps[i])
 		note(err)
 		if err == nil && !slices.Contains(written, apps[i]) {

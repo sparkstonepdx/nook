@@ -116,6 +116,9 @@ type InstallOpts struct {
 // StoreInstall installs a catalog app as a new nook app, and says which. It returns once the app is there. The
 // helper checks that it works (store_update.go), and one that doesn't stays installed with a warning.
 func (h *Host) StoreInstall(o InstallOpts) (app string, err error) {
+	if err := AppsHeld(); err != nil {
+		return "", err
+	}
 	if o.Catalog == "" {
 		o.Catalog = OfficialCatalog
 	}
@@ -210,6 +213,14 @@ func (h *Host) StoreInstall(o InstallOpts) (app string, err error) {
 		return "", err
 	}
 	defer done()
+	finishStep, err := beginUpdateStep() // a move or a backup that begins now waits until the app is there and recorded
+	if err != nil {
+		return "", err
+	}
+	defer finishStep()
+	if err := AppsHeld(); err != nil {
+		return "", err
+	}
 	if _, err := h.Create(CreateOpts{Name: o.App, Memory: a.Memory, CPU: a.CPU, Tasks: a.Tasks}); err != nil {
 		return "", err
 	}
@@ -277,6 +288,9 @@ func (h *Host) StoreUpdate(app string, force bool) (err error) {
 	rec, ok := readInstalled()[app]
 	if !ok {
 		return fmt.Errorf("%s wasn't installed from the store", app)
+	}
+	if err := AppsHeld(); err != nil {
+		return err
 	}
 	if rec.Update != nil {
 		return stillUpdating(rec)

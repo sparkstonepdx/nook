@@ -94,6 +94,8 @@ const (
 	appHome
 	appSites
 	unwatchedApps
+	pausedApps
+	syncsAskedFor
 )
 
 type watchedFolder struct {
@@ -111,6 +113,8 @@ var folderChanges = map[folderKind]uint32{
 	appHome:       arrived | itself,
 	appSites:      arrived | itself | syscall.IN_DELETE | syscall.IN_MOVED_FROM | syscall.IN_ATTRIB | syscall.IN_CLOSE_WRITE,
 	unwatchedApps: syscall.IN_DELETE,
+	pausedApps:    syscall.IN_DELETE,
+	syncsAskedFor: syscall.IN_CLOSE_WRITE,
 }
 
 type siteWatcher struct {
@@ -139,8 +143,11 @@ func newSiteWatcher(runSync func(app string) error) (*siteWatcher, error) {
 	}
 	w := &siteWatcher{runSync: runSync, queue: queue, folders: map[int]watchedFolder{}}
 	w.appTurns = appTurns{run: w.syncApp, turns: map[string]syncTurn{}}
-	os.MkdirAll(config.UnwatchedDir, 0o755)
-	if err := errors.Join(w.watch(config.AppsDir, watchedFolder{kind: allApps}), w.watch(config.UnwatchedDir, watchedFolder{kind: unwatchedApps})); err != nil {
+	for path, kind := range map[string]folderKind{config.UnwatchedDir: unwatchedApps, config.PausedDir: pausedApps, config.SyncAskedDir: syncsAskedFor} {
+		os.MkdirAll(path, 0o755)
+		err = errors.Join(err, w.watch(path, watchedFolder{kind: kind}))
+	}
+	if err := errors.Join(err, w.watch(config.AppsDir, watchedFolder{kind: allApps})); err != nil {
 		queue.Close()
 		return nil, err
 	}
@@ -236,8 +243,12 @@ func (w *siteWatcher) handle(event inotify.Event) {
 		if sitesEventMatters(event) {
 			w.changed(folder.app)
 		}
-	case unwatchedApps:
+	case unwatchedApps, syncsAskedFor:
 		w.changed(event.Name)
+	case pausedApps:
+		if publishingBehind(event.Name) {
+			w.changed(event.Name)
+		}
 	}
 }
 
@@ -250,9 +261,10 @@ func sitesEventMatters(event inotify.Event) bool {
 }
 
 func (w *siteWatcher) syncApp(app string) {
-	if _, err := LookupApp(app); err != nil || isUnwatched(app) {
-		return
+	if _, err := LookupApp(app); err != nil || onHold(app) {
+		return // whatever ends that says so, and the app is looked at again then
 	}
+	os.Remove(syncAskedPath(app))
 	w.syncOnce(app)
 	// systemd joins a start to a run that's already going, from before this helper or by hand. That one may have
 	// looked before the change, and it's over now, so this start is a run of its own.
@@ -296,7 +308,7 @@ func changedSinceSync(app string) bool {
 // publishingBehind says whether app needs a sync: something changed, or the last one didn't get to its end or didn't
 // get it live.
 func publishingBehind(app string) bool {
-	if record, _ := publishing.Read(app); record.Unfinished != nil {
+	if record, _ := publishing.Read(app); record.Unfinished != nil || fileExists(syncAskedPath(app)) {
 		return true
 	}
 	return anySite(app, func(status publishing.Status) bool {
@@ -335,10 +347,21 @@ func isUnwatched(app string) bool { return fileExists(unwatchedPath(app)) }
 func stopWatching(app string) {
 	os.MkdirAll(config.UnwatchedDir, 0o755)
 	os.WriteFile(unwatchedPath(app), nil, 0o644)
+	noteHold()
 }
 
 // watchAgain also publishes what changed in between: the helper sees the mark go.
 func watchAgain(app string) { os.Remove(unwatchedPath(app)) }
+
+// ---- asking for a sync that can't be now ----
+
+func syncAskedPath(app string) string { return filepath.Join(config.SyncAskedDir, app) }
+
+// askForSync has the helper sync app as soon as it may, also when the helper isn't running now.
+func askForSync(app string) {
+	os.MkdirAll(config.SyncAskedDir, 0o755)
+	os.WriteFile(syncAskedPath(app), nil, 0o644)
+}
 
 // ---- the helper's watcher ----
 
@@ -376,7 +399,7 @@ func watcherState(app string) string {
 	switch {
 	case theWatcher.siteWatcher == nil || theWatcher.stopped() != nil:
 		return "failed"
-	case isUnwatched(app):
+	case isUnwatched(app), AppsHeld() != nil:
 		return "inactive"
 	default:
 		return "active"
@@ -400,6 +423,9 @@ func retirePathUnits() {
 // CheckNow publishes app's files, and goes back to watching them if that had stopped.
 func (h *Host) CheckNow(app string) error {
 	if _, err := LookupApp(app); err != nil {
+		return err
+	}
+	if err := AppsHeld(); err != nil {
 		return err
 	}
 	watchAgain(app)

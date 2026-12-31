@@ -155,6 +155,9 @@ func deployAnswer(err error) (publishing.Answer, bool) {
 
 // notLiveReason says why a site that was just deployed isn't live, and what to do about it.
 func notLiveReason(app, site string, answer publishing.Answer) string {
+	if held := AppsHeld(); answer == publishing.AnswerWaiting && held != nil {
+		return held.Error() + ". Your files arrived, and go live here if the apps do"
+	}
 	if answer == publishing.AnswerWaiting && isUnwatched(app) {
 		return "nook isn't publishing this app's files for now, because the app is being moved or restored. Your files arrived. To publish them here, press Check now on the app's page"
 	}
@@ -224,10 +227,11 @@ func (u *AppUser) legacyPreview(site, pr string) string {
 
 // replaceLegacyPreview removes the copy of a preview that's under its pre-1.79 name, now that site is live in its
 // place. Sync calls it, so it doesn't matter how the files came or whether the deploy was still waiting. The removal
-// is a change in sites/ like any other: the next sync takes it offline.
+// is a change in sites/ like any other: the next sync takes it offline. Nothing changes the files of an app that's on
+// hold, so there the old copy stays until the preview's next deploy or its removal.
 func (h *Host) replaceLegacyPreview(u *AppUser, site string) {
 	base, number, isPreview := names.PreviewOf(site, h.S.BaseDomain)
-	if !isPreview {
+	if !isPreview || onHold(u.Name) {
 		return
 	}
 	legacy := u.legacyPreview(base, strconv.Itoa(number))

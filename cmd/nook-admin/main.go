@@ -298,9 +298,11 @@ func main() {
 		case len(args) == 2 && args[0] == "from":
 			die(h.MoveFrom(args[1]))
 		case len(args) == 1 && args[0] == "resume":
-			die(h.MoveResume())
+			die(h.MoveResume(false))
+		case len(args) == 2 && args[0] == "resume" && args[1] == "--other-server-is-off":
+			die(h.MoveResume(true))
 		default:
-			die(fmt.Errorf("usage: nook-admin move code | move from CODE | move resume"))
+			die(fmt.Errorf("usage: nook-admin move code | move from CODE | move resume [--other-server-is-off]"))
 		}
 	case "own-dns":
 		needRoot()

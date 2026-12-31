@@ -1,7 +1,7 @@
 package core
 
 // Following store updates to their end. It wakes when a site's publishing record changes, when an update begins and
-// when an app is watched again, never on a timer, and holds no lock while it waits. Each app has its own turn, so
+// when a hold on an app ends, never on a timer, and holds no lock while it waits. Each app has its own turn, so
 // one that waits holds up nobody else.
 
 import (
@@ -27,9 +27,10 @@ import (
 
 type updateFollower struct {
 	appTurns
-	host  *Host
-	queue *inotify.Watcher
-	ended chan struct{} // closed when it stopped following
+	host   *Host
+	queue  *inotify.Watcher
+	pauses int           // the queue's id for PausedDir
+	ended  chan struct{} // closed when it stopped following
 }
 
 // FollowUpdates takes every unfinished update on from where it is, now and from now on.
@@ -41,13 +42,20 @@ func FollowUpdates(out io.Writer) (*updateFollower, error) {
 	follower := &updateFollower{host: New(out), queue: queue, ended: make(chan struct{})}
 	follower.appTurns = appTurns{run: follower.host.advanceUpdate, turns: map[string]syncTurn{}}
 	os.MkdirAll(config.PublishDir, 0o755)
-	os.MkdirAll(config.UnwatchedDir, 0o755)
+	for _, folder := range []string{config.UnwatchedDir, config.PausedDir, config.SyncAskedDir} {
+		os.MkdirAll(folder, 0o755)
+	}
 	for folder, change := range map[string]uint32{
 		config.PublishDir: syscall.IN_MOVED_TO, filepath.Dir(config.StoreFile): syscall.IN_MOVED_TO, config.UnwatchedDir: syscall.IN_DELETE,
+		config.PausedDir: syscall.IN_DELETE, config.SyncAskedDir: syscall.IN_CLOSE_WRITE,
 	} {
-		if _, err := queue.AddFolder(folder, change); err != nil {
+		id, err := queue.AddFolder(folder, change)
+		if err != nil {
 			queue.Close()
 			return nil, fmt.Errorf("watching %s: %w", folder, err)
+		}
+		if folder == config.PausedDir {
+			follower.pauses = id
 		}
 	}
 	follower.lookAtAll()
@@ -72,7 +80,7 @@ func (f *updateFollower) follow() {
 			return
 		}
 		app := strings.TrimSuffix(event.Name, ".json")
-		if event.Mask&syscall.IN_Q_OVERFLOW != 0 || event.Name == filepath.Base(config.StoreFile) {
+		if event.Mask&syscall.IN_Q_OVERFLOW != 0 || event.Name == filepath.Base(config.StoreFile) || event.Watch == f.pauses {
 			f.lookAtAll()
 		} else if readInstalled()[app].Update != nil {
 			f.changed(app)
@@ -89,6 +97,11 @@ func (h *Host) advanceUpdate(app string) {
 // updateStep does what the update's state asks for and moves it on. False when there's nothing to do until
 // something changes.
 func (h *Host) updateStep(app string) bool {
+	finish, err := beginUpdateStep()
+	if err != nil {
+		return false
+	}
+	defer func() { finish() }()
 	unlock, err := lockInstalled() // a restore holds it until the app is marked as unwatched
 	if err != nil {
 		return false
@@ -96,11 +109,35 @@ func (h *Host) updateStep(app string) bool {
 	rec := readInstalled()[app]
 	unlock()
 	u, err := LookupApp(app)
-	if rec.Update == nil || err != nil || isUnwatched(app) {
+	if rec.Update == nil || err != nil || onHold(app) {
 		return false
 	}
-	event, happened := h.nextUpdateEvent(u, rec, *rec.Update)
-	return happened && h.moveUpdate(app, *rec.Update, event)
+	pending := *rec.Update
+	if pending.State != updateChecking || siteVersion(u, rec.Site) != pending.Version {
+		event, happened := h.nextUpdateEvent(u, rec, pending)
+		return happened && h.moveUpdate(app, pending, event)
+	}
+
+	finish() // a check can take a minute, and a move or a backup doesn't wait for it
+	holdBefore := lastHold()
+	problem := updateWorks(app, rec.Site, CatalogApp{Kind: pending.Kind, Health: pending.Health})
+	if finish, err = beginUpdateStep(); err != nil {
+		finish = func() {}
+		return false
+	}
+	switch {
+	case onHold(app): // it's checked again after that
+		return false
+	case siteVersion(u, rec.Site) != pending.Version:
+		return h.moveUpdate(app, pending, updateEvent{name: updateReplaced})
+	case problem == nil:
+		return h.moveUpdate(app, pending, updateEvent{name: updatePassed})
+	case anyPaused(): // this app may need one that's paused, like its database
+		return false
+	case lastHold() != holdBefore: // it, or one it needs, was paused or stopped meanwhile: the check says nothing
+		return true
+	}
+	return h.moveUpdate(app, pending, updateEvent{name: updateUnhealthy, why: problem.Error()})
 }
 
 // updateWorks is a var for tests.
@@ -120,18 +157,6 @@ func (h *Host) nextUpdateEvent(u *AppUser, rec Installed, pending pendingUpdate)
 	}
 	if siteVersion(u, rec.Site) != pending.Version {
 		return updateEvent{name: updateReplaced}, true
-	}
-	if pending.State == updateChecking {
-		problem := updateWorks(u.Name, rec.Site, CatalogApp{Kind: pending.Kind, Health: pending.Health})
-		switch {
-		case isUnwatched(u.Name): // stopped to be moved: the check says nothing about the update
-			return updateEvent{}, false
-		case siteVersion(u, rec.Site) != pending.Version:
-			return updateEvent{name: updateReplaced}, true
-		case problem != nil:
-			return updateEvent{name: updateUnhealthy, why: problem.Error()}, true
-		}
-		return updateEvent{name: updatePassed}, true
 	}
 	record, _ := publishing.Read(u.Name)
 	switch status := record.Of(rec.Site, pending.Version); status.State.Answer() {
