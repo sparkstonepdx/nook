@@ -182,7 +182,7 @@ func TestLinkCAAndUpdate(t *testing.T) {
 // A move is asked of this dashboard's own helper, whichever server the app is on, and it answers when the move has begun.
 func TestMoveAppAsksThisServer(t *testing.T) {
 	store, _ := OpenStore(t.TempDir())
-	store.SetPassword("adam", "correct horse battery", "")
+	addLogin(store, "adam", "correct horse battery", "")
 	var asked []*rpc.Request
 	s := &Server{Store: store, Socket: fakeHelper(t, func(req *rpc.Request) rpc.Response {
 		asked = append(asked, req)
@@ -195,7 +195,7 @@ func TestMoveAppAsksThisServer(t *testing.T) {
 		r := httptest.NewRequest("POST", path, strings.NewReader(body))
 		r.Header.Set("Cookie", session(s, "adam"))
 		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set("Sec-Fetch-Site", "same-origin")
+		r.Header.Set("Origin", "https://"+r.Host)
 		r.Header.Set("X-Nook-Server", "beta")
 		return do(s, r).Code
 	}
