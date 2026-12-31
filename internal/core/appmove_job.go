@@ -386,15 +386,20 @@ func (j AppMoveJob) stepEvent() (event appJobEvent, why string, problem error) {
 		switch {
 		case err != nil:
 			return "", "", err
-		case answer.ID == j.ID && answer.State == appArrived:
-			return runsThere, "", nil
 		case answer.State == appMoveUnknown:
 			return "", "", errors.New(answer.reason(j.ID))
+		case answer.ID != j.ID && answer.Problem == "": // it's busy with another move: this one never starts there
+			return stepDone, "", nil
 		}
-		if answer.ID == j.ID && answer.State == appHalting { // it ran there for a moment, and has to be stopped first
+		switch answer.State {
+		case appArrived:
+			return runsThere, "", nil
+		case appDiscarding, appAbandoned: // the only states that say it never runs there
+			return stepDone, "", nil
+		case appHalting: // it ran there for a moment, and has to be stopped first
 			return "", "", problemOf(answer)
 		}
-		return stepDone, "", nil // it says so, or it's busy with another move: this one never starts there
+		return "", "", errors.New(cmp.Or(answer.Problem, answer.Refused, j.ToName+" hasn't stopped it"))
 	case jobGoingBack:
 		answer, err := j.ask(j.From, AppMoveAsk{Step: string(backAsked), Other: j.ToName})
 		event, why, problem := j.eventOf(answer, err, appReturning, appStayed)
@@ -438,10 +443,10 @@ func (j AppMoveJob) eventOf(answer AppMoveAnswer, err error, working appMoveStat
 	if answer.State == appMoveUnknown {
 		return "", "", errors.New(answer.reason(j.ID))
 	}
+	if problem := problemOf(answer); problem != nil {
+		return "", "", problem
+	}
 	if answer.ID == j.ID {
-		if problem := problemOf(answer); problem != nil {
-			return "", "", problem
-		}
 		for _, state := range done {
 			if answer.State == state {
 				return stepDone, answer.Why, nil

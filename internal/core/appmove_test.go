@@ -515,6 +515,12 @@ func TestAppMoveAnswers(t *testing.T) {
 			stepToken: {State: appArrived}, string(finishAsked): {State: appStayed, Refused: "a person called it off"}}, jobMoved, "doesn't run on both"},
 		{"it runs there already", jobCallingOff, map[string]AppMoveAnswer{
 			string(abandonAsked): {State: appArrived, Refused: "blog runs here"}, stepToken: {State: appArrived}, string(finishAsked): {State: appGone}}, jobMoved, ""},
+		{"the new server couldn't stop it: it may still run there", jobCallingOff, map[string]AppMoveAnswer{
+			string(abandonAsked): {State: appStarting, Refused: "no space left on device"}, string(backAsked): {State: appStayed}}, jobCallingOff, "no space left"},
+		{"the new server couldn't write down that it's called off", jobCallingOff, map[string]AppMoveAnswer{
+			string(abandonAsked): {State: appReady, Problem: "no space left on device"}, string(backAsked): {State: appStayed}}, jobCallingOff, "no space left"},
+		{"the old server couldn't write down that it takes it back", jobGoingBack, map[string]AppMoveAnswer{
+			string(backAsked): {State: appMovedAway, Problem: "no space left on device"}}, jobGoingBack, "no space left"},
 		{"the new server is busy with another move of it", jobCallingOff, map[string]AppMoveAnswer{
 			string(abandonAsked): {ID: "another", State: appArrived, Refused: "blog runs here"}, string(backAsked): {State: appStayed}}, jobStayed, ""},
 		{"still stopping it there", jobCallingOff, map[string]AppMoveAnswer{
@@ -651,5 +657,20 @@ func TestDeletingAnAppStopsItsJobs(t *testing.T) {
 	}
 	if len(CronJobs("blog")) > 0 || s.calls("disable --now "+CronUnit("blog", "tidy")+".timer") != 1 {
 		t.Error("its job goes on every day")
+	}
+}
+
+// A server that can't save a step hasn't refused it: taken for a refusal, the app could start on both servers.
+func TestStepThatCannotBeSavedIsAskedAgain(t *testing.T) {
+	s := newOneAppServer(t)
+	for state, step := range map[appMoveState]appMoveEventName{appStarting: abandonAsked, appReady: abandonAsked, appStopped: releaseAsked, appMovedAway: backAsked} {
+		s.moving(state)
+		saveBefore := writeAppMove
+		writeAppMove = func(string, []byte) error { return errors.New("no space left on device") }
+		answer := New(io.Discard).AppMoveStep(AppMoveAsk{App: "blog", ID: "one", Step: string(step)})
+		writeAppMove = saveBefore
+		if answer.Refused != "" || !strings.Contains(answer.Problem, "no space left") || answer.State != state || answer.ID != "one" {
+			t.Errorf("%s, %s: %+v", state, step, answer)
+		}
 	}
 }

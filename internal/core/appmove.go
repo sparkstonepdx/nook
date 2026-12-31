@@ -242,16 +242,22 @@ func readAppMove(app string) appMoveRecord {
 	return record
 }
 
+var writeAppMove = writeToDisk // a var for tests
+
 func saveAppMove(record appMoveRecord) error {
 	os.MkdirAll(appMovesDir(), 0o700)
 	body, err := json.Marshal(record)
 	if err != nil {
 		return err
 	}
-	return writeToDisk(appMovePath(record.App), append(body, '\n'))
+	return writeAppMove(appMovePath(record.App), append(body, '\n'))
 }
 
 var appMoveMu sync.Mutex // one change of a record at a time; only the helper changes them
+
+// errAppMoveNotSaved: the record is as it was, because it couldn't be written (a full disk, say). It isn't this server's
+// answer to the step, so the step has to be asked again.
+var errAppMoveNotSaved = errors.New("couldn't save where the move is")
 
 // moveAppBy moves app's record by event. change, when given, adds to the new record.
 func moveAppBy(app string, event appMoveEvent, change func(*appMoveRecord)) (appMoveRecord, error) {
@@ -266,7 +272,7 @@ func moveAppBy(app string, event appMoveEvent, change func(*appMoveRecord)) (app
 		change(&after)
 	}
 	if err := saveAppMove(after); err != nil {
-		return before, err
+		return before, fmt.Errorf("%w: %v", errAppMoveNotSaved, err)
 	}
 	tellMoveNews()
 	return after, nil
@@ -347,6 +353,10 @@ func (h *Host) AppMoveStep(ask AppMoveAsk) AppMoveAnswer {
 		_, err = moveAppBy(ask.App, appMoveEvent{name: appMoveEventName(ask.Step), id: ask.ID}, func(record *appMoveRecord) { record.Other = cmp.Or(record.Other, ask.Other) })
 	default:
 		err = fmt.Errorf("a move has no step %q", ask.Step)
+	}
+	if errors.Is(err, errAppMoveNotSaved) {
+		record := readAppMove(ask.App)
+		return AppMoveAnswer{ID: record.ID, State: record.State, Problem: err.Error()}
 	}
 	if err != nil {
 		return refused(err)
