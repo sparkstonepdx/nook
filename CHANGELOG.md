@@ -1,5 +1,11 @@
 # nook
 
+## 1.74.0
+
+### Minor Changes
+
+- bc718b5: Store apps can say what to leave out of backups, and run a script first: `"backup"` in a catalog entry works as it does in `nook.json`.
+
 ## 1.73.0
 
 ### Minor Changes

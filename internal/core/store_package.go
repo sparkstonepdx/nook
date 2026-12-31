@@ -187,6 +187,9 @@ func buildSitePackage(a CatalogApp, bin *os.File, w io.Writer) error {
 	if a.Tokens != nil {
 		man["tokens"] = a.Tokens
 	}
+	if a.Backup != nil {
+		man["backup"] = a.Backup
+	}
 	if a.Listen != "" {
 		man["listen"] = a.Listen
 	}
