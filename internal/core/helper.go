@@ -387,7 +387,7 @@ func Dispatch(req *rpc.Request) rpc.Response {
 	case "links":
 		return data(GetLinks(), nil)
 	case "linkCode":
-		code, err := h.LinkCode(cmp.Or(p["kind"], LinkSame), p["role"])
+		code, err := h.LinkCode(cmp.Or(p["kind"], LinkSame), p["role"], req.By)
 		return data(LinkCodeMade{Code: code}, err)
 	case "linkJoin":
 		return command("nook-admin link join CODE", func(h *Host) error { _, err := h.LinkJoin(req.Secret, p["entity"]); return err })
@@ -409,7 +409,11 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		if err := json.Unmarshal([]byte(req.Set["body"]), &other); err != nil {
 			return data(nil, errors.New("bad request"))
 		}
-		me, err := h.LinkHello(req.Secret, other)
+		var admins map[string]string
+		if err := json.Unmarshal([]byte(req.Set["admins"]), &admins); err != nil {
+			return data(nil, errors.New("bad request"))
+		}
+		me, err := h.LinkHello(req.Secret, other, admins)
 		if err != nil {
 			return rpc.Response{Error: err.Error(), Status: 401}
 		}

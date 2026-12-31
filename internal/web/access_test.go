@@ -387,3 +387,78 @@ func TestLinkEndingClosesItsConnection(t *testing.T) {
 		t.Error("a server that isn't linked opened a live connection")
 	}
 }
+
+// sessionEnding is a cookie for name whose session runs out after left.
+func sessionEnding(s *Store, name string, left time.Duration) string {
+	payload := fmt.Sprintf("%s.%d.%d", name, s.Users()[name].Gen, time.Now().Add(left).UnixMilli())
+	return "sess=" + payload + "." + s.mac(payload)
+}
+
+func TestOpenPageEndsWhenItsSessionRunsOut(t *testing.T) {
+	s := loginServer(t).Store
+	ended := make(chan struct{})
+	if _, ok := s.hold(sessionEnding(s, "ada", 300*time.Millisecond), User.Admin, func() { close(ended) }); !ok {
+		t.Fatal("a session that hasn't run out was refused")
+	}
+	select {
+	case <-ended:
+	case <-time.After(10 * time.Second):
+		t.Fatal("still open after its session ran out")
+	}
+}
+
+func TestOpenPageOutlivesItsOldSessionAfterAPasswordChange(t *testing.T) {
+	s := loginServer(t).Store
+	old := dashboardSession{id: "old", user: "ada", expires: time.Now()}
+	renewed := dashboardSession{id: "renewed", user: "ada", expires: time.Now().Add(time.Hour)}
+	open := &opened{session: old, end: func() { t.Error("closed when the old session ran out, though the browser has a new one") }}
+	s.mu.Lock() // the old session runs out while the password is changing
+	s.open = map[*opened]bool{open: true}
+	s.endAtExpiry(open)
+	s.renewLocked(old, renewed)
+	s.mu.Unlock()
+	time.Sleep(100 * time.Millisecond)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.open[open] {
+		t.Error("no longer held")
+	}
+}
+
+func TestAdminsAreOnlyThoseNow(t *testing.T) {
+	s := loginServer(t).Store
+	users := s.Users()
+	admins := s.Admins()
+	for name, u := range users {
+		if _, listed := admins[name]; listed != u.Admin() {
+			t.Fatalf("%s: listed %v, admin %v", name, listed, u.Admin())
+		}
+	}
+	if _, err := s.Remove("ada"); err != nil {
+		t.Fatal(err)
+	}
+	if _, listed := s.Admins()["ada"]; listed {
+		t.Fatal("a removed admin is still listed")
+	}
+}
+
+func TestJoiningTellsTheHelperWhoIsAnAdmin(t *testing.T) {
+	s := loginServer(t)
+	admins := make(chan string, 1)
+	s.Socket = fakeHelper(t, func(req *rpc.Request) rpc.Response {
+		if req.Op == "linkHello" {
+			admins <- req.Set["admins"]
+		}
+		return rpc.Response{OK: true, Data: raw(map[string]string{})}
+	})
+	r := httptest.NewRequest("POST", "/api/v1/link/hello", strings.NewReader("{}"))
+	r.Header.Set("Authorization", "Bearer "+strings.Repeat("a", 43))
+	answer := httptest.NewRecorder()
+	s.ServeHTTP(answer, r)
+	if len(admins) == 0 {
+		t.Fatalf("the helper wasn't asked: %d %s", answer.Code, answer.Body)
+	}
+	if got, want := <-admins, string(raw(s.Store.Admins())); got != want || !strings.Contains(got, "ada") {
+		t.Fatalf("the helper was told %s, want %s", got, want)
+	}
+}

@@ -342,7 +342,7 @@ func main() {
 			} else if len(args) != 1 {
 				die(fmt.Errorf("usage: nook-admin link code [--manage operator|admin]"))
 			}
-			code, err := h.LinkCode(kind, role)
+			code, err := h.LinkCode(kind, role, core.MadeOnServer)
 			die(err)
 			fmt.Printf("On the other server, within 24 hours: Server page, Linked servers, Link, and paste\n\n  %s\n\nor run nook-admin link join CODE there. Keep it private: whoever has it can act on this server.\n", code)
 		case (len(args) == 2 || len(args) == 3) && args[0] == "join":

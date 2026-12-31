@@ -229,6 +229,25 @@ type linkCode struct {
 	Expires int64  `json:"expires"`
 	Kind    string `json:"kind"`
 	Role    string `json:"role,omitempty"`
+	// Who made it: a dashboard admin, or whoever runs nook-admin on the server.
+	By       string `json:"by,omitempty"`
+	OnServer bool   `json:"onServer,omitempty"`
+}
+
+// madeBy: whether the code's maker is still an admin, so nobody who lost access gets back in by linking a server of
+// their own. admins is each one's name and when their login was made: a code from before that is from an earlier
+// login of the same name.
+func (c linkCode) madeBy(admins map[string]string) bool {
+	if c.OnServer {
+		return true
+	}
+	created, isAdmin := admins[c.By]
+	if c.By == "" || !isAdmin {
+		return false
+	}
+	joined, err := time.Parse(time.RFC3339, created)
+	made := time.Unix(c.Expires, 0).Add(-linkTTL)
+	return err != nil || !made.Before(joined)
 }
 
 func codesPath() string { return filepath.Join(linkDir, "codes.json") }
@@ -248,10 +267,13 @@ func writeCodes(c []linkCode) error {
 	return config.WriteAtomic(codesPath(), b, 0o600)
 }
 
+// MadeOnServer is LinkCode's by for nook-admin: not a name a dashboard login can have.
+const MadeOnServer = "(on the server)"
+
 // LinkCode makes a one-time code another server takes to link with this one: kind LinkSame for another server
 // of yours, or LinkManaged (with a role) to let that server's owner manage this one. The managed server always
-// makes the code, so it always opts in.
-func (h *Host) LinkCode(kind, role string) (string, error) {
+// makes the code, so it always opts in. by is the dashboard admin who asked, or MadeOnServer.
+func (h *Host) LinkCode(kind, role, by string) (string, error) {
 	switch {
 	case kind == LinkSame:
 		role = ""
@@ -270,7 +292,7 @@ func (h *Host) LinkCode(kind, role string) (string, error) {
 	secret := base64.RawURLEncoding.EncodeToString(b)
 	linkMu.Lock()
 	defer linkMu.Unlock()
-	if err := writeCodes(append(readCodes(), linkCode{Hash: pairHash(secret), Expires: time.Now().Add(linkTTL).Unix(), Kind: kind, Role: role})); err != nil {
+	if err := writeCodes(append(readCodes(), linkCode{Hash: pairHash(secret), Expires: time.Now().Add(linkTTL).Unix(), Kind: kind, Role: role, By: by, OnServer: by == MadeOnServer})); err != nil {
 		return "", err
 	}
 	code := "nooklink_" + me.Name + "/" + secret
@@ -284,15 +306,20 @@ func (h *Host) LinkCode(kind, role string) (string, error) {
 	return code, nil
 }
 
-// takeCode spends secret's code and returns it.
-func takeCode(secret string) (linkCode, error) {
+// takeCode spends secret's code and returns it. One whose maker is no longer an admin is spent too, and refused.
+func takeCode(secret string, admins map[string]string) (linkCode, error) {
 	linkMu.Lock()
 	defer linkMu.Unlock()
 	codes := readCodes()
 	h := pairHash(secret)
 	for i, c := range codes {
 		if subtle.ConstantTimeCompare([]byte(c.Hash), []byte(h)) == 1 {
-			writeCodes(slices.Delete(codes, i, i+1))
+			if err := writeCodes(slices.Delete(codes, i, i+1)); err != nil {
+				return linkCode{}, err // it would work a second time
+			}
+			if !c.madeBy(admins) {
+				return linkCode{}, errors.New("the person who made that link code is no longer an admin there. Ask for a new one")
+			}
 			return c, nil
 		}
 	}
@@ -300,7 +327,7 @@ func takeCode(secret string) (linkCode, error) {
 }
 
 // LinkHello is the code maker's side of joining: it records the other server and says who it is.
-func (h *Host) LinkHello(secret string, other LinkSelf) (LinkSelf, error) {
+func (h *Host) LinkHello(secret string, other LinkSelf, admins map[string]string) (LinkSelf, error) {
 	if err := other.check(); err != nil {
 		return LinkSelf{}, err
 	}
@@ -311,7 +338,7 @@ func (h *Host) LinkHello(secret string, other LinkSelf) (LinkSelf, error) {
 	if other.ID == me.ID {
 		return LinkSelf{}, errors.New("that's this server's own code")
 	}
-	c, err := takeCode(secret)
+	c, err := takeCode(secret, admins)
 	if err != nil {
 		return LinkSelf{}, err
 	}

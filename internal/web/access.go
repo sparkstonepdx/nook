@@ -140,6 +140,17 @@ func stampAfter(previous string) string {
 // cookies stay dead when the name is used again.
 func firstGeneration() int { return int(time.Now().UnixMilli()) }
 
+// Admins is every admin now, and when their login was made. Empty when logins can't be read, so nothing is let in.
+func (s *Store) Admins() map[string]string {
+	admins := map[string]string{}
+	for name, u := range s.Users() {
+		if u.Admin() {
+			admins[name] = u.Created
+		}
+	}
+	return admins
+}
+
 func cleanLogin(u User) User {
 	if u.Role == "" {
 		u.Apps = nil
@@ -288,7 +299,7 @@ func (open *opened) allowed(users map[string]User) bool {
 }
 
 // hold keeps something open for as long as the cookie's login passes needs, and calls end when it stops: the login
-// is removed or loses access, its password changes, or this browser logs out. The check and the hold are one step,
+// is removed or loses access, its password changes, its session runs out, or this browser logs out. The check and the hold are one step,
 // so nothing can be removed in between. release is for when it closes by itself.
 func (s *Store) hold(cookie string, needs func(User) bool, end func()) (release func(), ok bool) {
 	session, signed := s.readSession(cookie)
@@ -306,11 +317,28 @@ func (s *Store) hold(cookie string, needs func(User) bool, end func()) (release 
 		s.open = map[*opened]bool{}
 	}
 	s.open[open] = true
+	s.endAtExpiry(open)
 	return func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		delete(s.open, open)
 	}, true
+}
+
+// endAtExpiry ends open when its session runs out. A password change moves that later, so it looks again then.
+func (s *Store) endAtExpiry(open *opened) {
+	time.AfterFunc(time.Until(open.session.expires), func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if !s.open[open] {
+			return
+		}
+		if time.Now().Before(open.session.expires) {
+			s.endAtExpiry(open)
+			return
+		}
+		s.endLocked(open)
+	})
 }
 
 // endLostLocked ends what's open for anyone who may no longer have it. It runs after every save.

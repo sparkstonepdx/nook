@@ -46,7 +46,7 @@ func linkTest(t *testing.T) LinkSelf {
 func TestLinkCodeHello(t *testing.T) {
 	me := linkTest(t)
 	h := New(io.Discard)
-	code, err := h.LinkCode(LinkSame, "")
+	code, err := h.LinkCode(LinkSame, "", MadeOnServer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,20 +59,20 @@ func TestLinkCodeHello(t *testing.T) {
 		t.Fatal("the code's secret is stored")
 	}
 	other := LinkSelf{ID: "beta-4d5e6f", Name: "admin.beta.example", URL: "https://admin.beta.example", Pub: me.Pub}
-	if _, err := h.LinkHello(m[2], LinkSelf{ID: me.ID, Name: "x.example", URL: "https://x.example", Pub: me.Pub}); err == nil {
+	if _, err := h.LinkHello(m[2], LinkSelf{ID: me.ID, Name: "x.example", URL: "https://x.example", Pub: me.Pub}, nil); err == nil {
 		t.Fatal("linked with itself")
 	}
-	if _, err := h.LinkHello(m[2], LinkSelf{ID: "beta", Name: "admin.beta.example", URL: "https://evil.example", Pub: me.Pub}); err == nil {
+	if _, err := h.LinkHello(m[2], LinkSelf{ID: "beta", Name: "admin.beta.example", URL: "https://evil.example", Pub: me.Pub}, nil); err == nil {
 		t.Fatal("a URL that isn't its address was taken")
 	}
-	got, err := h.LinkHello(m[2], other)
+	got, err := h.LinkHello(m[2], other, nil)
 	if err != nil || got.ID != me.ID || got.Kind != LinkSame {
 		t.Fatalf("%+v %v", got, err)
 	}
 	if l, ok := FindLink("beta-4d5e6f"); !ok || l.Kind != LinkSame || l.Name != "admin.beta.example" {
 		t.Fatalf("link %+v", l)
 	}
-	if _, err := h.LinkHello(m[2], other); err == nil {
+	if _, err := h.LinkHello(m[2], other, nil); err == nil {
 		t.Fatal("a code worked twice")
 	}
 	if st, _ := os.Stat(filepath.Join(linkDir, "key")); st.Mode().Perm() != 0o600 {
@@ -216,15 +216,15 @@ func TestManagedPolicy(t *testing.T) {
 func TestManagedLinking(t *testing.T) {
 	me := linkTest(t)
 	h := New(io.Discard)
-	if _, err := h.LinkCode(LinkManaged, "root"); err == nil {
+	if _, err := h.LinkCode(LinkManaged, "root", MadeOnServer); err == nil {
 		t.Fatal("a made-up role was taken")
 	}
-	code, err := h.LinkCode(LinkManaged, RoleOperator)
+	code, err := h.LinkCode(LinkManaged, RoleOperator, MadeOnServer)
 	if err != nil {
 		t.Fatal(err)
 	}
 	m := linkRE.FindStringSubmatch(code)
-	got, err := h.LinkHello(m[2], LinkSelf{ID: "agency-1", Name: "admin.agency.example", URL: "https://admin.agency.example", Pub: me.Pub})
+	got, err := h.LinkHello(m[2], LinkSelf{ID: "agency-1", Name: "admin.agency.example", URL: "https://admin.agency.example", Pub: me.Pub}, nil)
 	if err != nil || got.Kind != LinkManaged || got.Role != RoleOperator {
 		t.Fatalf("%+v %v", got, err)
 	}
@@ -297,5 +297,42 @@ func TestLinkSignNonce(t *testing.T) {
 	a.Headers["Nook-Nonce"] = "other"
 	if err := check(a); err == nil {
 		t.Fatal("a changed nonce was taken")
+	}
+}
+
+func TestLinkCodeNeedsItsMakerToStillBeAnAdmin(t *testing.T) {
+	now := time.Now().UTC()
+	earlier, later := now.Add(-time.Hour).Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339)
+	for _, test := range []struct {
+		name   string
+		by     string
+		admins map[string]string
+		works  bool
+	}{
+		{"still an admin", "ada", map[string]string{"ada": earlier}, true},
+		{"removed, or no longer an admin", "ada", map[string]string{"bob": earlier}, false},
+		{"a newer login with the same name", "ada", map[string]string{"ada": later}, false},
+		{"made before nook kept who made it", "", map[string]string{"ada": earlier}, false},
+		{"made on the server", MadeOnServer, nil, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			me := linkTest(t)
+			h := New(io.Discard)
+			code, err := h.LinkCode(LinkSame, "", test.by)
+			if err != nil {
+				t.Fatal(err)
+			}
+			secret := linkRE.FindStringSubmatch(code)[2]
+			other := LinkSelf{ID: "beta-4d5e6f", Name: "admin.beta.example", URL: "https://admin.beta.example", Pub: me.Pub}
+			_, err = h.LinkHello(secret, other, test.admins)
+			if _, linked := FindLink(other.ID); (err == nil) != test.works || linked != test.works {
+				t.Fatalf("linked %v, error %v", linked, err)
+			}
+			if !test.works {
+				if _, err := h.LinkHello(secret, other, map[string]string{test.by: earlier}); err == nil {
+					t.Fatal("a refused code worked later")
+				}
+			}
+		})
 	}
 }
