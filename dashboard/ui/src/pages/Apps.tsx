@@ -1,7 +1,7 @@
 import { A } from "@solidjs/router";
 import { For, Show, createEffect, createSignal, on, onMount } from "solid-js";
 import { api, onServer, server, setResult, type CmdResult } from "../api";
-import { appIssues, capitalized, mainSiteOf, siteIssue, siteState, sortedSites, watcherStopped, type App, type Overview } from "../apps";
+import { appIssues, capitalized, goingLive, mainSiteOf, siteIssue, siteState, sortedSites, watcherStopped, webServerUp, type App, type Overview } from "../apps";
 import { AppNameInput, Field, PageHead, Sheet, TokenBox } from "../components";
 import { loadDirectory } from "../directory";
 import { ago } from "../format";
@@ -40,7 +40,7 @@ export default function Apps() {
         {(data) => (
           <div class="home">
             <div class="home-main">
-              <NeedsYou apps={data().apps} webServerRunning={data().system.caddy === "active"} headroom={headroom.data()} services={services} after={after} />
+              <NeedsYou apps={data().apps} webServerRunning={webServerUp(data().system.caddy)} headroom={headroom.data()} services={services} after={after} />
               <section class="section">
                 <h2>Your apps</h2>
                 <Show when={data().apps.length} fallback={<p class="empty">No apps yet. Make one with New app, or pick one from the <A class="link" href="/store">Store</A>.</p>}>
@@ -68,9 +68,10 @@ export default function Apps() {
 // One app: the card opens its page here, the arrow opens its site.
 function AppCard(props: { app: App; waitingOn?: string; usedBy: number; arrivals: number }) {
   const site = () => mainSiteOf(props.app);
+  const broken = () => sortedSites(props.app.sites).find((candidate) => siteIssue(candidate) && !goingLive(candidate)) ?? props.app.sites.find(goingLive);
+  const onlyWaiting = () => !!broken() && goingLive(broken()!) && !watcherStopped(props.app);
   const problem = () => {
-    const broken = sortedSites(props.app.sites).find(siteIssue);
-    if (broken) return capitalized(siteState(broken).text);
+    if (broken()) return capitalized(siteState(broken()!).text);
     if (watcherStopped(props.app)) return "New versions won't go live";
     if (props.waitingOn) return `Needs ${serviceName(props.waitingOn)}`;
     return props.app.portsAsk.length ? "Wants to use ports" : "";
@@ -85,7 +86,7 @@ function AppCard(props: { app: App; waitingOn?: string; usedBy: number; arrivals
       <AppIcon app={props.app} />
       <span class="app-card-text">
         <A class="app-card-name" href={`/apps/${props.app.name}`}>{props.app.name}</A>
-        <small classList={{ "text-error": !!problem() }}>{problem() || detail()}</small>
+        <small classList={{ "text-error": !!problem() && !onlyWaiting() }}>{problem() || detail()}</small>
       </span>
       <Show when={site()}>
         {(open) => (

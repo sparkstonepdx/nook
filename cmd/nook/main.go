@@ -230,7 +230,7 @@ func site(args []string) int {
 			fmt.Printf("deployed %s (%s)\n", s, kind)
 			return 0
 		}
-		fmt.Printf("deployed %s (%s), but it is NOT live: this app isn't allowed that hostname, it's reserved, or another app has it. Ask the server admin.\n", s, kind)
+		fmt.Printf("deployed %s (%s), but it isn't live yet\n", s, kind)
 		return 2
 	case "rm":
 		if len(args) != 2 {

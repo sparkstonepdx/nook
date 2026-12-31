@@ -5,7 +5,7 @@ import { LinkedServers, current, links } from "../links";
 import { LinkRow, PageHead, SheetRow, StatusBadge } from "../components";
 import { Meters, type Headroom, type Series } from "../headroom";
 import { LimitsSheet } from "../appsheets";
-import type { Overview } from "../apps";
+import { webServerUp, type Overview } from "../apps";
 import { serverBackupText } from "../backups";
 import type { Domains } from "../domaingrants";
 import { DashboardAddressSheet, DefaultDomainSheet } from "../serveraddress";
@@ -38,7 +38,7 @@ export default function Server() {
 
   return (
     <>
-      <PageHead title="Server" detail={<Show when={webServer() !== "active"}><StatusBadge ok={false}>web server {webServer()}</StatusBadge></Show>} />
+      <PageHead title="Server" detail={<Show when={!webServerUp(webServer())}><StatusBadge ok={false}>web server {webServer()}</StatusBadge></Show>} />
       <div class="server-page">
         <div class="server-column">
           <section class="section server-room">

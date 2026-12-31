@@ -130,6 +130,7 @@ func apiMain(tok string) {
 	code, b = call("POST", "/api/v1/sites/"+site+q, body, mw.FormDataContentType())
 	var res struct {
 		Output  string `json:"output"`
+		Problem string `json:"problem"`
 		URL     string `json:"url"`
 		Health  string `json:"health"`
 		Healthy *bool  `json:"healthy"`
@@ -140,7 +141,10 @@ func apiMain(tok string) {
 		fmt.Println(res.Output)
 	case code == 409:
 		fmt.Println(res.Output)
-		fail("%s didn't go live: this app isn't allowed that hostname, it's reserved, or another app has it. Grant it on the dashboard's Domains page.", host)
+		if res.Problem == "" { // a nook from before it said why
+			fail("%s didn't go live. The app's deploy history on the dashboard says why.", host)
+		}
+		fail("%s didn't go live: %s", host, res.Problem)
 	default:
 		fail("deploy failed (%d): %s", code, errOf(b))
 	}
