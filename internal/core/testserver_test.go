@@ -47,7 +47,7 @@ func newTestServer(t *testing.T) *testServer {
 	binary := nookBinary(t)
 	configtest.Under(t)
 	server := &testServer{t: t, dir: t.TempDir()}
-	for _, folder := range []string{config.CaddyAppsDir, config.AppsDir, config.LogDir, config.WWWDir, config.StateDir, config.UnitsDir, filepath.Dir(config.AppBin), filepath.Dir(config.LockFile)} {
+	for _, folder := range []string{config.CaddyAppsDir, config.AppsDir, config.LogDir, config.WWWDir, config.StateDir, config.UnitsDir, config.PublishDir, filepath.Dir(config.AppBin), filepath.Dir(config.LockFile)} {
 		os.MkdirAll(folder, 0o755)
 	}
 	server.write(config.ConfigFile, "BASE_DOMAIN=example.com\nPORT_MIN=20000\nPORT_MAX=29999\n")

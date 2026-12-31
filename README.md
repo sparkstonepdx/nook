@@ -315,7 +315,7 @@ The dashboard's **Store** page installs ready-made apps from signed catalogs. Ea
 - **Experimental apps:** an entry with `"experimental": true` is new or little tested. The Store marks it **Experimental**, and the install form says so. It installs and updates like any other app.
 - **Apps that need a newer nook:** a catalog entry can name the oldest nook it works on (`"nook": "1.64.0"`). An older server still lists the app, says which version it needs, and won't install it or update to it until nook is updated. An entry a server can't read at all is left out; the rest of the catalog still loads.
 - **Updates:** each app has a policy: `off`, `notify`, `patch`, `minor` (default) or `all`. The nightly check applies allowed updates from the catalog the app came from, and notifies about the rest.
-- **Rollback:** after an update nook health-checks the app. If it doesn't come up, nook redeploys the previous version, notifies you, and skips that version from then on.
+- **Rollback:** an update isn't finished until the new version is live and nook has health-checked it, however long nook's earlier changes take. If it doesn't work, nook puts the previous version back, notifies you, and skips that version from then on. A restart of nook or the server doesn't lose an unfinished update. While one is unfinished, the app can't be updated again or moved. If you deploy other files to the site in the meantime, nook stops the update and leaves yours in place.
 - **Running a catalog:** see the nook-catalog README. Copy the repo, swap in your apps, and run its key script.
 
 ```

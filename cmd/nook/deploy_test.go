@@ -53,10 +53,12 @@ func TestDeployExitCodes(t *testing.T) {
 		if state.Answer() == publishing.AnswerWaiting {
 			deployWait = 200 * time.Millisecond
 		}
-		go publishAs(t, site, state)
+		published := make(chan struct{})
+		go func() { publishAs(t, site, state); close(published) }()
 		if code := deploySite(t); code != want {
 			t.Errorf("%s: exit %d, want %d", state, code, want)
 		}
+		<-published
 	}
 }
 

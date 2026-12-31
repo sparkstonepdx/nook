@@ -64,6 +64,9 @@ var restoreAddUser = func(app string, uid, gid int) (int, int, error) {
 // restoreFinish starts it all: units, the sites/ watchers, the firewall, Caddy and the dashboard.
 var restoreFinish = func(h *Host, apps []string) error {
 	systemctl("daemon-reload")
+	if err := restartUpdatesAfterRestore(); err != nil {
+		h.say("the Store's unfinished updates: %v", err)
+	}
 	for _, a := range apps {
 		watchAgain(a)
 	}
@@ -178,6 +181,11 @@ func (h *Host) RestoreServer(r ServerRestore) error {
 	for _, u := range units {
 		paths = append(paths, strings.TrimPrefix(u, stage))
 	}
+	unlockStore, err := lockInstalled() // the helper leaves updates alone until their apps are marked as unwatched
+	if err != nil {
+		return err
+	}
+	defer unlockStore()
 	for _, p := range slices.Compact(paths) {
 		src := filepath.Join(stage, p)
 		fi, err := os.Lstat(src)
@@ -207,6 +215,15 @@ func (h *Host) RestoreServer(r ServerRestore) error {
 		config.WriteAtomic(restoreRoot+"/etc/nook/server-id", []byte(from+"\n"), 0o644)
 		h.say("this server takes over %s's id, so its backups carry on the same history", from)
 	}
+
+	if restoreRoot == "" {
+		for app, rec := range readInstalled() {
+			if rec.Update != nil {
+				stopWatching(app)
+			}
+		}
+	}
+	unlockStore()
 
 	// the apps: their users first (files come back with their old uid), then each folder
 	var users map[string]map[string]int
