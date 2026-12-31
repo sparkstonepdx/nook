@@ -484,6 +484,8 @@ func (h *Host) canArrive(app, repo string) error {
 	switch {
 	case !c.Configured():
 		return errors.New("this server has no backups set up: an app moves through them (the same repository as the other server's)")
+	case h.S.BaseDomain == config.PlaceholderDomain:
+		return errors.New("this server has no default domain yet, and an app's usual addresses are under it. Set one on the Domains page first")
 	case repo != c.Repo:
 		return fmt.Errorf("the servers back up to different places (%s there, %s here): an app moves through a repository both use", repo, c.Repo)
 	}
@@ -770,7 +772,7 @@ func (h *Host) deleteWhatIsLeft(app string) error {
 }
 
 // startArrived starts an app that was restored here and checks each site that worked before the move. refused says
-// which addresses it may not use here, which a person has to allow: the app is fine without.
+// which addresses it may not use here, which a person has to allow: the rest of the app works.
 func (h *Host) startArrived(record appMoveRecord) (refused string, err error) {
 	if err := h.Sync(record.App); err != nil {
 		return "", err
@@ -797,6 +799,9 @@ func (h *Host) startArrived(record appMoveRecord) (refused string, err error) {
 			return "", err
 		}
 	}
+	if len(notAllowed) > 0 && len(notAllowed) == len(record.Sites) {
+		return "", errors.New("none of its sites can be here: " + strings.Join(notAllowed, ". "))
+	}
 	return strings.Join(notAllowed, ". "), nil
 }
 
@@ -813,6 +818,7 @@ type AppBundle struct {
 	Files    map[string]string `json:"files"` // absolute path: base64 contents (all root-owned, 0600 or 0644)
 	Modes    map[string]uint32 `json:"modes"`
 	Grants   []grants.Grant    `json:"grants"`
+	Domain   string            `json:"domain"` // the old server's default domain
 	Sites    []string          `json:"sites"` // the ones that worked on the old server
 	Store    *Installed        `json:"store,omitempty"`
 	GitHub   string            `json:"github,omitempty"` // the repo that deploys it
@@ -841,7 +847,7 @@ func appBundle(record appMoveRecord) (AppBundle, error) {
 		bundle.Modes[path] = uint32(info.Mode().Perm())
 	}
 	granted, _ := grants.Load(config.GrantsFile)
-	bundle.Grants = granted.For(app)
+	bundle.Grants, bundle.Domain = granted.For(app), config.Load().BaseDomain
 	if installed, ok := readInstalled()[app]; ok {
 		bundle.Store = &installed
 	}
@@ -863,6 +869,15 @@ func (b AppBundle) check() error {
 		return errors.New("the bundle doesn't say which snapshot has the app's folder")
 	}
 	return nil
+}
+
+// defaultDomainHere is the grant an app needs for its usual addresses, which are under this server's default domain now.
+// Only an app that could use the old server's default domain gets it.
+func (b AppBundle) defaultDomainHere(domain string) []grants.Grant {
+	if !grants.List(b.Grants).Has(grants.Grant{App: b.App, Kind: "sub", Name: b.Domain}) {
+		return nil
+	}
+	return []grants.Grant{{App: b.App, Kind: "sub", Name: domain}}
 }
 
 var snapshotRE = regexp.MustCompile(`^[0-9a-f]{8,64}$`)
@@ -939,7 +954,7 @@ func (h *Host) restoreArriving(bundle AppBundle) error {
 		}
 	}
 	granted, _ := grants.Load(config.GrantsFile)
-	for _, grant := range bundle.Grants {
+	for _, grant := range append(bundle.Grants, bundle.defaultDomainHere(h.S.BaseDomain)...) {
 		if !granted.Has(grant) {
 			granted = append(granted, grant)
 		}

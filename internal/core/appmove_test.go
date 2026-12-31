@@ -415,9 +415,11 @@ func TestWholeServerWaitsForItsMoves(t *testing.T) {
 // on, and the old copy stays.
 func TestOldCopyIsKeptWhenAnAddressIsRefused(t *testing.T) {
 	s := newOneAppServer(t)
-	os.WriteFile(config.GrantsFile, nil, 0o644) // "web" may not use web.example.com here
+	s.deploy("blog", "api", "run", programBody)
+	s.mustSync("blog")
+	os.WriteFile(config.GrantsFile, []byte("blog host api.example.com\n"), 0o644) // "web" may not use web.example.com here
 	os.Remove(filepath.Join(config.StateDir, "blog--web.id"))
-	saveAppMove(appMoveRecord{ID: "one", App: "blog", State: appStarting, Sites: []string{"web"}})
+	saveAppMove(appMoveRecord{ID: "one", App: "blog", State: appStarting, Sites: []string{"api", "web"}})
 	works := updateWorks
 	updateWorks = func(string, string, CatalogApp) error { return nil }
 	t.Cleanup(func() { updateWorks = works })
@@ -437,6 +439,44 @@ func TestOldCopyIsKeptWhenAnAddressIsRefused(t *testing.T) {
 	}
 	if slices.Contains(asked(), string(finishAsked)) {
 		t.Error("deleted the old copy")
+	}
+}
+
+// Such a move ended as "moved" with the app running nowhere.
+func TestAppGoesBackWhenNoneOfItsAddressesAreAllowed(t *testing.T) {
+	newOneAppServer(t)
+	os.WriteFile(config.GrantsFile, nil, 0o644)
+	os.Remove(filepath.Join(config.StateDir, "blog--web.id"))
+	refused, err := New(io.Discard).startArrived(appMoveRecord{ID: "one", App: "blog", State: appStarting, Sites: []string{"web"}})
+	if err == nil || !strings.Contains(err.Error(), "isn't allowed to use web.example.com") {
+		t.Errorf("refused %q, err %v", refused, err)
+	}
+}
+
+// Its addresses are under the default domain, which is another one on the new server. It couldn't use that one, so it
+// stayed off there.
+func TestAppMayUseTheNewServersDefaultDomain(t *testing.T) {
+	sub := func(domain string) grants.Grant { return grants.Grant{App: "blog", Kind: "sub", Name: domain} }
+	newOneAppServer(t)
+	bundle, err := appBundle(appMoveRecord{App: "blog", Snapshot: "4f2a9c1e"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := bundle.defaultDomainHere("new.example"); !slices.Equal(got, []grants.Grant{sub("new.example")}) {
+		t.Errorf("an app under the old server's default domain: %v", got)
+	}
+	bundle.Grants = []grants.Grant{sub("its-own.example")}
+	if got := bundle.defaultDomainHere("new.example"); len(got) != 0 {
+		t.Errorf("an app that couldn't use the old server's: %v", got)
+	}
+}
+
+func TestAppCannotArriveWithoutADefaultDomain(t *testing.T) {
+	s := newOneAppServer(t)
+	s.testServer.write(config.ConfigFile, "PORT_MIN=20000\nPORT_MAX=29999\n")
+	answer := New(io.Discard).AppMoveStep(AppMoveAsk{App: "shop", Step: stepCanArrive, Repo: LoadBackupConfig().Repo})
+	if !strings.Contains(answer.Refused, "no default domain") {
+		t.Errorf("%+v", answer)
 	}
 }
 
