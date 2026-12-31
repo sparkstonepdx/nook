@@ -251,6 +251,9 @@ func (h *Host) takeFinalBackup(refuse func(moveState) error) error {
 		if err := anyMoveGoing(); err != nil {
 			return err
 		}
+		if refuse == nil {
+			return nil
+		}
 		return refuse(before)
 	}
 	stopApps := moveWork{beforeSaving: refuseOrWait, afterSaving: func(moveState) error { h.stopAllApps(); return nil }}

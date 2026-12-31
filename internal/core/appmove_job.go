@@ -391,6 +391,9 @@ func (j AppMoveJob) stepEvent() (event appJobEvent, why string, problem error) {
 		case answer.State == appMoveUnknown:
 			return "", "", errors.New(answer.reason(j.ID))
 		}
+		if answer.ID == j.ID && answer.State == appHalting { // it ran there for a moment, and has to be stopped first
+			return "", "", problemOf(answer)
+		}
 		return stepDone, "", nil // it says so, or it's busy with another move: this one never starts there
 	case jobGoingBack:
 		answer, err := j.ask(j.From, AppMoveAsk{Step: string(backAsked), Other: j.ToName})
@@ -436,8 +439,8 @@ func (j AppMoveJob) eventOf(answer AppMoveAnswer, err error, working appMoveStat
 		return "", "", errors.New(answer.reason(j.ID))
 	}
 	if answer.ID == j.ID {
-		if answer.Problem != "" {
-			return "", "", errors.New(answer.Problem)
+		if problem := problemOf(answer); problem != nil {
+			return "", "", problem
 		}
 		for _, state := range done {
 			if answer.State == state {
@@ -449,6 +452,13 @@ func (j AppMoveJob) eventOf(answer AppMoveAnswer, err error, working appMoveStat
 		}
 	}
 	return stepRefused, answer.reason(j.ID), nil
+}
+
+func problemOf(answer AppMoveAnswer) error {
+	if answer.Problem == "" {
+		return nil
+	}
+	return errors.New(answer.Problem)
 }
 
 func (a AppMoveAnswer) reason(id string) string {

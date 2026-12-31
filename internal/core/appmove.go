@@ -55,7 +55,8 @@ const (
 	appReady      appMoveState = "ready"      // all here, and not started
 	appStarting   appMoveState = "starting"   // the old server gave it up: starting it and checking that it works
 	appArrived    appMoveState = "arrived"    // over: it runs here
-	appDiscarding appMoveState = "discarding" // called off, so it never runs here: deleting this copy
+	appHalting    appMoveState = "halting"    // called off after it started: stopping it
+	appDiscarding appMoveState = "discarding" // called off, and it never runs here again: deleting this copy
 	appAbandoned  appMoveState = "abandoned"  // over: this copy is deleted
 
 	appMoveUnknown appMoveState = "unknown" // the record can't be read
@@ -79,6 +80,7 @@ const (
 	appWorks        appMoveEventName = "works"
 	appDoesNotWork  appMoveEventName = "doesn't work"
 	abandonAsked    appMoveEventName = "abandon"
+	appHalted       appMoveEventName = "stopped"
 	appDiscarded    appMoveEventName = "discarded"
 	startByHand     appMoveEventName = "start here, by hand"
 	startByHandSure appMoveEventName = "start here, by hand, and it doesn't run on the other server"
@@ -104,8 +106,9 @@ var appMoveTable = map[appMoveState]map[appMoveEventName]appMoveState{
 		removeByHand: appDiscarding},
 	appReady: {arriveAsked: appReady, appStartAsked: appStarting, startByHandSure: appStarting, abandonAsked: appDiscarding,
 		removeByHand: appDiscarding},
-	appStarting: {arriveAsked: appStarting, appStartAsked: appStarting, appWorks: appArrived, appDoesNotWork: appDiscarding,
-		abandonAsked: appDiscarding},
+	appStarting: {arriveAsked: appStarting, appStartAsked: appStarting, appWorks: appArrived, appDoesNotWork: appHalting,
+		abandonAsked: appHalting},
+	appHalting:    {abandonAsked: appHalting, removeByHand: appHalting, appHalted: appDiscarding},
 	appArrived:    {arriveAsked: appArrived, appStartAsked: appArrived},
 	appDiscarding: {abandonAsked: appDiscarding, removeByHand: appDiscarding, appDiscarded: appAbandoned},
 	appAbandoned:  {abandonAsked: appAbandoned},
@@ -125,7 +128,7 @@ func (s appMoveState) holds() bool { return s.active() && s != appReturning && s
 // settlesSoon says that this server is working on it, so the state is about to change by itself. A copy that's being
 // discarded isn't worth waiting for: it's certain by then that it never runs.
 func (s appMoveState) settlesSoon() bool {
-	return slices.Contains([]appMoveState{appStopping, appRemoving, appReturning, appRestoring, appStarting}, s)
+	return slices.Contains([]appMoveState{appStopping, appRemoving, appReturning, appRestoring, appStarting, appHalting}, s)
 }
 
 // appMoveRecord is one server's side of an app's move. The last one stays after the move is over, so a late step of
@@ -191,7 +194,7 @@ func (r appMoveRecord) whyHeld() string {
 		return fmt.Sprintf("%s moved to %s, and this copy of it is stopped", r.App, r.Other)
 	case appReturning:
 		return fmt.Sprintf("%s's move was called off, and it's starting here again", r.App)
-	case appDiscarding:
+	case appHalting, appDiscarding:
 		return fmt.Sprintf("%s's move here was called off, and nook is deleting this copy", r.App)
 	}
 	return fmt.Sprintf("%s is moving here from %s", r.App, r.Other)
@@ -200,7 +203,7 @@ func (r appMoveRecord) whyHeld() string {
 // whyNot says why a step of the move that r is about can't be done.
 func (r appMoveRecord) whyNot() string {
 	switch r.State {
-	case appStayed, appAbandoned, appDiscarding, appReturning:
+	case appStayed, appAbandoned, appHalting, appDiscarding, appReturning:
 		return cmp.Or(r.Why, "this move was called off")
 	case appArrived:
 		return r.App + " runs here"
@@ -615,7 +618,7 @@ func workOnAppMove(app string) {
 	switch readAppMove(app).State {
 	case appReturning:
 		appReturnTurns.changed(app)
-	case appStopping, appRemoving, appRestoring, appStarting, appDiscarding:
+	case appStopping, appRemoving, appRestoring, appStarting, appHalting, appDiscarding:
 		appMoveTurns.changed(app)
 	}
 }
@@ -688,9 +691,15 @@ func (h *Host) appMoveWork(record appMoveRecord) (event appMoveEvent, worked boo
 			return appMoveEvent{name: appDoesNotWork, why: fmt.Sprintf("%s didn't work on the new server: %v", app, err)}, true, nil
 		}
 		return appMoveEvent{name: appWorks, why: refused}, true, nil
+	case appHalting:
+		return appMoveEvent{name: appHalted}, true, h.stopAndHold(app)
 	case appDiscarding:
 		arrivingBundles.Delete(record.ID)
-		return appMoveEvent{name: appDiscarded}, true, h.deleteWhatIsLeft(app)
+		units := appUnits(app)
+		if err := h.deleteWhatIsLeft(app); err != nil {
+			return event, false, err
+		}
+		return appMoveEvent{name: appDiscarded}, true, dropHold(app, units)
 	}
 	return event, false, nil
 }
@@ -755,6 +764,16 @@ func (h *Host) deleteWhatIsLeft(app string) error {
 func (h *Host) startArrived(record appMoveRecord) (refused string, err error) {
 	if err := h.Sync(record.App); err != nil {
 		return "", err
+	}
+	// a sync that was killed part way can have left a unit in place that nothing enabled or started, and the next one
+	// sees nothing to change
+	for _, site := range RunningSites(record.App) {
+		systemctl("enable", UnitName(record.App, site))
+		systemctl("start", UnitName(record.App, site))
+	}
+	for _, job := range CronJobs(record.App) {
+		systemctl("enable", CronUnit(record.App, job)+".timer")
+		systemctl("start", CronUnit(record.App, job)+".timer")
 	}
 	published, _ := publishing.Read(record.App)
 	var notAllowed []string

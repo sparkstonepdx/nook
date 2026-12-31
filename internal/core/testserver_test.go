@@ -44,9 +44,14 @@ func nookBinary(t *testing.T) []byte {
 }
 
 func newTestServer(t *testing.T) *testServer {
+	return newTestServerAt(t, t.TempDir(), t.TempDir())
+}
+
+// newTestServerAt is a testServer in folders of the test's choice, which can have an earlier run's files in them.
+func newTestServerAt(t *testing.T, root, dir string) *testServer {
 	binary := nookBinary(t)
-	configtest.Under(t)
-	server := &testServer{t: t, dir: t.TempDir()}
+	configtest.At(t, root)
+	server := &testServer{t: t, dir: dir}
 	for _, folder := range []string{config.CaddyAppsDir, config.AppsDir, config.LogDir, config.WWWDir, config.StateDir, config.UnitsDir, config.PublishDir, filepath.Dir(config.AppBin), filepath.Dir(config.LockFile)} {
 		os.MkdirAll(folder, 0o755)
 	}

@@ -284,6 +284,9 @@ func (h *Host) deleteLocked(app string) error {
 	for _, s := range RunningSites(app) {
 		h.stopUnit(app, s)
 	}
+	for _, job := range CronJobs(app) {
+		h.stopCron(app, job)
+	}
 	os.Remove(filepath.Join(config.UnitsDir, "nook-"+app+".slice"))
 	systemctl("daemon-reload")
 	Run("pkill", "-KILL", "-u", "nook-"+app)
