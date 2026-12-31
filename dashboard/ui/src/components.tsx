@@ -316,6 +316,23 @@ export function Field(props: { label: string; children: JSX.Element; hint?: stri
   );
 }
 
+// App names are lowercase, and phone keyboards start a field with a capital.
+export function AppNameInput(props: JSX.InputHTMLAttributes<HTMLInputElement>) {
+  const lowercase = (input: HTMLInputElement) => {
+    const lowered = input.value.toLowerCase();
+    if (lowered === input.value) return;
+    const cursor = input.selectionStart;
+    input.value = lowered;
+    input.setSelectionRange(cursor, cursor);
+  };
+  return (
+    <input required pattern="[a-z][a-z0-9\-]{1,23}" autocapitalize="none" autocomplete="off" {...props}
+      // rewriting a word the keyboard is still composing can type it twice, so that waits until the field is left
+      onInput={(event) => { if (!event.isComposing) lowercase(event.currentTarget); }}
+      onChange={(event) => lowercase(event.currentTarget)} />
+  );
+}
+
 export function ErrorAlert(props: { error?: string }) {
   return <Show when={props.error}><div class="note note-bad" role="alert">{props.error}</div></Show>;
 }
