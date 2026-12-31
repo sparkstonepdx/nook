@@ -1,5 +1,11 @@
 # nook
 
+## 1.78.0
+
+### Minor Changes
+
+- 7459376: Web pages on another site can call an app that needs a token: the browser's CORS preflight now reaches the app instead of getting a 401.
+
 ## 1.77.1
 
 ### Patch Changes
