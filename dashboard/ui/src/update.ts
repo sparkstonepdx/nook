@@ -16,12 +16,17 @@ let last = 0;
 async function check(now = false) {
   if (ready() || !mine() || (!now && Date.now() - last < 60_000)) return;
   last = Date.now();
+  if (await newerBuildReady()) setReady(true);
+}
+
+/** Whether the server has another build than the one this page is running. */
+export async function newerBuildReady() {
   try {
     const res = await fetch(`/version.json?t=${Date.now()}`, { cache: "no-store" });
-    if (!res.ok) return;
+    if (!res.ok) return false;
     const { build } = (await res.json()) as { build?: string };
-    if (build && build !== mine()) setReady(true);
-  } catch { /* offline: try again later */ }
+    return !!build && build !== mine();
+  } catch { return false; } // offline: try again later
 }
 
 export function watchForUpdates() {

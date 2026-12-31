@@ -35,7 +35,7 @@ type topic struct {
 
 var topics = map[string]topic{
 	"overview":  {op: "overview", every: 3 * time.Second},
-	"headroom":  {op: "headroom", params: []string{"range"}, every: 30 * time.Second},
+	"headroom":  {op: "headroom", params: []string{"range", "charts"}, every: 30 * time.Second},
 	"backup":    {op: "backupStatus", every: time.Second},
 	"storeJobs": {op: "storeJobs", every: time.Second},
 	"setup":     {op: "serverSetupStatus", every: time.Second},
