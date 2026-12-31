@@ -58,7 +58,12 @@ type tab struct {
 
 func openTab(t *testing.T, srv *httptest.Server, s *Server, user string) *tab {
 	t.Helper()
-	h := http.Header{"Cookie": {session(s, user)}, "Origin": {srv.URL}}
+	return openTabWith(t, srv, session(s, user))
+}
+
+func openTabWith(t *testing.T, srv *httptest.Server, cookie string) *tab {
+	t.Helper()
+	h := http.Header{"Cookie": {cookie}, "Origin": {srv.URL}}
 	c, err := ws.Dial(strings.Replace(srv.URL, "http", "http", 1)+"/api/ws", h, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -119,12 +124,12 @@ func TestLive(t *testing.T) {
 			return rpc.Response{OK: true, Data: raw(map[string]any{"apps": []string{"kinlog"}})}
 		}
 		return rpc.Response{Error: "unexpected " + req.Op, Status: 500}
-	}, nil)
+	}, holdForever)
 
 	// alpha: the dashboard in the browser
 	var n atomic.Int32
 	alphaStore, _ := OpenStore(t.TempDir())
-	alphaStore.SetPassword("adam", "correct horse battery", "")
+	addLogin(alphaStore, "adam", "correct horse battery", "")
 	alpha := &Server{Store: alphaStore}
 	alphaHTTP := httptest.NewServer(alpha)
 	defer alphaHTTP.Close()

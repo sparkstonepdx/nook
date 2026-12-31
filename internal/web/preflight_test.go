@@ -1,0 +1,44 @@
+package web
+
+import (
+	"net/http/httptest"
+	"testing"
+
+	"github.com/sparkstonepdx/nook/internal/rpc"
+)
+
+// A browser asks before it sends a token to another site, and can't put the token on the question.
+func TestTokenCheckPreflight(t *testing.T) {
+	s := loginServer(t)
+	s.Socket = fakeHelper(t, func(req *rpc.Request) rpc.Response {
+		return rpc.Response{Error: "unknown deploy token", Status: 401}
+	})
+	ask := func(method string, headers map[string]string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "/api/v1/token-check?issuer=push/push", nil)
+		r.Header.Set("X-Forwarded-Method", method)
+		for name, value := range headers {
+			r.Header.Set(name, value)
+		}
+		return do(s, r)
+	}
+	preflight := map[string]string{"Origin": "https://example.com", "Access-Control-Request-Method": "POST"}
+
+	answer := ask("OPTIONS", preflight)
+	if answer.Code != 204 {
+		t.Fatalf("a preflight: %d %s", answer.Code, answer.Body)
+	}
+	for _, name := range []string{"X-Nook-App", "X-Nook-Token-For", "X-Nook-Token-Scopes"} {
+		if value, sent := answer.Header()[name]; !sent || value[0] != "" {
+			t.Errorf("%s should arrive empty: %v", name, value)
+		}
+	}
+	if answer := ask("POST", preflight); answer.Code != 401 {
+		t.Errorf("a POST with a preflight's headers: %d", answer.Code)
+	}
+	if answer := ask("OPTIONS", nil); answer.Code != 401 {
+		t.Errorf("an OPTIONS no browser asked: %d", answer.Code)
+	}
+	if answer := ask("OPTIONS", map[string]string{"Origin": "https://example.com"}); answer.Code != 401 {
+		t.Errorf("an OPTIONS that isn't a preflight: %d", answer.Code)
+	}
+}

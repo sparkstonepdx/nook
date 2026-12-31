@@ -24,11 +24,11 @@ func blockWrites(t *testing.T, s *Store, file string) (unblock func()) {
 
 func TestFailedLoginWritesAreErrors(t *testing.T) {
 	s, _ := OpenStore(t.TempDir())
-	if _, err := s.SetPassword("ada", testPassword, ""); err != nil {
+	if _, err := addLogin(s, "ada", testPassword, ""); err != nil {
 		t.Fatal(err)
 	}
 	unblock := blockWrites(t, s, "users.json")
-	if _, err := s.SetPassword("ada", "another long password", ""); err == nil {
+	if _, err := changePassword(s, "ada", "another long password"); err == nil {
 		t.Error("a password that wasn't saved was reported as changed")
 	}
 	if _, err := s.SetAccess("ada", Member, nil); err == nil {
@@ -38,7 +38,7 @@ func TestFailedLoginWritesAreErrors(t *testing.T) {
 		t.Error("a removal that wasn't saved was reported as done")
 	}
 	unblock()
-	if !s.CheckPassword("ada", testPassword) || !s.Users()["ada"].Admin() {
+	if !passwordWorks(s, "ada", testPassword) || !s.Users()["ada"].Admin() {
 		t.Error("the login changed although every write failed")
 	}
 	if export, _ := s.Export(); len(export.Removed) != 0 {
@@ -48,6 +48,7 @@ func TestFailedLoginWritesAreErrors(t *testing.T) {
 
 func TestInviteSurvivesAFailedSignup(t *testing.T) {
 	s, _ := OpenStore(t.TempDir())
+	addLogin(s, "ada", testPassword, "")
 	invite := s.MakeRoleInvite("ada", Member, []string{"notes"})
 
 	unblock := blockWrites(t, s, "users.json")
@@ -80,7 +81,7 @@ func TestInviteSurvivesAFailedSignup(t *testing.T) {
 func TestConcurrentRedemptionIsSingleUse(t *testing.T) {
 	const attempts = 8
 	s, _ := OpenStore(t.TempDir())
-	invite := s.MakeInvite("ada")
+	invite := s.MakeInvite("")
 	results := make([]error, attempts)
 	var wait sync.WaitGroup
 	for i := range attempts {
@@ -105,15 +106,15 @@ func TestConcurrentRedemptionIsSingleUse(t *testing.T) {
 func TestRevocationSurvivesRestart(t *testing.T) {
 	dir := t.TempDir()
 	s, _ := OpenStore(dir)
-	ada, _ := s.SetPassword("ada", testPassword, "")
-	mo, _ := s.SetPassword("mo", testPassword, "ada")
+	ada, _ := addLogin(s, "ada", testPassword, "")
+	mo, _ := addLogin(s, "mo", testPassword, "ada")
 	adaSession := sessionValue(s, "ada", ada.Gen)
 	moSession := sessionValue(s, "mo", mo.Gen)
 	invite := s.MakeInvite("ada")
 	if _, err := s.RedeemInvite(invite, "sam", testPassword); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SetPassword("ada", "another long password", ""); err != nil {
+	if _, err := changePassword(s, "ada", "another long password"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Remove("mo"); err != nil {
@@ -124,10 +125,10 @@ func TestRevocationSurvivesRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if restarted.SessionUser(adaSession) != "" {
+	if sessionWorks(restarted, adaSession) {
 		t.Error("a session from before a password change works after restart")
 	}
-	if restarted.SessionUser(moSession) != "" {
+	if sessionWorks(restarted, moSession) {
 		t.Error("a removed user's session works after restart")
 	}
 	if restarted.InviteValid(invite) {
