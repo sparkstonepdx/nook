@@ -386,6 +386,7 @@ func (s *Server) routes() []route {
 	add("POST", "/api/apps/:app/disk", false, helper("appDisk", p("app"), false))
 	add("POST", "/api/backup/setup", false, helper("backupSetup", p("repo", "key", "time", "keep"), false))
 	add("POST", "/api/backup/run", false, helper("backupRun", nil, false))
+	add("POST", "/api/move/resume", false, helper("moveResume", p("otherServerIsOff"), true))
 	add("GET", "/api/backup/snapshots", false, helper("backupSnapshots", p("app", "from"), false))
 	add("POST", "/api/apps/:app/restore", false, helper("backupRestore", p("app", "snapshot"), true))
 	add("POST", "/api/apps/:app/backup-skip", false, helper("backupSkip", p("app", "skip"), true))

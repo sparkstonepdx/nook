@@ -45,6 +45,8 @@ func ServeHelper() error {
 	os.MkdirAll(dir, 0o750)
 	os.Chown(dir, 0, webGID)
 	os.Chmod(dir, 0o750)
+	(&Host{S: config.Load(), Out: log.Writer()}).recoverMove() // before anyone can ask for a new move
+	go recoverFrozen()
 	os.Remove(config.HelperSocket)
 	ln, err := net.Listen("unix", config.HelperSocket)
 	if err != nil {
@@ -91,9 +93,12 @@ func peerUID(c *net.UnixConn) (int, error) {
 	return int(cred.Uid), nil
 }
 
+// helperTimeLimit is how long most ops have to answer (a var for tests).
+var helperTimeLimit = 10 * time.Minute
+
 func handleHelper(c *net.UnixConn, webUID int) {
 	defer c.Close()
-	c.SetDeadline(time.Now().Add(10 * time.Minute))
+	c.SetDeadline(time.Now().Add(helperTimeLimit))
 	uid, err := peerUID(c)
 	if err != nil || (uid != 0 && uid != webUID) {
 		json.NewEncoder(c).Encode(rpc.Response{Error: "not allowed", Status: 403})
@@ -121,6 +126,9 @@ func handleHelper(c *net.UnixConn, webUID int) {
 	if req.Op == "deploy" {
 		json.NewEncoder(c).Encode(DispatchDeploy(req, file))
 		return
+	}
+	if rpc.NoTimeLimit[req.Op] {
+		c.SetDeadline(time.Time{})
 	}
 	if rpc.Streams[req.Op] {
 		c.SetDeadline(time.Time{}) // until the dashboard hangs up
@@ -364,10 +372,13 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		return data(BackupSetupDone{Password: pw, Out: out.String()}, err)
 	case "backupRun":
 		if !LoadBackupConfig().Configured() {
-			return data(nil, errors.New("backups aren't set up yet"))
+			return data(nil, errNoBackups)
+		}
+		if err := AppsHeld(); err != nil {
+			return data(nil, err)
 		}
 		if backupLocked() {
-			return data(nil, errors.New("a backup is already running"))
+			return data(nil, errBackupsBusy)
 		}
 		// it runs on after this answers; the dashboard follows it in the status
 		go func() {
@@ -537,6 +548,8 @@ func Dispatch(req *rpc.Request) rpc.Response {
 			return rpc.Response{Error: err.Error(), Status: 403, Out: out.String()}
 		}
 		return data(v, nil)
+	case "moveResume":
+		return command("nook-admin move resume", func(h *Host) error { return h.MoveResume(p["otherServerIsOff"] == "true") })
 	case "ciEnv":
 		return ciEnv(req)
 	case "undeploy":

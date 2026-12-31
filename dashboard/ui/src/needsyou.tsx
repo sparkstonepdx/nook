@@ -1,7 +1,8 @@
 import { A } from "@solidjs/router";
 import { For, Show, createResource, type JSX } from "solid-js";
 import { api, runCmd } from "./api";
-import { siteIssue, watcherStopped, type App, type Site } from "./apps";
+import { Confirm } from "./components";
+import { siteIssue, watcherStopped, type App, type MoveState, type Site } from "./apps";
 import { listOf } from "./format";
 import type { Advice, Headroom } from "./headroom";
 import { WaitingRequests, waitingFor, type createServices } from "./services";
@@ -53,16 +54,39 @@ function systemNeeds(system: SystemStatus): Need[] {
   return needs;
 }
 
+type HeldState = Exclude<MoveState, "serving">;
+type Held = Omit<Need, "action"> & { ask: string; otherServerMayRun?: boolean };
+
+const BOTH_RUNNING = "If both run, each ends up with different data.";
+
+const heldBecause: Record<HeldState, Held> = {
+  stopping: { level: "watch", title: "Your apps are stopped for the move to your new server", detail: "nook is taking a last backup. If you start them here, the move is called off.", ask: "Call off the move and start your apps here?" },
+  stopped: { level: "watch", title: "Your apps are stopped for the move to your new server", detail: "The new server is restoring them. If you start them here, the move is called off.", ask: "Call off the move and start your apps here?" },
+  moved: { level: "watch", title: "Your apps moved to your new server", detail: "They're stopped here, and so are this server's backups. When your addresses point to the new server, you can turn this one off.", otherServerMayRun: true, ask: `Turn off the new server first. ${BOTH_RUNNING} Start your apps here?` },
+  arriving: { level: "tight", title: "The move to this server hasn't finished", detail: "Your apps start here when the old server says they're stopped there. If the move failed, run its command again.", otherServerMayRun: true, ask: `Turn off the old server first. ${BOTH_RUNNING} Start your apps here?` },
+  unknown: { level: "tight", title: "nook keeps your apps stopped", detail: "It can't read its note about a move, so another server may be running them.", otherServerMayRun: true, ask: `Turn off the other server first. ${BOTH_RUNNING} Start your apps here?` },
+};
+
+function moveNeed(state: HeldState, after: (done: Promise<unknown>) => void): Need {
+  const held = heldBecause[state];
+  const start = () => after(runCmd("Your apps are starting here", "/api/move/resume", { otherServerIsOff: !!held.otherServerMayRun }));
+  return { ...held, action: <Confirm label="Start apps here" class="btn btn-secondary btn-sm" ask={held.ask} yes="Start apps" onYes={start} /> };
+}
+
 const webServerNeed: Need = { level: "tight", title: "Your sites can't be reached", detail: "The web server has stopped.", get action() { return <LinkButton href="/server">See server</LinkButton>; } };
 
-export function NeedsYou(props: { apps: App[]; webServerRunning: boolean; headroom?: Headroom; services: ReturnType<typeof createServices>; after: (done: Promise<unknown>) => void }) {
+export function NeedsYou(props: { apps: App[]; move?: MoveState; webServerRunning: boolean; headroom?: Headroom; services: ReturnType<typeof createServices>; after: (done: Promise<unknown>) => void }) {
   const [system] = createResource(() => api<SystemStatus>("/api/system"));
   const systemStatus = () => (system.error ? undefined : system());
+  const appsOrMoveNeeds = () => {
+    const move = props.move ?? "serving";
+    return move === "serving" ? props.apps.flatMap((app) => appNeeds(app, props.after)) : [moveNeed(move, props.after)];
+  };
   const needs = () => {
     const status = systemStatus();
     const all = [
       ...(props.webServerRunning ? [] : [webServerNeed]),
-      ...props.apps.flatMap((app) => appNeeds(app, props.after)),
+      ...appsOrMoveNeeds(),
       ...(props.headroom?.advice ?? []).map(adviceNeed),
       ...(status ? systemNeeds(status) : []),
     ];

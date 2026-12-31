@@ -270,6 +270,9 @@ func (h *Host) StoreUpdate(app string, force bool) (err error) {
 	if !ok {
 		return fmt.Errorf("%s wasn't installed from the store", app)
 	}
+	if err := AppsHeld(); err != nil { // it couldn't start, and would be rolled back as if it didn't work
+		return err
+	}
 	a, err := findCatalogApp(rec.Catalog, rec.ID)
 	if err != nil {
 		return err

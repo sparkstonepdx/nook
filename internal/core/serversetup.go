@@ -297,6 +297,9 @@ func (h *Host) SetupServer(t SetupTarget, fingerprint string, login SetupLogin, 
 		return errors.New("give the server's root password or a private key that logs in")
 	}
 	if move {
+		if err := canMoveAway(); err != nil {
+			return err
+		}
 		if !LoadBackupConfig().Configured() {
 			return errors.New("set up backups first (Backups page): moving goes through them")
 		}

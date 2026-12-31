@@ -19,7 +19,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/sparkstonepdx/nook/internal/config"
 	"github.com/sparkstonepdx/nook/internal/grants"
@@ -105,6 +104,9 @@ func (h *Host) AppMoveOut(app string) (AppBundle, error) {
 	if err := appUsesServices(app); err != nil {
 		return AppBundle{}, err
 	}
+	if err := AppsHeld(); err != nil {
+		return AppBundle{}, err
+	}
 	b := AppBundle{App: app, From: c.ServerID, Repo: c.Repo, UID: u.UID, GID: u.GID, Files: map[string]string{}, Modes: map[string]uint32{}, GitHub: AppRepo(app)}
 	for _, p := range appFiles(app) {
 		data, err := os.ReadFile(p)
@@ -135,18 +137,22 @@ func (h *Host) AppMoveOut(app string) (AppBundle, error) {
 
 // backupOne backs up app alone, under the same lock as the daily run.
 func (h *Host) backupOne(c BackupConfig, app string) (AppBackup, error) {
-	os.MkdirAll(backupDir, 0o700)
-	lock, err := os.OpenFile(lockPath(), os.O_RDWR|os.O_CREATE, 0o600)
+	lock, err := lockBackups()
 	if err != nil {
 		return AppBackup{}, err
 	}
 	defer lock.Close()
-	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
-		return AppBackup{}, errors.New("a backup is running: try again when it's done")
+	if err := AppsHeld(); err != nil {
+		return AppBackup{}, err
 	}
 	if err := EnsureRestic(h.Out); err != nil {
 		return AppBackup{}, err
 	}
+	freezing, err := h.beginFreezing()
+	if err != nil {
+		return AppBackup{}, err
+	}
+	defer freezing.Close()
 	writeUsers()
 	r := h.backupApp(c, app)
 	if r.Snapshot == "" {
@@ -199,6 +205,9 @@ func (h *Host) AppMoveIn(b AppBundle) (string, error) {
 		return "", errors.New("this server has no backups set up: an app moves through them (the same repository as the other server's)")
 	case b.Repo != c.Repo:
 		return "", fmt.Errorf("the servers back up to different places (%s there, %s here): an app moves through a repository both use", b.Repo, c.Repo)
+	}
+	if err := AppsHeld(); err != nil {
+		return "", err
 	}
 	if _, err := LookupApp(b.App); err == nil {
 		return "", fmt.Errorf("this server already has an app called %s", b.App)

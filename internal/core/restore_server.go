@@ -30,6 +30,8 @@ type ServerRestore struct {
 	Snapshot string // its server snapshot; empty for the latest
 	NewID    bool   // keep this server's own id instead of taking over the old one's
 	Force    bool   // restore onto a server that already has apps (theirs are set aside, never mixed)
+	// BeforeStart, in a move, asks the old server whether the apps may start here. Nothing starts without its yes.
+	BeforeStart func() error
 }
 
 // restoreRoot prefixes every path written, for tests. "" on a server.
@@ -96,12 +98,32 @@ var restoreFinish = func(h *Host, apps []string) error {
 // server paths put back over the fresh install's, and who owns them here (uids differ between servers)
 var restoreOwners = map[string]string{config.WebStateDir: config.WebUser, "/var/lib/caddy/.local/share/caddy": "caddy"}
 
+// errPartlyRestored: the apps named after it aren't back, and the others run here.
+var errPartlyRestored = errors.New("couldn't restore")
+
 func (h *Host) RestoreServer(r ServerRestore) error {
 	c := LoadBackupConfig()
 	if !c.Configured() {
 		return errors.New("connect to the backups first: nook-admin backup setup --existing (the same repository and password)")
 	}
-	if apps := Apps(); len(apps) > 0 && !r.Force {
+	lock, err := lockBackups()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if r.BeforeStart == nil {
+		if err := AppsHeld(); err != nil {
+			return err
+		}
+	} else {
+		if err := ensureMoveGate(); err != nil {
+			return err
+		}
+		if err := moveBy(arrivalBegan, moveWork{}); err != nil {
+			return err
+		}
+	}
+	if apps := listApps(); len(apps) > 0 && !r.Force {
 		return fmt.Errorf("this server already has apps (%s): restore onto a fresh install, or pass --force", strings.Join(apps, ", "))
 	}
 	if r.Snapshot != "" && !regexp.MustCompile(`^[0-9a-f]{8,64}$`).MatchString(r.Snapshot) {
@@ -163,9 +185,14 @@ func (h *Host) RestoreServer(r ServerRestore) error {
 		return err
 	}
 
+	// where the old server was in a move, and its code, are its own
+	for _, own := range []string{moveFile, pairFile} {
+		os.Remove(filepath.Join(stage, "etc/nook", filepath.Base(own)))
+	}
+
 	// this server's own: its address, and its id unless it takes over the old one's
 	keep := config.Read(restoreRoot + config.ConfigFile)
-	ownID := c.ServerID
+	ownNames := serverNames{server: serverID(), backups: c.ServerID}
 	aside := restoreRoot + "/etc/nook.before-restore-" + time.Now().Format("20060102-150405")
 	if out, err := Run("cp", "-a", restoreRoot+"/etc/nook", aside); err != nil {
 		return fmt.Errorf("setting this server's settings aside: %s", out)
@@ -203,10 +230,14 @@ func (h *Host) RestoreServer(r ServerRestore) error {
 		config.Set(restoreRoot+config.ConfigFile, "SSH_HOST", v)
 	}
 	if r.NewID {
-		config.WriteAtomic(restoreRoot+"/etc/nook/server-id", []byte(ownID+"\n"), 0o644)
-		h.say("this server keeps its own id, %s", ownID)
+		if err := ownNames.write(); err != nil {
+			return err
+		}
+		h.say("this server keeps its own id, %s", ownNames.server)
 	} else {
-		config.WriteAtomic(restoreRoot+"/etc/nook/server-id", []byte(from+"\n"), 0o644)
+		if err := oldServerNames(stage, from).write(); err != nil {
+			return err
+		}
 		h.say("this server takes over %s's id, so its backups carry on the same history", from)
 	}
 
@@ -231,15 +262,48 @@ func (h *Host) RestoreServer(r ServerRestore) error {
 		}
 		restored = append(restored, app)
 	}
+	if r.BeforeStart != nil {
+		if err := r.BeforeStart(); err != nil {
+			return err
+		}
+		if err := moveBy(arrivalAllowed, moveWork{}); err != nil {
+			return err
+		}
+	}
 	h.say("starting everything")
 	if err := restoreFinish(h, restored); err != nil {
 		h.say("sync: %v", err)
 	}
 	h.say("restored %d apps. Point DNS for your domains at this server's address; Caddy reuses the certificates it had.", len(restored))
 	if len(failed) > 0 {
-		return fmt.Errorf("couldn't restore %s", strings.Join(failed, ", "))
+		return fmt.Errorf("%w %s", errPartlyRestored, strings.Join(failed, ", "))
 	}
 	return nil
+}
+
+// serverNames are a server's id, and the name its backups are kept under: the same, unless it took one of its own.
+type serverNames struct{ server, backups string }
+
+// oldServerNames are the names of the server whose snapshots are kept under from, restored in stage.
+func oldServerNames(stage, from string) serverNames {
+	b, _ := os.ReadFile(filepath.Join(stage, "etc/nook", filepath.Base(backupIDFile)))
+	if strings.TrimSpace(string(b)) != from {
+		return serverNames{server: from, backups: from}
+	}
+	id, _ := os.ReadFile(filepath.Join(stage, "etc/nook", filepath.Base(serverIDFile)))
+	return serverNames{server: strings.TrimSpace(string(id)), backups: from}
+}
+
+func (n serverNames) write() error {
+	backupsPath := filepath.Join(restoreRoot+"/etc/nook", filepath.Base(backupIDFile))
+	if n.backups == n.server {
+		if err := os.Remove(backupsPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	} else if err := config.WriteAtomic(backupsPath, []byte(n.backups+"\n"), 0o644); err != nil {
+		return err
+	}
+	return config.WriteAtomic(filepath.Join(restoreRoot+"/etc/nook", "server-id"), []byte(n.server+"\n"), 0o644)
 }
 
 func (h *Host) restoreServerApp(c BackupConfig, from, app string, uid, gid int) error {

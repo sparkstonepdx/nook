@@ -39,7 +39,7 @@ export default function Apps() {
         {(data) => (
           <div class="home">
             <div class="home-main">
-              <NeedsYou apps={data().apps} webServerRunning={data().system.caddy === "active"} headroom={headroom.data()} services={services} after={after} />
+              <NeedsYou apps={data().apps} move={data().move} webServerRunning={data().system.caddy === "active"} headroom={headroom.data()} services={services} after={after} />
               <section class="section">
                 <h2>Your apps</h2>
                 <Show when={data().apps.length} fallback={<p class="empty">No apps yet. Make one with New app, or pick one from the <A class="link" href="/store">Store</A>.</p>}>

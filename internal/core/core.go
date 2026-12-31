@@ -169,6 +169,12 @@ func Apps() []string {
 	return out
 }
 
+// listApps and lookupApp are Apps and LookupApp (vars for tests).
+var (
+	listApps  = Apps
+	lookupApp = LookupApp
+)
+
 // ---- ports registry: "nook site port" lines ----
 
 type portEntry struct {

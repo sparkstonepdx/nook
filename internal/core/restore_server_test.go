@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -109,5 +110,98 @@ exit 0
 	}
 	if id, _ := os.ReadFile(filepath.Join(root, "etc/nook/server-id")); strings.TrimSpace(string(id)) != "new-srv" {
 		t.Errorf("NewID: server id %q, want new-srv", id)
+	}
+}
+
+// The new server's side of a move: nothing starts without the old server's yes, and the old server's place in the
+// move doesn't come along with its settings.
+func TestRestoreInAMove(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root: cp -a keeps ownership")
+	}
+	s := newOneAppServer(t)
+	listApps = func() []string { return nil }
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "etc/nook"), 0o755)
+	os.WriteFile(resticBin, []byte(`#!/bin/sh
+t=""; prev=""
+for a in "$@"; do [ "$prev" = "--target" ] && t="$a"; prev="$a"; done
+case "$1" in
+  version) echo "restic 0.19.1 compiled with go1.24 on linux/amd64";;
+  snapshots) echo '[{"id":"aa11aa11","short_id":"aa11aa11","time":"2026-11-14T03:17:00Z","hostname":"old-srv-1a2b3c","tags":["nook","server"]}]';;
+  restore)
+    mkdir -p "$t/etc/nook"
+    echo '{"state":"stopping"}' > "$t/etc/nook/move.json"
+    echo '{"hash":"x","stopped":1}' > "$t/etc/nook/pair.json"
+    echo old-srv > "$t/etc/nook/server-id"
+    echo old-srv-1a2b3c > "$t/etc/nook/backup-id";;
+esac
+`), 0o755)
+	oldRoot, oldFinish, oldPaths := restoreRoot, restoreFinish, serverPaths
+	restoreRoot = root
+	starts := 0
+	restoreFinish = func(*Host, []string) error { starts++; return nil }
+	serverPaths = func() []string { return []string{"/etc/nook"} }
+	t.Cleanup(func() { restoreRoot, restoreFinish, serverPaths = oldRoot, oldFinish, oldPaths })
+	restored := func(name string) string { return strings.TrimSpace(s.read(filepath.Join(root, "etc/nook", name))) }
+
+	h := New(&strings.Builder{})
+	if err := h.RestoreServer(ServerRestore{BeforeStart: func() error { return errCalledOff }}); !errors.Is(err, errCalledOff) {
+		t.Fatalf("restore: %v", err)
+	}
+	s.wantState(moveArriving)
+	if starts > 0 {
+		t.Fatal("started without a yes")
+	}
+	if h.BackupRun("scheduled") == nil {
+		t.Error("backed up under the old server's name before the old server stopped using it")
+	}
+	if restored("move.json") != "" || restored("pair.json") != "" {
+		t.Error("the old server's place in the move came along")
+	}
+	if restored("server-id") != "old-srv" || restored("backup-id") != "old-srv-1a2b3c" {
+		t.Errorf("names: %q %q", restored("server-id"), restored("backup-id"))
+	}
+	if h.RestoreServer(ServerRestore{}) == nil {
+		t.Error("a plain restore got around the move")
+	}
+
+	if err := h.RestoreServer(ServerRestore{BeforeStart: func() error { return nil }}); err != nil {
+		t.Fatal(err)
+	}
+	s.wantState(moveServing)
+	if starts != 1 {
+		t.Errorf("started %d times", starts)
+	}
+
+	if err := h.RestoreServer(ServerRestore{NewID: true}); err != nil {
+		t.Fatal(err)
+	}
+	if restored("server-id") != "srv-1" || restored("backup-id") != "" {
+		t.Errorf("a server keeping its own id backs up as another: %q %q", restored("server-id"), restored("backup-id"))
+	}
+}
+
+func TestResumeOnTheNewServerStartsItAll(t *testing.T) {
+	s := newOneAppServer(t)
+	oldFinish := restoreFinish
+	starts := 0
+	restoreFinish = func(*Host, []string) error { starts++; return nil }
+	t.Cleanup(func() { restoreFinish = oldFinish })
+	if err := saveMoveState(moveArriving); err != nil {
+		t.Fatal(err)
+	}
+	h := New(&strings.Builder{})
+	lock, err := lockBackups() // the restore is still going
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.MoveResume(true) == nil {
+		t.Error("started half restored apps")
+	}
+	lock.Close()
+	s.wantState(moveArriving)
+	if err := h.MoveResume(true); err != nil || starts != 1 {
+		t.Errorf("started %d times: %v", starts, err)
 	}
 }
