@@ -24,6 +24,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -392,7 +394,10 @@ func writeUsers() error {
 }
 
 // BackupRun takes the server snapshot and one per app, forgets old ones and, weekly, checks a sample.
-func (h *Host) BackupRun(reason string) (err error) {
+func (h *Host) BackupRun(reason string) error { return h.backupRun(reason, func() {}) }
+
+// backupRun is BackupRun, calling begun once nothing can stop it from starting any more.
+func (h *Host) backupRun(reason string, begun func()) (err error) {
 	c := LoadBackupConfig()
 	if !c.Configured() {
 		return errors.New("backups aren't set up yet")
@@ -405,9 +410,6 @@ func (h *Host) BackupRun(reason string) (err error) {
 	defer lock.Close()
 	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
 		return errors.New("a backup is already running")
-	}
-	if err := EnsureRestic(h.Out); err != nil {
-		return err
 	}
 	prev := readBackupStatus()
 	st := BackupStatus{Running: true, Started: time.Now().Unix(), Reason: reason, Apps: []AppBackup{}, Checked: prev.Checked, CheckError: prev.CheckError, LastOK: prev.LastOK}
@@ -423,6 +425,10 @@ func (h *Host) BackupRun(reason string) (err error) {
 		}
 		writeBackupStatus(st)
 	}()
+	if err := EnsureRestic(h.Out); err != nil {
+		return fmt.Errorf("couldn't get restic, the program that makes the backups: %v", err)
+	}
+	begun()
 
 	// unlocked restic locks from a run that was killed
 	restic(c, "unlock")
@@ -474,6 +480,19 @@ func (h *Host) BackupRun(reason string) (err error) {
 		return fmt.Errorf("couldn't back up %s", strings.Join(failed, ", "))
 	}
 	return nil
+}
+
+// startBackup runs a backup that goes on after this returns, which is once it has begun or couldn't.
+func startBackup(reason string) error {
+	begunOrEnded := make(chan error, 2)
+	go func() {
+		err := New(io.Discard).backupRun(reason, func() { begunOrEnded <- nil })
+		if err != nil {
+			log.Printf("backup: %v", err)
+		}
+		begunOrEnded <- err
+	}()
+	return <-begunOrEnded
 }
 
 // backupNotify is update.Notify (a var for tests, and to keep the import out of the way).

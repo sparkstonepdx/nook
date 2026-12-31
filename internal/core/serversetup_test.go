@@ -298,6 +298,9 @@ func TestSetupInstallLeftNothing(t *testing.T) {
 	if f.ran("nook-admin invite") {
 		t.Fatal("went on to the first login anyway")
 	}
+	if j.Step != SetupInstall {
+		t.Fatalf("the page would mark %q as the step that failed", j.Step)
+	}
 }
 
 func TestSetupScriptFetchers(t *testing.T) {

@@ -1,10 +1,13 @@
 package core
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -74,7 +77,7 @@ func TestSetDNS(t *testing.T) {
 		t.Fatalf("%+v", plan.Changes)
 	}
 	calls = nil
-	if err := New(&strings.Builder{}).SetDNS("stalwart", "client.com"); err != nil {
+	if err := New(&strings.Builder{}).SetDNS("stalwart", "client.com", plan.Version); err != nil {
 		t.Fatal(err)
 	}
 	var writes []string
@@ -83,8 +86,7 @@ func TestSetDNS(t *testing.T) {
 			writes = append(writes, c)
 		}
 	}
-	want := []string{"DELETE /zones/Z1/dns_records/mx1", "DELETE /zones/Z1/dns_records/mx2", "POST /zones/Z1/dns_records", "DELETE /zones/Z1/dns_records/t1", "POST /zones/Z1/dns_records", "POST /zones/Z1/dns_records"}
-	if strings.Join(writes, "\n") != strings.Join(want, "\n") {
+	if len(writes) != 1 || writes[0] != "POST /zones/Z1/dns_records/batch" {
 		t.Fatalf("writes:\n%s", strings.Join(writes, "\n"))
 	}
 	if r, _ := cfRecord("SRV", "_submissions._tcp.client.com", "0 1 465 mail.client.com."); r["data"].(map[string]any)["port"] != 465 {
@@ -141,5 +143,161 @@ func TestPointAt(t *testing.T) {
 	}
 	if err := h.PointAt("v6.admin.example.com", "2001:db8::7"); err != nil || posted[1]["type"] != "AAAA" {
 		t.Fatalf("v6: %v %+v", err, posted)
+	}
+}
+
+// fakeZone stands in for client.com at Cloudflare: its records, and whether it takes new ones.
+type fakeZone struct {
+	records []map[string]any
+	refuses bool
+	unheard bool // the change is made, but its answer is lost
+}
+
+func (z *fakeZone) do(_, method, path string, body any) (map[string]any, error) {
+	switch {
+	case strings.HasPrefix(path, "/zones?name="):
+		return map[string]any{"result": []any{map[string]any{"id": "Z1"}}}, nil
+	case method == "GET":
+		query, _ := url.ParseQuery(path[strings.Index(path, "?")+1:])
+		found := []any{}
+		for _, r := range z.records {
+			if r["type"] == query.Get("type") && r["name"] == query.Get("name") {
+				found = append(found, r)
+			}
+		}
+		return map[string]any{"result": found}, nil
+	case method == "DELETE":
+		z.remove(path[strings.LastIndex(path, "/")+1:])
+	case z.refuses:
+		return map[string]any{"success": false}, errors.New("Cloudflare: Content for MX record is invalid")
+	case strings.HasSuffix(path, "/batch"):
+		batch := body.(map[string]any)
+		for _, r := range batch["deletes"].([]map[string]any) {
+			z.remove(r["id"].(string))
+		}
+		z.records = append(z.records, batch["posts"].([]map[string]any)...)
+	default:
+		z.records = append(z.records, body.(map[string]any))
+	}
+	if z.unheard {
+		return nil, errors.New("couldn't reach Cloudflare: timeout")
+	}
+	return map[string]any{"success": true}, nil
+}
+
+func (z *fakeZone) remove(id string) {
+	z.records = slices.DeleteFunc(z.records, func(r map[string]any) bool { return r["id"] == id })
+}
+
+func (z *fakeZone) mail() string {
+	var shown []string
+	for _, r := range z.records {
+		shown = append(shown, cfShown(r))
+	}
+	slices.Sort(shown)
+	return strings.Join(shown, ", ")
+}
+
+func mxRecord(id string, priority float64, host string) map[string]any {
+	return map[string]any{"id": id, "type": "MX", "name": "client.com", "priority": priority, "content": host}
+}
+
+// mailZone is client.com with its mail elsewhere, and an app that wants it at the hosts in wanted.
+func mailZone(t *testing.T, wanted string) *fakeZone {
+	t.Helper()
+	dir := t.TempDir()
+	oldCerts, oldEnv, oldHooks, oldRun, oldCF, oldGrants := certsFile, dnsEnvFile, dnsHooks, runDNSHook, cfDo, loadGrants
+	t.Cleanup(func() {
+		certsFile, dnsEnvFile, dnsHooks, runDNSHook, cfDo, loadGrants = oldCerts, oldEnv, oldHooks, oldRun, oldCF, oldGrants
+	})
+	certsFile, dnsEnvFile = filepath.Join(dir, "certs.json"), filepath.Join(dir, "dns.env")
+	os.WriteFile(certsFile, []byte(`{"wildcards":[{"domain":"client.com","provider":"cloudflare","env":"NOOK_DNS_1"}]}`), 0o600)
+	os.WriteFile(dnsEnvFile, []byte("NOOK_DNS_1=cf-token\n"), 0o600)
+	loadGrants = func() grants.List { return grants.Parse("mail port-domain client.com 25\n") }
+	dnsHooks = func(string) map[string]string { return map[string]string{"mail": "./dns.sh"} }
+	runDNSHook = func(string, string, string, []string, []string) (string, error) { return wanted, nil }
+	zone := &fakeZone{records: []map[string]any{mxRecord("old-1", 1, "mx.oldmail.example"), mxRecord("old-2", 5, "mx2.oldmail.example")}}
+	cfDo = zone.do
+	return zone
+}
+
+const oldMail = "1 mx.oldmail.example, 5 mx2.oldmail.example"
+
+func planVersion(t *testing.T) string {
+	t.Helper()
+	plan, err := PlanDNS("mail", "client.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return plan.Version
+}
+
+func setMailDNS(shown string) error {
+	return New(io.Discard).SetDNS("mail", "client.com", shown)
+}
+
+func TestSetDNSKeepsOldRecordsWhenNewOnesAreRefused(t *testing.T) {
+	zone := mailZone(t, "MX client.com 10 mail.client.com.\n")
+	zone.refuses = true
+	err := setMailDNS(planVersion(t))
+	if err == nil || !strings.Contains(err.Error(), "are as they were") {
+		t.Fatalf("it should say nothing changed: %v", err)
+	}
+	if zone.mail() != oldMail {
+		t.Fatalf("the domain's mail records are now %q", zone.mail())
+	}
+}
+
+func TestSetDNSSaysWhenTheAnswerIsLost(t *testing.T) {
+	zone := mailZone(t, "MX client.com 10 mail.client.com.\n")
+	version := planVersion(t)
+	zone.unheard = true
+	if err := setMailDNS(version); err == nil || !strings.Contains(err.Error(), "may or may not") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestSetDNSOnlyReplacesWhatWasShown(t *testing.T) {
+	zone := mailZone(t, "MX client.com 10 mail.client.com.\n")
+	shown := planVersion(t)
+	zone.records = append(zone.records, mxRecord("backup", 20, "backup.oldmail.example"))
+	withBackup := zone.mail()
+	if err := setMailDNS(shown); err == nil || !strings.Contains(err.Error(), "different now") {
+		t.Fatalf("a record added since: %v", err)
+	}
+	if err := setMailDNS(""); err == nil || !strings.Contains(err.Error(), "MX client.com 1 mx.oldmail.example") {
+		t.Fatalf("a plan nobody saw should name what it would replace: %v", err)
+	}
+	if zone.mail() != withBackup {
+		t.Fatalf("records changed anyway: %q", zone.mail())
+	}
+	if err := setMailDNS(planVersion(t)); err != nil {
+		t.Fatal(err)
+	}
+	if zone.mail() != "10 mail.client.com" {
+		t.Fatalf("records: %q", zone.mail())
+	}
+	if err := setMailDNS(""); err != nil {
+		t.Fatalf("nothing to replace needs no plan: %v", err)
+	}
+}
+
+func TestPlanDNSKeepsTheAppsOtherRecords(t *testing.T) {
+	zone := mailZone(t, "MX client.com 10 mail.client.com.\nMX client.com 20 mail2.client.com.\n")
+	zone.records = []map[string]any{mxRecord("first", 10, "mail.client.com")}
+	if err := setMailDNS(planVersion(t)); err != nil {
+		t.Fatal(err)
+	}
+	if zone.mail() != "10 mail.client.com, 20 mail2.client.com" {
+		t.Fatalf("adding the second MX left %q", zone.mail())
+	}
+}
+
+func TestPlanVersionIgnoresTheOrderOfRecords(t *testing.T) {
+	zone := mailZone(t, "MX client.com 10 mail.client.com.\n")
+	version := planVersion(t)
+	slices.Reverse(zone.records)
+	if planVersion(t) != version {
+		t.Fatal("the same records in another order made another plan")
 	}
 }

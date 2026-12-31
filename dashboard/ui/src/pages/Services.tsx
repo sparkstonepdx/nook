@@ -5,7 +5,7 @@ import { ServiceConnections, createServices, providerName, serviceName } from ".
 export default function Services() {
   const services = createServices();
   const [connecting, setConnecting] = createSignal(false);
-  const providers = () => (services.view.error ? [] : services.view()?.providers ?? []);
+  const providers = () => services.view()?.providers ?? [];
   return (
     <>
       <PageHead back={{ href: "/server", label: "Server" }} title="Services">

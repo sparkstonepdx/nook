@@ -246,7 +246,7 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		if !names.Host(p["domain"]) || !names.App(p["app"]) {
 			return data(nil, fmt.Errorf("not an app and domain: %q %q", p["app"], p["domain"]))
 		}
-		return command("nook-admin dns set "+p["app"]+" "+p["domain"], func(h *Host) error { return h.SetDNS(p["app"], p["domain"]) })
+		return command("nook-admin dns set "+p["app"]+" "+p["domain"], func(h *Host) error { return h.SetDNS(p["app"], p["domain"], p["shown"]) })
 	case "grant":
 		g := grants.Grant{App: p["app"], Kind: p["kind"], Name: p["name"], Ports: p["ports"]}
 		verb := "add"
@@ -364,18 +364,10 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		pw, err := New(&out).SetBackup(BackupSetup{Repo: p["repo"], KeyID: p["key"], Secret: req.Set["secret"], Time: p["time"], Keep: p["keep"], Password: req.Set["password"]})
 		return data(BackupSetupDone{Password: pw, Out: out.String()}, err)
 	case "backupRun":
-		if !LoadBackupConfig().Configured() {
-			return data(nil, errors.New("backups aren't set up yet"))
-		}
-		if backupLocked() {
-			return data(nil, errors.New("a backup is already running"))
-		}
 		// it runs on after this answers; the dashboard follows it in the status
-		go func() {
-			if err := New(io.Discard).BackupRun("by hand"); err != nil {
-				log.Printf("backup: %v", err)
-			}
-		}()
+		if err := startBackup("by hand"); err != nil {
+			return data(nil, err)
+		}
 		return data(Started{Started: true}, nil)
 	case "backupSnapshots":
 		s, err := BackupSnapshots(p["app"], p["from"])

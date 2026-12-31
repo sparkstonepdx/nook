@@ -421,7 +421,7 @@ func (s *Server) routes() []route {
 	add("GET", "/api/domains", false, helper("domains", nil, false))
 	add("POST", "/api/grants", false, helper("grant", p("op", "app", "kind", "name", "ports", "cloudflare"), true))
 	add("POST", "/api/dns/plan", false, helper("dnsPlan", p("app", "domain"), false))
-	add("POST", "/api/dns/set", false, helper("dnsSet", p("app", "domain"), true))
+	add("POST", "/api/dns/set", false, helper("dnsSet", p("app", "domain", "shown"), true))
 	add("GET", "/api/dns/own", false, helper("ownDNS", nil, false))
 	add("POST", "/api/dns/own", false, helper("ownDNSSet", p("on"), true))
 	add("POST", "/api/default-domain", false, helper("setDefaultDomain", p("domain"), true))

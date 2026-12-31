@@ -2,10 +2,10 @@ import { For, Show, createEffect, createResource, createSignal, untrack } from "
 import { api } from "./api";
 import { ConfirmStrip, Field, Sheet, StatusBadge } from "./components";
 import { ago } from "./format";
+import { newHostCheck, nextHostCheck, type HostCheckEvent, type HostKey } from "./host-check";
 import { live } from "./live";
 import { links, refetchLinks } from "./links";
 
-type HostKey = { type: string; fingerprint: string };
 type Job = {
   host: string; port: number; user: string; move: boolean; ssh?: { publicKey?: string; noPassword?: boolean; keepKey?: boolean }; fingerprint: string; step: string; log: string[];
   started: string; updated: string; done?: boolean; error?: string; invite?: string; address?: string; dns?: boolean; link?: boolean; own?: boolean; linked?: boolean;
@@ -97,38 +97,40 @@ function SetupForm(props: { onStarted: () => void }) {
   });
   // turning passwords off needs a key left to log in with: yours, or the private key you're logging in with
   const canNoPw = () => !!pub().trim() || by() === "key";
-  const [keys, setKeys] = createSignal<HostKey[] | null>(null);
-  const [asking, setAsking] = createSignal(false);
-  const [busy, setBusy] = createSignal(false);
-  const [error, setError] = createSignal("");
+  const [check, setCheck] = createSignal(newHostCheck);
+  const moveCheck = (event: HostCheckEvent) => setCheck((state) => nextHostCheck(state, event));
+  const keys = () => { const now = check(); return "keys" in now ? now.keys : undefined; };
+  const problem = () => { const now = check(); return "problem" in now ? now.problem : ""; };
+  const busy = () => check().name === "scanning" || check().name === "starting";
   const target = () => ({ host: host().trim(), port: port().trim() || "22", user: user().trim() || "root" });
   // the key to check: ED25519 when there is one, as providers show that first
   const key = () => keys()?.find((k) => k.type === "ED25519") ?? keys()?.[0];
 
   const scan = async (e: Event) => {
     e.preventDefault();
-    setBusy(true); setError(""); setKeys(null);
-    try { setKeys((await api<{ keys: HostKey[] }>("/api/servers/scan", target())).keys); }
-    catch (err) { setError((err as Error).message); }
-    setBusy(false);
+    const asked = target();
+    const address = `${asked.host} ${asked.port}`;
+    moveCheck({ name: "scan asked", address });
+    try { moveCheck({ name: "keys arrived", address, keys: (await api<{ keys: HostKey[] }>("/api/servers/scan", asked)).keys }); }
+    catch (err) { moveCheck({ name: "scan failed", address, problem: (err as Error).message }); }
   };
   const start = async () => {
-    setBusy(true); setError("");
+    moveCheck({ name: "start asked" });
     try {
       await api("/api/servers/setup", { ...target(), fingerprint: key()!.fingerprint, move: move(), publicKey: pub().trim(), noPassword: noPw() && canNoPw(), keepKey: keep(), address: move() ? "" : address().trim(), dns: !move() && underDash() && dns(), link: !move() && link(), own: canOwn() && own(), set: { [by()]: secret() } });
       setSecret("");
+      moveCheck({ name: "started" });
       props.onStarted();
-    } catch (err) { setError((err as Error).message); }
-    setBusy(false);
+    } catch (err) { moveCheck({ name: "start failed", problem: (err as Error).message }); }
   };
 
   return (
     <form class="stack" onSubmit={scan}>
       <Field label="Address" hint="Its IP, or a hostname pointing at it">
-        <input class="input mono" required placeholder="203.0.113.7" autocomplete="off" spellcheck={false} value={host()} onInput={(e) => { setHost(e.currentTarget.value); setKeys(null); }} />
+        <input class="input mono" required placeholder="203.0.113.7" autocomplete="off" spellcheck={false} readonly={check().name === "starting"} value={host()} onInput={(e) => { setHost(e.currentTarget.value); moveCheck({ name: "address edited" }); }} />
       </Field>
       <div class="field-row">
-        <Field label="SSH port"><input class="input mono" inputmode="numeric" value={port()} onInput={(e) => { setPort(e.currentTarget.value); setKeys(null); }} /></Field>
+        <Field label="SSH port"><input class="input mono" inputmode="numeric" readonly={check().name === "starting"} value={port()} onInput={(e) => { setPort(e.currentTarget.value); moveCheck({ name: "address edited" }); }} /></Field>
         <Field label="User"><input class="input mono" autocomplete="off" spellcheck={false} value={user()} onInput={(e) => setUser(e.currentTarget.value)} /></Field>
       </div>
       <div class="seg" role="group" aria-label="Log in with">
@@ -208,17 +210,17 @@ function SetupForm(props: { onStarted: () => void }) {
               <span>Its {k().type} host key is <code class="mono fingerprint">{k().fingerprint}</code>. Check it matches the fingerprint your VPS provider shows (its console, or the welcome email). If it doesn't, stop: something else is answering at that address.</span>
             </div>
             <div class="actions-row">
-              <Show when={asking()} fallback={
-                <button type="button" class="btn" disabled={busy() || !secret()} onClick={() => move() ? setAsking(true) : start()}>{busy() ? "Starting…" : move() ? "It matches: set it up and move" : "It matches: set it up"}</button>
+              <Show when={check().name === "confirming move"} fallback={
+                <button type="button" class="btn" disabled={busy() || !secret()} onClick={() => move() ? moveCheck({ name: "move asked" }) : start()}>{busy() ? "Starting…" : move() ? "It matches: set it up and move" : "It matches: set it up"}</button>
               }>
                 <ConfirmStrip ask="Move every app there? This server's sites go down from its last backup until DNS points at the new one." yes="Move"
-                  onNo={() => setAsking(false)} onYes={() => { setAsking(false); start(); }} />
+                  onNo={() => moveCheck({ name: "move put off" })} onYes={start} />
               </Show>
             </div>
           </div>
         )}
       </Show>
-      <Show when={error()}><div class="note note-bad" role="alert"><span>{error()}</span></div></Show>
+      <Show when={problem()}><div class="note note-bad" role="alert"><span>{problem()}</span></div></Show>
     </form>
   );
 }
