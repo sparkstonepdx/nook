@@ -10,10 +10,10 @@ export { UpdateBanner, UpdateFooter, sayIfUpdated, useUpdate } from "./updates";
 
 // The four sections, and the pages that belong to each.
 const links = [
-  { href: "/", label: "Apps", pages: ["/apps/"] },
-  { href: "/store", label: "Store", pages: [] },
-  { href: "/server", label: "Server", pages: ["/backups", "/certificates", "/domains", "/not-found", "/services"] },
-  { href: "/users", label: "People", pages: ["/tokens"] },
+  { href: "/", label: "Apps", icon: "M5 4h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM15 4h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM5 14h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1ZM15 14h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1Z", pages: ["/apps/"] },
+  { href: "/store", label: "Store", icon: "M5 8h14l1 11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1ZM8.5 11V7a3.5 3.5 0 0 1 7 0v4", pages: [] },
+  { href: "/server", label: "Server", icon: "M5 4h14a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM5 14h14a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1ZM8 7h.01M8 17h.01", pages: ["/backups", "/certificates", "/domains", "/not-found", "/services"] },
+  { href: "/users", label: "People", icon: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM2.5 20v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1M16 4.3a3.5 3.5 0 0 1 0 6.4M18.5 14.4a5 5 0 0 1 3 4.6v1", pages: ["/tokens"] },
 ];
 const isHere = (link: (typeof links)[number], path: string) => path === link.href || (link.href !== "/" && path.startsWith(link.href)) || link.pages.some((page) => path.startsWith(page));
 
@@ -33,11 +33,15 @@ export function Nav() {
         </div>
       </header>
       <Dock>
-        <OverflowNav class="dock-nav" link="dock-link" up max={5} />
+        <OverflowNav class="dock-nav" link="dock-link" icons up max={5} />
       </Dock>
     </>
   );
 }
+
+const SectionIcon = (props: { path: string }) => (
+  <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d={props.path} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+);
 
 /** The three-line menu mark. */
 const MenuIcon = () => (
@@ -48,7 +52,7 @@ const MenuIcon = () => (
 // The current one always stays out in the bar. Widths come from an invisible copy at natural size, so nothing
 // wraps or scrolls sideways. up: the menu opens upward (the dock, at the bottom of the screen). max: the most slots in
 // the row, ≡ included (build-docs: the bottom row holds five at most, however wide the screen).
-function OverflowNav(props: { class: string; link: string; up?: boolean; max?: number }) {
+function OverflowNav(props: { class: string; link: string; icons?: boolean; up?: boolean; max?: number }) {
   const location = useLocation();
   const [shown, setShown] = createSignal(links.length);
   const [open, setOpen] = createSignal(false);
@@ -85,7 +89,7 @@ function OverflowNav(props: { class: string; link: string; up?: boolean; max?: n
   createEffect(() => { location.pathname; setOpen(false); });
   return (
     <nav class={`${props.class} overflow-nav`} aria-label="Sections" ref={nav}>
-      <For each={links}>{(l, i) => <Show when={inBar().has(i())}><A href={l.href} class={props.link} activeClass="" classList={{ "nav-active": isHere(l, location.pathname) }} aria-current={isHere(l, location.pathname) ? "page" : undefined}>{l.label}</A></Show>}</For>
+      <For each={links}>{(l, i) => <Show when={inBar().has(i())}><A href={l.href} class={props.link} activeClass="" classList={{ "nav-active": isHere(l, location.pathname) }} aria-current={isHere(l, location.pathname) ? "page" : undefined}><Show when={props.icons}><SectionIcon path={l.icon} /></Show>{l.label}</A></Show>}</For>
       <Show when={inBar().size < links.length}>
         <div class="nav-more">
           <button type="button" class={`${props.link} menu-btn`} aria-label="More sections" aria-haspopup="true" aria-expanded={open() ? "true" : "false"} onClick={() => setOpen(!open())}><MenuIcon /></button>
@@ -98,7 +102,7 @@ function OverflowNav(props: { class: string; link: string; up?: boolean; max?: n
       </Show>
       {/* the same links at their natural width, out of sight, for measuring */}
       <div class="nav-ruler" aria-hidden="true" ref={ruler}>
-        <For each={links}>{(l) => <span class={props.link}>{l.label}</span>}</For>
+        <For each={links}>{(l) => <span class={props.link}><Show when={props.icons}><SectionIcon path={l.icon} /></Show>{l.label}</span>}</For>
         <span class={`${props.link} menu-btn`}><MenuIcon /></span>
       </div>
     </nav>

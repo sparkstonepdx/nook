@@ -7,9 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
-	"time"
 
 	"github.com/sparkstonepdx/nook/internal/caddyfile"
 	"github.com/sparkstonepdx/nook/internal/config"
@@ -224,6 +222,7 @@ type SiteInfo struct {
 	Result   string `json:"result,omitempty"`   // cron: last result (success, exit-code, timeout ...)
 	Health   string `json:"health,omitempty"`   // the health path it declares
 	Healthy  *bool  `json:"healthy,omitempty"`  // and whether it answered just now
+	Checking bool   `json:"checking,omitempty"` // it hasn't answered yet
 	Problem  string `json:"healthError,omitempty"`
 	Strict   bool   `json:"strict,omitempty"` // its nook.json turned on the syscall filter
 }
@@ -329,7 +328,7 @@ func (h *Host) Overview() map[string]any {
 	for i := range apps {
 		apps[i].addUnits(units)
 	}
-	checkHealth(apps)
+	siteHealth.fill(apps, quickAnswer)
 	free, _ := Run("free", "-m")
 	df, _ := Run("df", "-h", "/", "/srv")
 	caddy := units["caddy.service"]["ActiveState"]
@@ -418,28 +417,3 @@ func SyncLog(app string) (string, error) {
 }
 
 var _ = syscall.O_NOFOLLOW
-
-// checkHealth asks every running site that declares a health path, all at once, so a slow one costs the
-// dashboard at most two seconds.
-func checkHealth(apps []AppInfo) {
-	var wg sync.WaitGroup
-	for i := range apps {
-		for j := range apps[i].Sites {
-			si := &apps[i].Sites[j]
-			if si.Health == "" || si.Active != "active" {
-				continue
-			}
-			wg.Add(1)
-			go func(app string) {
-				defer wg.Done()
-				err := probeHealth(app, si.Name, si.Health, si.Kind == "web", 2*time.Second)
-				ok := err == nil
-				si.Healthy = &ok
-				if err != nil {
-					si.Problem = err.Error()
-				}
-			}(apps[i].Name)
-		}
-	}
-	wg.Wait()
-}

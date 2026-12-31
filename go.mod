@@ -1,3 +1,3 @@
 module github.com/sparkstonepdx/nook
 
-go 1.24
+go 1.27
