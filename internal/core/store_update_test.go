@@ -133,9 +133,9 @@ func (s *testServer) files(app string) string {
 
 // checks replaces the health check with results the test hands out.
 func checks(t *testing.T, check func(app string) error) {
-	original := healthCheck
-	healthCheck = func(app, site string, a CatalogApp) error { return check(app) }
-	t.Cleanup(func() { healthCheck = original })
+	original := updateWorks
+	updateWorks = func(app, site string, a CatalogApp) error { return check(app) }
+	t.Cleanup(func() { updateWorks = original })
 }
 
 func works(string) error { return nil }

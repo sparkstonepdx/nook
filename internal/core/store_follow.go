@@ -103,8 +103,8 @@ func (h *Host) updateStep(app string) bool {
 	return happened && h.moveUpdate(app, *rec.Update, event)
 }
 
-// healthCheck is a var for tests.
-var healthCheck = healthy
+// updateWorks is a var for tests.
+var updateWorks = healthy
 
 func (h *Host) nextUpdateEvent(u *AppUser, rec Installed, pending pendingUpdate) (updateEvent, bool) {
 	switch pending.State {
@@ -122,7 +122,7 @@ func (h *Host) nextUpdateEvent(u *AppUser, rec Installed, pending pendingUpdate)
 		return updateEvent{name: updateReplaced}, true
 	}
 	if pending.State == updateChecking {
-		problem := healthCheck(u.Name, rec.Site, CatalogApp{Kind: pending.Kind, Health: pending.Health})
+		problem := updateWorks(u.Name, rec.Site, CatalogApp{Kind: pending.Kind, Health: pending.Health})
 		switch {
 		case isUnwatched(u.Name): // stopped to be moved: the check says nothing about the update
 			return updateEvent{}, false

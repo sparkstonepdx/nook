@@ -28,7 +28,7 @@ export function SiteSheet(props: { app: string; site?: Site; onClose: () => void
             <dl class="facts">
               <Show when={s().kind === "cron"}><dt>Schedule</dt><dd class="mono">{s().schedule}</dd><dt>Next</dt><dd>{s().next && s().next !== "n/a" ? s().next : "not scheduled"}</dd><dt>Last run</dt><dd>{s().last && s().last !== "n/a" ? `${s().last} (${s().result})` : "never"}</dd></Show>
               <Show when={s().running}><Show when={s().MainPID && s().MainPID !== "0"}><dt>Process ID</dt><dd class="mono">{s().MainPID}</dd></Show><dt>Restarts</dt><dd>{s().NRestarts || 0}</dd></Show>
-              <Show when={s().health}><dt>Health check</dt><dd><span class="mono">{s().health}</span> · <Show when={s().healthy !== false} fallback={<span class="danger-text">{(s().healthError || "not answering").replace(`${s().health} `, "")}</span>}>{s().healthy ? "answering" : "not checked"}</Show></dd></Show>
+              <Show when={s().health}><dt>Health check</dt><dd><span class="mono">{s().health}</span> · <Show when={s().healthy !== false} fallback={<span class="danger-text">{(s().healthError || "not answering").replace(`${s().health} `, "")}</span>}>{s().healthy ? "answering" : "checking"}</Show></dd></Show>
               <Show when={s().port}><dt>Port</dt><dd class="mono">{s().port}</dd></Show>
               <Show when={mb(s().MemoryCurrent)}><dt>Memory</dt><dd>{mb(s().MemoryCurrent)}</dd></Show>
               <dt>Folder</dt><dd class="mono">sites/{s().name}</dd>
