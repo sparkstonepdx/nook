@@ -20,8 +20,8 @@ func loginServer(t *testing.T) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st.SetPassword("ada", "correct horse battery", "")
-	st.SetPassword("mo", "correct horse battery", "ada")
+	addLogin(st, "ada", "correct horse battery", "")
+	addLogin(st, "mo", "correct horse battery", "ada")
 	st.SetAccess("mo", Member, []string{"notes", "notes", "../x"})
 	return &Server{Store: st, Socket: "/nonexistent"}
 }
@@ -112,7 +112,7 @@ func TestLoginHandOff(t *testing.T) {
 		t.Errorf("cookie worked on another host: %d", w.Code)
 	}
 	// a password change ends it
-	s.Store.SetPassword("ada", "another long password", "")
+	changePassword(s.Store, "ada", "another long password")
 	if w := do(s, check("notes", notes, c, true)); w.Code != 302 {
 		t.Errorf("cookie outlived a password change: %d", w.Code)
 	}

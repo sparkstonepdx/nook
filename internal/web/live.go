@@ -13,7 +13,9 @@ package web
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -422,8 +424,9 @@ func (s *Server) relay(r io.Reader, sub *liveSub, server string) bool {
 
 // liveAPI is a tab's websocket: a logged-in admin's, from this dashboard's own pages.
 func (s *Server) liveAPI(w http.ResponseWriter, r *http.Request) {
-	me := s.Store.SessionUser(r.Header.Get("Cookie"))
-	if me == "" || !s.Store.Users()[me].Admin() {
+	cookie := r.Header.Get("Cookie")
+	session, login := s.Store.Session(cookie)
+	if !login.Admin() {
 		http.Error(w, "logged out", 401)
 		return
 	}
@@ -435,7 +438,41 @@ func (s *Server) liveAPI(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	(&liveConn{s: s, c: c, me: me, subs: map[string]func(){}, pokes: map[string]func(){}}).run()
+	release, ok := s.Store.hold(cookie, User.Admin, func() { c.Close() })
+	if !ok { // lost it since the check above
+		c.Close()
+		return
+	}
+	defer release()
+	(&liveConn{s: s, c: c, me: session.user, subs: map[string]func(){}, pokes: map[string]func(){}}).run()
+}
+
+// holdLink has the helper keep a stream open for as long as this server is linked with id: its end is the link's.
+func (s *Server) holdLink(id string) (io.ReadCloser, error) {
+	stream, err := rpc.Stream(s.Socket, rpc.Request{Op: "linkHold", By: "link", Params: map[string]string{"id": id}})
+	if err != nil {
+		return nil, err
+	}
+	lines := bufio.NewReader(stream)
+	line, err := lines.ReadBytes('\n')
+	var first struct {
+		Held  bool   `json:"held"`
+		Error string `json:"error"`
+	}
+	if err == nil {
+		err = json.Unmarshal(line, &first)
+	}
+	if err == nil && !first.Held {
+		err = errors.New(cmp.Or(first.Error, "couldn't check the link"))
+	}
+	if err != nil {
+		stream.Close()
+		return nil, err
+	}
+	return struct {
+		io.Reader
+		io.Closer
+	}{lines, stream}, nil
 }
 
 // linkLive is a linked server's websocket: its handshake is signed like any other request to /api/v1/link/.
@@ -465,10 +502,20 @@ func (s *Server) linkLive(w http.ResponseWriter, r *http.Request) {
 		ID, Name string
 	}
 	json.Unmarshal(resp.Data, &l)
+	held, err := s.holdLink(l.ID)
+	if err != nil {
+		apiError(w, 403, "%v", err)
+		return
+	}
+	defer held.Close()
 	c, err := ws.Accept(w, r)
 	if err != nil {
 		return
 	}
+	go func() {
+		io.Copy(io.Discard, held)
+		c.Close()
+	}()
 	log.Printf("live: %s connected", l.Name)
 	(&liveConn{s: s, c: c, me: "link", link: l.ID, subs: map[string]func(){}, pokes: map[string]func(){}}).run()
 }

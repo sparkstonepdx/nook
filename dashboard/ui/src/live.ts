@@ -1,6 +1,6 @@
 import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
-import { server as acting } from "./api";
+import { checkAccess, server as acting } from "./api";
 
 // Live values over one websocket per tab (internal/web/live.go): subscribe to a topic, get its value now and
 // again whenever it changes, until the subscribing component goes. The socket reconnects on its own (1 s, then
@@ -51,6 +51,7 @@ function connect() {
     ready = false;
     if (subs.size) setTimeout(connect, backoff);
     backoff = Math.min(backoff * 2, 15_000);
+    checkAccess();
   };
 }
 

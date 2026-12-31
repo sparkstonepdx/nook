@@ -33,7 +33,7 @@ export default function Invite() {
         <a class="btn btn-secondary" href="/login">Log in anyway</a>
       </Show>
       <Show when={!check.loading && !made()}>
-        <Show when={check()?.valid} fallback={<p>This invite was already used or has expired. Ask an admin for a new one, or run <code>app invite</code> on the server.</p>}>
+        <Show when={check()?.valid} fallback={<p>This invite doesn't work any more. It was used, it ran out, or the person who made it is no longer an admin. Ask an admin for a new one, or run <code>nook-admin invite</code> on the server.</p>}>
           <form onSubmit={submit}>
             <ErrorAlert error={error()} />
             <Field label="Username" hint="2-32 of a-z 0-9 . _ -">

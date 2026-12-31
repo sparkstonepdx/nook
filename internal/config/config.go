@@ -8,7 +8,8 @@ import (
 	"strings"
 )
 
-const (
+// Where everything is. Vars only so tests can move them (configtest); nothing else sets them.
+var (
 	ConfigFile   = "/etc/nook/config"
 	DashboardEnv = "/etc/nook/dashboard.env"
 	UpdateEnv    = "/etc/nook/update.env"

@@ -22,6 +22,13 @@ export async function loadSession() {
   } catch { setUser(null); }
 }
 
+/** The live connection dropped: if that's because this person lost access, take what they had open off the screen. */
+export async function checkAccess() {
+  const session = await api<Session>("/api/session").catch(() => undefined);
+  if (!session) return; // the server can't be reached, which says nothing about access
+  setAdmin(!!session.admin); setMemberApps(session.apps ?? []); setUser(session.user);
+}
+
 // When a login worked but the browser didn't keep its cookie, why, and the way in that does work. Safari keeps no
 // Secure cookie from a page whose certificate it doesn't trust, which is this dashboard at its IP address.
 export function unkeptLogin(): string {

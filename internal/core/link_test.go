@@ -29,8 +29,12 @@ func linkTest(t *testing.T) LinkSelf {
 		}
 		return LinkSelf{ID: serverID(), Name: "admin.alpha.example", URL: "https://admin.alpha.example", Pub: base64.StdEncoding.EncodeToString(k.Public().(ed25519.PublicKey))}, nil
 	}
+	oldAudit, oldKick := auditFile, helperLinksChanged
+	auditFile = func() string { return filepath.Join(dir, "audit.jsonl") }
+	helperLinksChanged = func() error { return nil }
 	t.Cleanup(func() {
 		linkDir, linksFile, serverIDFile, linkSelf, linkBase, linkClient = oldDir, oldFile, oldID, oldSelf, oldBase, oldClient
+		auditFile, helperLinksChanged = oldAudit, oldKick
 	})
 	me, err := linkSelf()
 	if err != nil {
@@ -211,10 +215,6 @@ func TestManagedPolicy(t *testing.T) {
 
 func TestManagedLinking(t *testing.T) {
 	me := linkTest(t)
-	old := auditFile
-	af := filepath.Join(t.TempDir(), "audit.jsonl")
-	auditFile = func() string { return af }
-	t.Cleanup(func() { auditFile = old })
 	h := New(io.Discard)
 	if _, err := h.LinkCode(LinkManaged, "root"); err == nil {
 		t.Fatal("a made-up role was taken")
