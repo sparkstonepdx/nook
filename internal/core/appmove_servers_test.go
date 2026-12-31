@@ -456,6 +456,7 @@ func TestAppThatDoesNotWorkThereGoesBack(t *testing.T) {
 				t.Errorf("job: %+v", job)
 			}
 			w.mustAsk(serverItLeaves, "appMovePutAway", map[string]string{"id": w.job().ID})
+			w.until("the new server has tidied up", func() bool { return w.record(serverItJoins).State.over() })
 			w.begin() // and it can be tried again
 			w.untilJob(jobMoved)
 			w.wantOnly(serverItJoins)
