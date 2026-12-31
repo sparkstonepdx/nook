@@ -3,6 +3,7 @@ package names
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -13,6 +14,7 @@ var (
 	hostRE     = regexp.MustCompile(`^(` + labelRE + `\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
 	keyRE      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	reservedRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	docsPathRE = regexp.MustCompile(`^(\./)?[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}\.md$`)
 	userRE     = regexp.MustCompile(`^[a-z0-9._-]{2,32}$`)
 )
 
@@ -30,6 +32,11 @@ func Host(s string) bool { return len(s) <= 253 && hostRE.MatchString(s) }
 
 // EnvKey reports whether s is a valid environment variable name.
 func EnvKey(s string) bool { return keyRE.MatchString(s) }
+
+// DocsPath reports whether s can be a nook.json's "docs": a Markdown file inside its folder.
+func DocsPath(s string) bool {
+	return docsPathRE.MatchString(s) && !slices.Contains(strings.Split(s, "/"), "..")
+}
 
 // DashboardUser reports whether s is a valid dashboard login name.
 func DashboardUser(s string) bool { return userRE.MatchString(s) }

@@ -312,6 +312,7 @@ func (s *Server) routes() []route {
 	add("GET", "/api/apps/:app/sites/:site/logs", false, helper("siteLogs", p("app", "site"), false))
 	add("GET", "/api/apps/:app/sync-log", false, helper("syncLog", p("app"), false))
 	add("GET", "/api/apps/:app/instructions", false, helper("instructions", p("app", "site"), false))
+	both("GET", "/api/apps/:app/docs", s.appDocs)
 	add("POST", "/api/apps/:app/repo", false, helper("setRepo", p("app", "repo"), false))
 	add("POST", "/api/apps/:app/login", false, helper("setLogin", p("app", "on"), true))
 	add("POST", "/api/apps/:app/ports", false, helper("setPorts", p("app", "ports", "revoke"), true))

@@ -56,6 +56,7 @@ type CatalogApp struct {
 	Binary       string              `json:"binary,omitempty"`    // executable's file name inside the artifact (none for an apt app)
 	Files        map[string]string   `json:"files,omitempty"`     // more files for the site folder (run, config ...)
 	Artifacts    map[string]Artifact `json:"artifacts,omitempty"` // by GOARCH
+	Docs         string              `json:"docs,omitempty"`      // how to use it, as Markdown (appdocs.go); in the catalog repo, the path of the file
 
 	// An app whose files come from apt (#42), official catalog only: apt runs package scripts as root.
 	Apt      *AptSource `json:"apt,omitempty"`
@@ -217,6 +218,9 @@ func (a CatalogApp) check() error {
 		if !envNameRE.MatchString(f.Key) || names.ReservedEnv[f.Key] {
 			return fmt.Errorf("catalog entry %s: bad env %q", a.ID, f.Key)
 		}
+	}
+	if err := a.checkDocs(); err != nil {
+		return err
 	}
 	m := Manifest{Kind: a.kind(), Needs: a.Needs, Provides: a.Provides}
 	return checkServices(&m)

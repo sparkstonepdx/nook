@@ -26,6 +26,7 @@ import Tokens from "./pages/Tokens";
 import Backups from "./pages/Backups";
 import Env from "./pages/Env";
 import Deploy from "./pages/Deploy";
+import Docs from "./pages/Docs";
 import MemberHome from "./pages/MemberHome";
 
 function Shell(props: ParentProps) {
@@ -39,12 +40,16 @@ function Shell(props: ParentProps) {
   return <>{props.children}<ResultSheet /><Notices /></>;
 }
 
+// the one page of an app that people without the dashboard can open too
+const APP_DOCS = /^\/apps\/[^/]+\/docs\/?$/;
+
 // pages that need a login
 function Authed(props: ParentProps) {
+  const loc = useLocation();
   return (
     <Show when={user() !== undefined}>
       <Show when={user()} fallback={<Navigate href={`/login?next=${encodeURIComponent(location.pathname + location.search)}`} />}>
-        <Show when={admin()} fallback={<MemberHome />}>
+        <Show when={admin()} fallback={<Show when={APP_DOCS.test(loc.pathname)} fallback={<MemberHome />}><main class="container page">{props.children}</main></Show>}>
           <Nav />
           <Page>{props.children}</Page>
         </Show>
@@ -80,6 +85,7 @@ render(() => (
       <Route path="/apps/:app/sync-log" component={Logs} />
       <Route path="/apps/:app/env" component={Env} />
       <Route path="/apps/:app/deploy" component={Deploy} />
+      <Route path="/apps/:app/docs" component={Docs} />
       <Route path="/server" component={Server} />
       <Route path="/domains" component={Domains} />
       <Route path="/certificates" component={Certificates} />
