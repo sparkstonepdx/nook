@@ -250,8 +250,8 @@ func OwnCert() func(host string) bool {
 	}
 }
 
-// refreshNested rewrites the wildcard config when the published hosts need a different set of nested wildcards,
-// and reloads Caddy (their tokens are already in its environment). Called after each app's sync.
+// refreshNested rewrites the wildcard config when the published hosts need a different set of nested wildcards
+// (their tokens are already in Caddy's environment). Called before Caddy loads what a sync wrote.
 func refreshNested() {
 	c := loadCerts()
 	if len(c.Wildcards) == 0 {
@@ -267,9 +267,7 @@ func refreshNested() {
 	}
 	if _, err := caddyValidate(); err != nil {
 		config.WriteAtomic(tlsCaddy, old, 0o644)
-		return
 	}
-	systemctl("reload", "caddy")
 }
 
 // wildcardState is what the generated config depends on: each wildcard and whether it's issued.
@@ -552,10 +550,7 @@ func (h *Host) applyCerts(c certsConfig, tokens map[string]string) error {
 	quiet.AdminCaddy()
 	systemctl("daemon-reload")
 	h.say("restarting Caddy (its environment changed; sites are back within seconds)")
-	if err := systemctl("restart", "caddy"); err != nil {
-		return fmt.Errorf("restarting Caddy: %v", err)
-	}
-	return nil
+	return h.restartCaddyNow()
 }
 
 func modeOf(f string) os.FileMode {

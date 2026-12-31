@@ -35,8 +35,8 @@ var signingPub string
 // Version is set by main (from -ldflags at build time).
 var Version = "dev"
 
-const stateFile = config.LibDir + "/update.json"
-const motdFile = config.LibDir + "/update-available"
+var stateFile = config.LibDir + "/update.json"
+var motdFile = config.LibDir + "/update-available"
 
 type Status struct {
 	Current   string `json:"current"`

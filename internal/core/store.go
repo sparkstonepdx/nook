@@ -28,6 +28,7 @@ import (
 
 	"github.com/sparkstonepdx/nook/internal/config"
 	"github.com/sparkstonepdx/nook/internal/names"
+	"github.com/sparkstonepdx/nook/internal/publishing"
 	"github.com/sparkstonepdx/nook/internal/update"
 )
 
@@ -225,9 +226,9 @@ func (h *Host) StoreInstall(o InstallOpts) (err error) {
 	}
 	h.say("installing %s as app %s, site %s", a.Name, o.App, o.Site)
 	j.step(StepDeploy)
-	out, err := deployPackage(o.App, o.Site, pkg)
+	out, answer, err := deployPackage(o.App, o.Site, pkg)
 	h.say("%s", out)
-	if err != nil && !strings.Contains(out, "(cron job)") && !strings.Contains(out, "(service)") && !strings.Contains(out, "(runtime)") {
+	if err != nil {
 		return fmt.Errorf("deploy: %v", err)
 	}
 	savePackage(o.App, a.Version, pkg)
@@ -253,6 +254,10 @@ func (h *Host) StoreInstall(o InstallOpts) (err error) {
 			h.say("%s needs %s: nothing provides it yet; grant it on the Services page", a.Name, s)
 		}
 	}
+	if answer == publishing.AnswerWaiting && stillWaiting(o.App) {
+		h.say("%s is installed. %s", a.Name, uncheckedWhileWaiting)
+		return nil
+	}
 	j.step(StepHealth)
 	if err := healthy(o.App, o.Site, a); err != nil {
 		h.say("warning: %v (it's installed; check its logs)", err)
@@ -261,6 +266,8 @@ func (h *Host) StoreInstall(o InstallOpts) (err error) {
 	}
 	return nil
 }
+
+const uncheckedWhileWaiting = "It goes live when nook has finished earlier changes, so nook hasn't checked that it works. Have a look at it in a few minutes"
 
 // StoreUpdate moves an installed app to the catalog's version, rolling back if it doesn't come up.
 // force reinstalls even when the version is the same.
@@ -296,28 +303,26 @@ func (h *Host) StoreUpdate(app string, force bool) (err error) {
 	}
 	defer done()
 	j.step(StepDeploy)
-	out, derr := deployPackage(app, rec.Site, pkg)
+	out, answer, derr := deployPackage(app, rec.Site, pkg)
 	h.say("%s", out)
 	herr := derr
-	if herr == nil {
+	waiting := herr == nil && answer == publishing.AnswerWaiting
+	if herr == nil && !waiting {
 		j.step(StepHealth)
 		herr = healthy(app, rec.Site, a)
 	}
 	if herr != nil {
 		h.say("%s %s didn't come up (%v); rolling back to %s", app, a.Version, herr, rec.Version)
 		j.step(StepRollback)
-		old, lerr := loadPackage(app, rec.Version)
-		if lerr != nil {
-			return fmt.Errorf("update failed (%v) and there's no saved %s to roll back to: %v", herr, rec.Version, lerr)
-		}
-		if out, err := deployPackage(app, rec.Site, old); err != nil {
-			return fmt.Errorf("update failed (%v) and the rollback failed too: %s %v", herr, out, err)
-		}
-		rec.LastError, rec.Failed = fmt.Sprintf("%s: %v (rolled back)", a.Version, herr), a.Version
+		undone, rerr := rollBack(app, rec)
+		rec.LastError, rec.Failed = fmt.Sprintf("%s: %v (%s)", a.Version, herr, undone), a.Version
 		m[app] = rec
 		writeInstalled(m)
-		update.Notify("nook: "+app+" update rolled back", fmt.Sprintf("%s %s didn't come up (%v); it's back on %s.", app, a.Version, herr, rec.Version))
-		return fmt.Errorf("%s %s didn't come up; rolled back to %s", app, a.Version, rec.Version)
+		if rerr != nil {
+			return fmt.Errorf("update failed (%v), and %s: %v", herr, undone, rerr)
+		}
+		update.Notify("nook: "+app+" update rolled back", fmt.Sprintf("%s %s didn't come up (%v); %s.", app, a.Version, herr, undone))
+		return fmt.Errorf("%s %s didn't come up; %s", app, a.Version, undone)
 	}
 	prev := rec.Version
 	savePackage(app, a.Version, pkg)
@@ -325,8 +330,29 @@ func (h *Host) StoreUpdate(app string, force bool) (err error) {
 	rec.Version, rec.Updated, rec.LastError, rec.Failed = a.Version, time.Now().UTC().Format(time.RFC3339), "", ""
 	m[app] = rec
 	writeInstalled(m)
+	if waiting {
+		h.say("%s %s is in place. %s", app, a.Version, uncheckedWhileWaiting)
+		return nil
+	}
 	h.say("%s is on %s", app, a.Version)
 	return nil
+}
+
+// rollBack puts the version in rec back, and says how that went.
+func rollBack(app string, rec Installed) (string, error) {
+	pkg, err := loadPackage(app, rec.Version)
+	if err != nil {
+		return "there's no saved " + rec.Version + " to roll back to", err
+	}
+	_, answer, err := deployPackage(app, rec.Site, pkg)
+	switch {
+	case err != nil:
+		return "the rollback failed too", err
+	case answer == publishing.AnswerWaiting:
+		return rec.Version + " is back in place and goes live when nook has finished earlier changes", nil
+	default:
+		return "rolled back to " + rec.Version, nil
+	}
 }
 
 // StoreSetPolicy sets how an installed app is updated.
@@ -387,7 +413,7 @@ func (h *Host) StoreCheck() error {
 		}
 		msg := fmt.Sprintf("%s %s is available (installed: %s). Update it on the dashboard's Store page.", a.Name, a.Version, rec.Version)
 		if rec.Failed == a.Version {
-			msg = fmt.Sprintf("%s %s failed its health check and was rolled back to %s; it won't be retried automatically. %s", a.Name, a.Version, rec.Version, rec.LastError)
+			msg = fmt.Sprintf("%s %s didn't work, so nook won't try it again by itself. What happened: %s", a.Name, a.Version, rec.LastError)
 		}
 		update.Notify("nook: update for "+app, msg)
 		m := readInstalled() // fresh: StoreUpdate may have written in the meantime
@@ -566,14 +592,18 @@ func (h *Host) aptUpdate(app string, rec Installed, a CatalogApp) error {
 		return err
 	}
 	defer done()
-	out, err := deployPackage(app, rec.Site, pkg)
+	out, answer, err := deployPackage(app, rec.Site, pkg)
 	h.say("%s", out)
-	if err != nil && !strings.Contains(out, "(service)") && !strings.Contains(out, "(cron job)") && !strings.Contains(out, "(runtime)") {
+	if err != nil {
 		return fmt.Errorf("deploy: %v", err)
 	}
 	h.restartSites(app, RunningSites(app))
 	v := cmp.Or(aptVersion(a), rec.Version)
-	herr := healthy(app, rec.Site, a)
+	waiting := answer == publishing.AnswerWaiting
+	var herr error
+	if !waiting {
+		herr = healthy(app, rec.Site, a)
+	}
 	m := readInstalled()
 	r := m[app]
 	if v != r.Version {
@@ -588,6 +618,10 @@ func (h *Host) aptUpdate(app string, rec Installed, a CatalogApp) error {
 	writeInstalled(m)
 	if herr != nil {
 		return fmt.Errorf("%s %s didn't come up: %v", app, v, herr)
+	}
+	if waiting {
+		h.say("%s %s is in place. %s", app, v, uncheckedWhileWaiting)
+		return nil
 	}
 	h.say("%s is on %s", app, v)
 	return nil

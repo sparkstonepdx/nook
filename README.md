@@ -155,7 +155,10 @@ curl --fail-with-body -sS -H "Authorization: Bearer $NOOK_TOKEN" -F site=@site.t
 | `GET /api/v1/whoami` | which app the token deploys |
 
 - **SITE:** `blog` means `blog.<default domain>`. `client.com` means exactly that hostname, which needs a grant.
-- **Responses:** JSON `{app, site, url, live, kind, output}`. A deploy that didn't go live (not granted, reserved or taken) answers `409`, so `curl --fail-with-body` fails the job.
+- **Responses:** JSON `{app, site, url, live, state, problem, kind, output}`. A deploy that isn't live after 30 seconds answers `409`, so `curl --fail-with-body` fails the job. `state` says which kind it is, and `problem` says why:
+  - `waiting`: not yet. nook is finishing earlier changes, and your files go live after those. Don't deploy again.
+  - `refused`: the site may not use its address (not granted, set aside or taken).
+  - `failed`: something went wrong. `problem` says what, and what to do.
 - **What an upload may contain:** only plain files and folders. Symlinks, devices and paths outside the folder are refused, and the previous build stays up.
 - **Tokens carry the address:** a token is `nook:` then the dashboard's address, then the secret: `nook:admin.example.com/AbC…`. The action needs only the secret. Tokens from nook 1.6 (`nook_admin.example.com/AbC…`) still work as they are; older ones (`nook_AbC…`) need the action's `url` input. A token keeps the address it was made with; if the dashboard moves, make a new one or pass `url`.
 - **Tokens:** make and revoke them on the dashboard's **Deploy** page (it also shows a ready-to-paste workflow) or with `nook-admin token create APP`. A token is shown once; the server keeps only its SHA-256. Wrong tokens are throttled like logins.
@@ -432,7 +435,7 @@ nook-admin update [--check]
 App users, and deploy keys through the SSH gate (`nook`):
 
 ```
-nook site deploy DIR SITE    # atomic swap into sites/SITE; exits 2 if SITE didn't go live
+nook site deploy DIR SITE    # atomic swap into sites/SITE; exits 2 if it's refused, 3 if it isn't live yet (it goes live by itself), 4 if it failed
 nook site deploy --move DIR SITE  # the same, moving DIR in instead of copying it (deploy API and store installs)
 nook site rm SITE            # SITE: "blog" (subdomain of the default domain) or "client.com" (exact)
 nook site restart SITE

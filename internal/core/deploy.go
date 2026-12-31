@@ -11,13 +11,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/sparkstonepdx/nook/internal/config"
 	"github.com/sparkstonepdx/nook/internal/envfile"
-	"github.com/sparkstonepdx/nook/internal/grants"
 	"github.com/sparkstonepdx/nook/internal/names"
+	"github.com/sparkstonepdx/nook/internal/publishing"
 	"github.com/sparkstonepdx/nook/internal/rpc"
 )
 
@@ -51,6 +50,8 @@ type DeployResult struct {
 	Live   bool   `json:"live"`
 	Kind   string `json:"kind,omitempty"`
 	Output string `json:"output"`
+	// live, waiting (not yet: it goes live by itself), refused or failed
+	State publishing.Answer `json:"state"`
 	// set when it isn't live: why, and what to do about it
 	Problem string `json:"problem,omitempty"`
 	// set when the site declares a health path: whether it answered healthy after the deploy
@@ -103,7 +104,8 @@ func DispatchDeploy(req *rpc.Request, file *os.File) rpc.Response {
 	}
 	out, err := u.asAppIn(nil, 64<<10, "site", "deploy", "--move", filepath.Join(u.Home, "builds", name), name)
 	res := DeployResult{App: app, Site: name, URL: "https://" + names.HostOf(name, s.BaseDomain), Output: strings.TrimSpace(string(out))}
-	res.Live = err == nil
+	answer, deployed := deployAnswer(err)
+	res.State, res.Live = answer, answer == publishing.AnswerLive
 	for marker, kind := range map[string]string{"(running app)": "web", "(static)": "static", "(cron job)": "cron", "(service)": "service", "(runtime)": "runtime"} {
 		if strings.Contains(res.Output, marker) {
 			res.Kind = kind
@@ -112,7 +114,7 @@ func DispatchDeploy(req *rpc.Request, file *os.File) rpc.Response {
 	if res.Kind == "cron" || res.Kind == "service" || res.Kind == "runtime" {
 		res.URL = "" // no hostname
 	}
-	if err == nil && (res.Kind == "web" || res.Kind == "service") {
+	if res.Live && (res.Kind == "web" || res.Kind == "service") {
 		if path := SiteHealthPath(app, name); path != "" {
 			res.Health = path
 			herr := waitHealthy(app, name, path, res.Kind == "web", 60*time.Second)
@@ -125,12 +127,11 @@ func DispatchDeploy(req *rpc.Request, file *os.File) rpc.Response {
 			}
 		}
 	}
-	var ee *exec.ExitError
-	if err != nil && !(errors.As(err, &ee) && ee.ExitCode() == 2) {
+	if !deployed {
 		return deployFail(500, "%s", strings.TrimSpace(res.Output+" "+err.Error()))
 	}
 	if !res.Live {
-		res.Problem = notLiveReason(app, names.HostOf(name, s.BaseDomain))
+		res.Problem = notLiveReason(app, name, answer)
 	}
 	r := data(res, nil)
 	if !res.Live {
@@ -139,14 +140,34 @@ func DispatchDeploy(req *rpc.Request, file *os.File) rpc.Response {
 	return r
 }
 
-// notLiveReason says why a site that was just deployed isn't served, and what to do about it.
-func notLiveReason(app, host string) string {
-	h := New(io.Discard)
-	allowed, _ := grants.Load(config.GrantsFile)
-	if refused := h.refuse(app, host, config.LoadDashboard().Host, allowed, otherCaddyFiles(app)); refused != "" {
-		return refused
+// deployAnswer reads how `nook site deploy` ended; false when it couldn't put the files in place at all.
+func deployAnswer(err error) (publishing.Answer, bool) {
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return publishing.AnswerLive, true
+	case errors.As(err, &exit):
+		return publishing.AnswerFrom(exit.ExitCode())
+	default:
+		return "", false
 	}
-	return "nook is still working on earlier changes. Your files arrived and go live after those. If they don't, the app's deploy history on the dashboard says why"
+}
+
+// notLiveReason says why a site that was just deployed isn't live, and what to do about it.
+func notLiveReason(app, site string, answer publishing.Answer) string {
+	if answer == publishing.AnswerWaiting && isUnwatched(app) {
+		return "nook isn't publishing this app's files for now, because the app is being moved or restored. Your files arrived. To publish them here, press Check now on the app's page"
+	}
+	record, _ := publishing.Read(app)
+	if status := record.Sites[site]; status.State.Answer() == answer && status.State != "" {
+		return status.Reason()
+	}
+	switch answer { // the record has moved on since, or a sync hasn't started
+	case publishing.AnswerWaiting:
+		return publishing.Status{State: publishing.Waiting}.Reason()
+	default:
+		return "the app's deploy history on the dashboard says why"
+	}
 }
 
 // undeploy removes a site (normally a preview when its PR closes).
@@ -183,7 +204,7 @@ func tokenApp(req *rpc.Request) rpc.Response {
 // asAppIn runs the nook binary as the app user with stdin, returning stdout (and stderr on failure).
 func (u *AppUser) asAppIn(stdin io.Reader, max int64, args ...string) ([]byte, error) {
 	cmd := exec.Command(config.AppBin, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(u.UID), Gid: uint32(u.GID), Groups: []uint32{}}}
+	cmd.SysProcAttr = asUser(u)
 	cmd.Dir = u.Home
 	cmd.Env = []string{"HOME=" + u.Home, "USER=nook-" + u.Name, "PATH=/usr/local/bin:/usr/bin:/bin"}
 	cmd.Stdin = stdin

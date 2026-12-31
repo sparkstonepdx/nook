@@ -102,11 +102,10 @@ func runtimeEnv(app string) string {
 }
 
 // publishRuntime copies a runtime site root-owned to where apps run it from. Returns true when it changed.
-func (h *Host) publishRuntime(u *AppUser, site string, st *syscall.Stat_t, m Manifest) (bool, error) {
+func (h *Host) publishRuntime(u *AppUser, site string, st *syscall.Stat_t, version string, m Manifest) (bool, error) {
 	app := u.Name
 	dst := runtimeDir(app, site)
 	idFile := filepath.Join(config.StateDir, app+"--"+site+".runtime")
-	id := fmt.Sprintf("%d:%d", st.Ino, st.Mtim.Sec)
 	var links []string
 	for _, spec := range m.Provides {
 		for name, target := range spec.Links {
@@ -114,8 +113,9 @@ func (h *Host) publishRuntime(u *AppUser, site string, st *syscall.Stat_t, m Man
 		}
 	}
 	sort.Strings(links)
-	id += " " + strings.Join(links, ",")
-	if old, err := os.ReadFile(idFile); err == nil && string(old) == id {
+	changed := fmt.Sprintf(":%d %s", st.Mtim.Sec, strings.Join(links, ","))
+	id := version + changed
+	if old, err := os.ReadFile(idFile); err == nil && sameCopy(string(old), version, changed) {
 		if _, err := os.Stat(dst); err == nil {
 			return false, nil
 		}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,10 +16,17 @@ import (
 	"github.com/sparkstonepdx/nook/internal/config"
 	"github.com/sparkstonepdx/nook/internal/grants"
 	"github.com/sparkstonepdx/nook/internal/names"
+	"github.com/sparkstonepdx/nook/internal/publishing"
 )
 
 // AdminCaddy writes /etc/caddy/nook-dashboard.caddy: the dashboard at its address and (unless turned off) the IP.
 func (h *Host) AdminCaddy() error {
+	unlock, err := Lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	h.noticeCaddyRestart()
 	h.S = config.Load()
 	d := config.LoadDashboard()
 	var b strings.Builder
@@ -45,9 +53,7 @@ func (h *Host) AdminCaddy() error {
 		}
 		return fmt.Errorf("Caddy config failed to validate; kept the previous one\n%s", lastLines(out, 5))
 	}
-	if string(old) != b.String() {
-		systemctl("reload", "caddy")
-	}
+	h.loadCaddy() // says so when it doesn't work
 	if d.IPAccess {
 		h.say("dashboard: https://%s:%s (self-signed certificate)", h.S.SSHHost, d.IPPort)
 	}
@@ -72,7 +78,13 @@ func (h *Host) ReloadCaddy() error {
 	if out, err := caddyValidate(); err != nil {
 		return fmt.Errorf("Caddy config doesn't validate:\n%s", lastLines(out, 8))
 	}
-	if err := systemctl("reload", "caddy"); err != nil {
+	unlock, err := Lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	h.noticeCaddyRestart()
+	if err := h.makeCaddyLoad(reloadCaddy); err != nil {
 		return err
 	}
 	h.say("reloaded Caddy")
@@ -123,9 +135,13 @@ func (h *Host) SetDashboardHost(host string) error {
 			}
 		}
 	}
+	before := config.LoadDashboard().Host
 	config.Set(config.DashboardEnv, "DASHBOARD_HOST", host)
 	if err := h.AdminCaddy(); err != nil {
 		return err
+	}
+	for _, app := range refusedOver([]string{before}) { // the old address is free now
+		h.Sync(app)
 	}
 	h.syncLoginApps() // their sites send people to log in at this address
 	return nil
@@ -201,6 +217,7 @@ type SiteInfo struct {
 	Running  bool   `json:"running"`
 	Live     bool   `json:"live"`
 	Refused  string `json:"refused,omitempty"` // why it may not use its address; empty when it isn't live for another reason
+	Failed   string `json:"failed,omitempty"`  // why nook couldn't publish it; empty when it's only waiting
 	Port     string `json:"port"`
 	Active   string `json:"ActiveState,omitempty"`
 	Sub      string `json:"SubState,omitempty"`
@@ -248,21 +265,15 @@ func (h *Host) Overview() map[string]any {
 	h.S = config.Load()
 	gl, _ := grants.Load(config.GrantsFile)
 	dashboardHost := config.LoadDashboard().Host
+	caddyRunning := UnitProps("caddy.service", "ActiveState", "InvocationID")
 	var apps []AppInfo
 	for _, a := range Apps() {
 		u, _ := LookupApp(a)
-		text, _ := os.ReadFile(filepath.Join(config.CaddyAppsDir, a+".caddy"))
-		live, red := caddyfile.Hosts(string(text))
-		liveSet := map[string]bool{}
-		for _, l := range live {
-			liveSet[l] = true
-		}
+		_, red := caddyfile.Hosts(appConfig(a))
+		serving := servedHosts(a, caddyRunning["InvocationID"])
+		record, _ := publishing.Read(a)
 		slice := UnitProps("nook-"+a+".slice", "MemoryCurrent", "MemoryMax", "CPUQuotaPerSecUSec", "TasksCurrent", "TasksMax")
-		watcher := UnitProps("nook-sync@"+a+".path", "ActiveState")["ActiveState"]
-		if watcher == "" {
-			watcher = "?"
-		}
-		info := AppInfo{Name: a, Memory: mb(slice["MemoryCurrent"]), MemoryMax: mb(slice["MemoryMax"]), CPU: slice["CPUQuotaPerSecUSec"], Tasks: slice["TasksCurrent"], TasksMax: slice["TasksMax"], Watcher: watcher, Redirects: red, Sites: []SiteInfo{}, Grants: [][]string{}, Login: AppLogin(a), Ports: orEmpty(GrantedPorts(a)), PortsAsk: orEmpty(askedPorts(a))}
+		info := AppInfo{Name: a, Memory: mb(slice["MemoryCurrent"]), MemoryMax: mb(slice["MemoryMax"]), CPU: slice["CPUQuotaPerSecUSec"], Tasks: slice["TasksCurrent"], TasksMax: slice["TasksMax"], Watcher: watcherState(a), Redirects: red, Sites: []SiteInfo{}, Grants: [][]string{}, Login: AppLogin(a), Ports: orEmpty(GrantedPorts(a)), PortsAsk: orEmpty(askedPorts(a))}
 		if info.Redirects == nil {
 			info.Redirects = []string{}
 		}
@@ -284,7 +295,7 @@ func (h *Host) Overview() map[string]any {
 				}
 				info.Changed = max(info.Changed, st.Mtim.Sec, st.Ctim.Sec)
 				si := SiteInfo{Name: s, Host: names.HostOf(s, h.S.BaseDomain), Kind: "static"}
-				si.Live = liveSet[si.Host]
+				si.Live = slices.Contains(serving, si.Host)
 				timer := filepath.Join("/etc/systemd/system", CronUnit(a, s)+".timer")
 				if t, err := os.ReadFile(timer); err == nil {
 					si.Kind, si.Host = "cron", ""
@@ -312,6 +323,11 @@ func (h *Host) Overview() map[string]any {
 				}
 				if si.Host != "" && !si.Live {
 					si.Refused = h.refuse(a, si.Host, dashboardHost, gl, others)
+					if version, err := publishing.FolderVersion(sites.fd, s); err == nil {
+						if status := record.Of(s, version); status.State.Answer() == publishing.AnswerFailed {
+							si.Failed = status.Reason()
+						}
+					}
 				}
 				if port := PortOf(a, s); port > 0 {
 					si.Port = strconv.Itoa(port)
@@ -328,7 +344,7 @@ func (h *Host) Overview() map[string]any {
 	checkHealth(apps)
 	free, _ := Run("free", "-m")
 	df, _ := Run("df", "-h", "/", "/srv")
-	caddy := UnitProps("caddy.service", "ActiveState")["ActiveState"]
+	caddy := caddyRunning["ActiveState"]
 	if caddy == "" {
 		caddy = "?"
 	}

@@ -156,7 +156,7 @@ func (h *Host) backupOne(c BackupConfig, app string) (AppBackup, error) {
 }
 
 func (h *Host) stopApp(app string) {
-	systemctl("stop", "nook-sync@"+app+".path")
+	stopWatching(app)
 	for _, s := range RunningSites(app) {
 		systemctl("stop", UnitName(app, s))
 	}
@@ -168,7 +168,7 @@ func (h *Host) stopApp(app string) {
 }
 
 func (h *Host) startApp(app string) {
-	systemctl("start", "nook-sync@"+app+".path")
+	watchAgain(app)
 	for _, s := range RunningSites(app) {
 		systemctl("start", UnitName(app, s))
 	}
@@ -279,9 +279,7 @@ func (h *Host) appMoveInLocked(b AppBundle, c BackupConfig) (string, error) {
 		return "", err
 	}
 	systemctl("daemon-reload")
-	if err := systemctl("enable", "--now", "nook-sync@"+b.App+".path"); err != nil {
-		h.say("%s: couldn't start its sites/ watcher", b.App)
-	}
+	watchAgain(b.App)
 	if err := Firewall(); err != nil {
 		h.say("firewall: %v", err)
 	}

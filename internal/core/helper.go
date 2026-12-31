@@ -55,6 +55,9 @@ func ServeHelper() error {
 			log.Print(err)
 		}
 	}()
+	if WatchSites() {
+		go retirePathUnits()
+	}
 	go WatchWildcards()
 	go WatchAppTLS()
 	inHelper = true
@@ -192,7 +195,7 @@ func Dispatch(req *rpc.Request) rpc.Response {
 	case "deleteApp":
 		return command("nook-admin delete "+p["app"], func(h *Host) error { return h.Delete(p["app"], p["confirm"]) })
 	case "syncApp":
-		return command("nook-admin sync "+p["app"], func(h *Host) error { return h.Sync(p["app"]) })
+		return command("nook-admin sync "+p["app"], func(h *Host) error { return h.CheckNow(p["app"]) })
 	case "syncAll":
 		return command("nook-admin sync --all", func(h *Host) error { return h.SyncAll() })
 	case "reloadCaddy":

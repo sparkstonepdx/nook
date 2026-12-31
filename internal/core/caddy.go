@@ -278,7 +278,16 @@ func (h *Host) restartCaddyIfValid() error {
 	if out, err := caddyValidate(); err != nil {
 		return fmt.Errorf("Caddy's config doesn't validate, so it wasn't restarted:\n%s", lastLines(out, 6))
 	}
-	return systemctl("restart", "caddy")
+	return h.restartCaddyNow()
+}
+
+func (h *Host) restartCaddyNow() error {
+	unlock, err := Lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return h.makeCaddyLoad(restartCaddy)
 }
 
 // ---- token checks ----

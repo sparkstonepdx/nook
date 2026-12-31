@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/sparkstonepdx/nook/internal/config"
+	"github.com/sparkstonepdx/nook/internal/publishing"
 	"github.com/sparkstonepdx/nook/internal/update"
 )
 
@@ -254,23 +255,33 @@ func buildSitePackage(a CatalogApp, bin *os.File, w io.Writer) error {
 	return zw.Close()
 }
 
-// deployPackage publishes the package file pkg as app's site, as the app user (the deploy API's path).
-func deployPackage(app, site, pkg string) (string, error) {
+// deployPackage publishes the package file pkg as app's site, as the app user (the deploy API's path). The answer is
+// live or waiting; anything else comes back as an error that says why.
+func deployPackage(app, site, pkg string) (string, publishing.Answer, error) {
 	u, err := LookupApp(app)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	f, err := os.Open(pkg)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer f.Close()
 	s := config.Load()
 	if out, err := u.asAppIn(f, 64<<10, "internal-unpack", site, strconv.FormatInt(s.SiteMaxBytes, 10)); err != nil {
-		return "", fmt.Errorf("%s", cmp.Or(strings.TrimSpace(string(out)), err.Error()))
+		return "", "", fmt.Errorf("%s", cmp.Or(strings.TrimSpace(string(out)), err.Error()))
 	}
 	out, err := u.asAppIn(nil, 64<<10, "site", "deploy", "--move", filepath.Join(u.Home, "builds", site), site)
-	return strings.TrimSpace(string(out)), err
+	said := strings.TrimSpace(string(out))
+	answer, deployed := deployAnswer(err)
+	switch {
+	case !deployed:
+		return said, "", err
+	case answer == publishing.AnswerLive || answer == publishing.AnswerWaiting:
+		return said, answer, nil
+	default:
+		return said, answer, errors.New(notLiveReason(app, site, answer))
+	}
 }
 
 // savePackage keeps a copy of the package for rollbacks.

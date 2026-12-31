@@ -65,9 +65,7 @@ var restoreAddUser = func(app string, uid, gid int) (int, int, error) {
 var restoreFinish = func(h *Host, apps []string) error {
 	systemctl("daemon-reload")
 	for _, a := range apps {
-		if err := systemctl("enable", "--now", "nook-sync@"+a+".path"); err != nil {
-			h.say("%s: couldn't start its sites/ watcher", a)
-		}
+		watchAgain(a)
 	}
 	if err := Firewall(); err != nil {
 		h.say("firewall: %v", err)
@@ -289,5 +287,6 @@ func (h *Host) restoreServerApp(c BackupConfig, from, app string, uid, gid int) 
 		}
 	}
 	os.MkdirAll(filepath.Dir(dst), 0o755)
+	stopWatching(app) // until its settings are back too, and whoever restores it starts it
 	return os.Rename(got, dst)
 }

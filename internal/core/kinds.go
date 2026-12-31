@@ -171,7 +171,7 @@ func CronUnit(app, site string) string { return "nook-cron-" + app + "--" + site
 // writeCron writes the job's service and timer. Returns true when either changed.
 func (h *Host) writeCron(u *AppUser, site string, m Manifest) (bool, error) {
 	app := u.Name
-	base := filepath.Join("/etc/systemd/system", CronUnit(app, site))
+	base := filepath.Join(config.UnitsDir, CronUnit(app, site))
 	log := filepath.Join(config.LogDir, app, site+".log")
 	svc := fmt.Sprintf(`[Unit]
 Description=%[2]s (cron job of app %[1]s)
@@ -219,14 +219,14 @@ func writeIfChanged(path, text string) (bool, error) {
 func (h *Host) stopCron(app, site string) {
 	systemctl("disable", "--now", CronUnit(app, site)+".timer")
 	systemctl("stop", CronUnit(app, site)+".service")
-	os.Remove(filepath.Join("/etc/systemd/system", CronUnit(app, site)+".timer"))
-	os.Remove(filepath.Join("/etc/systemd/system", CronUnit(app, site)+".service"))
+	os.Remove(filepath.Join(config.UnitsDir, CronUnit(app, site)+".timer"))
+	os.Remove(filepath.Join(config.UnitsDir, CronUnit(app, site)+".service"))
 	dropSiteEnv(app, site)
 }
 
 // CronJobs lists the app's cron jobs (by their timer files).
 func CronJobs(app string) []string {
-	files, _ := filepath.Glob(filepath.Join("/etc/systemd/system", "nook-cron-"+app+"--*.timer"))
+	files, _ := filepath.Glob(filepath.Join(config.UnitsDir, "nook-cron-"+app+"--*.timer"))
 	var out []string
 	for _, f := range files {
 		out = append(out, strings.TrimSuffix(strings.TrimPrefix(filepath.Base(f), "nook-cron-"+app+"--"), ".timer"))

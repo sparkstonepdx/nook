@@ -9,9 +9,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sparkstonepdx/nook/internal/caddyfile"
 	"github.com/sparkstonepdx/nook/internal/config"
 	"github.com/sparkstonepdx/nook/internal/grants"
 	"github.com/sparkstonepdx/nook/internal/names"
+	"github.com/sparkstonepdx/nook/internal/publishing"
 	"github.com/sparkstonepdx/nook/internal/token"
 )
 
@@ -192,9 +194,6 @@ func (h *Host) Create(o CreateOpts) (string, error) {
 
 	config.WriteAtomic(filepath.Join("/etc/systemd/system", "nook-"+o.Name+".slice"), []byte(sliceText(o.Name, o.Memory, o.CPU, o.Tasks)), 0o644)
 	systemctl("daemon-reload")
-	if err := systemctl("enable", "--now", "nook-sync@"+o.Name+".path"); err != nil {
-		h.say("warning: could not start the sites/ watcher")
-	}
 
 	gl, _ := grants.Load(config.GrantsFile)
 	g := grants.Grant{App: o.Name, Kind: "sub", Name: h.S.BaseDomain}
@@ -256,7 +255,9 @@ func (h *Host) Delete(app, confirm string) error {
 		return err
 	}
 	defer unlock()
-	systemctl("disable", "--now", "nook-sync@"+app+".path")
+	stopWatching(app)
+	defer watchAgain(app) // a new app with this name is watched
+	h.noticeCaddyRestart()
 	for _, s := range RunningSites(app) {
 		h.stopUnit(app, s)
 	}
@@ -277,6 +278,8 @@ func (h *Host) Delete(app, confirm string) error {
 	}
 	h.dropAppBindings(app)
 	storeForget(app)
+	freed, _ := caddyfile.Hosts(appConfig(app))
+	publishing.Forget(app)
 	for _, p := range []string{
 		filepath.Join(config.CaddyAppsDir, app+".caddy"), filepath.Join(config.EnvDir, app+".env"), filepath.Join(config.EnvDir, app+".user.env"),
 		filepath.Join(config.SSHKeysDir, "nook-"+app),
@@ -294,7 +297,7 @@ func (h *Host) Delete(app, confirm string) error {
 			os.Remove(s)
 		}
 	}
-	systemctl("reload", "caddy")
+	h.publish(refusedOver(freed)) // whoever wanted one of its addresses gets it
 	if _, err := LookupApp(app); err == nil {
 		if out, err := Run("userdel", "nook-"+app); err != nil {
 			h.say("userdel: %s", strings.TrimSpace(out))
