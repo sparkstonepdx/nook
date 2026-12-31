@@ -124,7 +124,8 @@ func (s *Server) linkAPI(w http.ResponseWriter, r *http.Request) {
 			apiError(w, 401, "send the link code's secret as Authorization: Bearer")
 			return
 		}
-		if resp, ok := call("linkHello", rpc.Request{Secret: secret, Set: map[string]string{"body": string(body)}}); ok {
+		admins, _ := json.Marshal(s.Store.Admins())
+		if resp, ok := call("linkHello", rpc.Request{Secret: secret, Set: map[string]string{"body": string(body), "admins": string(admins)}}); ok {
 			s.kickUserSync() // a server just linked with this one
 			w.Header().Set("Content-Type", "application/json")
 			w.Write(resp.Data)
@@ -159,10 +160,22 @@ func (s *Server) linkAPI(w http.ResponseWriter, r *http.Request) {
 			apiError(w, 400, "bad request")
 			return
 		}
-		if s.Store.Merge(in) {
+		changed, err := s.Store.Merge(in)
+		if err != nil {
+			log.Printf("saving merged logins: %v", err)
+			apiError(w, 500, "couldn't save logins")
+			return
+		}
+		if changed {
 			s.Store.changed() // and on to this server's other links
 		}
-		writeJSON(w, 200, s.Store.Export())
+		out, err := s.Store.Export()
+		if err != nil {
+			log.Printf("reading logins: %v", err)
+			apiError(w, 500, "couldn't read logins")
+			return
+		}
+		writeJSON(w, 200, out)
 	case "update":
 		if _, ok := call("linkUpdate", signed); ok {
 			writeJSON(w, 200, map[string]any{})
@@ -184,11 +197,16 @@ func (s *Server) linkAPI(w http.ResponseWriter, r *http.Request) {
 
 // SyncUsers swaps logins with every linked server of your own: each takes the other's newer changes.
 func (s *Server) SyncUsers() (failed bool) {
+	export, err := s.Store.Export()
+	if err != nil {
+		log.Printf("reading logins: %v", err)
+		return true
+	}
 	for _, l := range s.links().Links {
 		if l.Kind != "same" {
 			continue
 		}
-		b, _ := json.Marshal(s.Store.Export())
+		b, _ := json.Marshal(export)
 		out, err := s.linkSend(l.ID, "/api/v1/link/users", b, time.Minute)
 		if err != nil {
 			log.Printf("logins with %s: %v", l.Name, err)
@@ -196,8 +214,12 @@ func (s *Server) SyncUsers() (failed bool) {
 			continue
 		}
 		var in UsersExport
-		if json.Unmarshal(out, &in) == nil {
-			s.Store.Merge(in)
+		if json.Unmarshal(out, &in) != nil {
+			continue
+		}
+		if _, err := s.Store.Merge(in); err != nil {
+			log.Printf("saving logins from %s: %v", l.Name, err)
+			failed = true
 		}
 	}
 	return failed

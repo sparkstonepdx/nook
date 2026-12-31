@@ -4,6 +4,7 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -39,6 +40,8 @@ type Server struct {
 
 	live *hub // the live watchers (live.go)
 
+	zipped zippedAssets // the dashboard's scripts and styles, compressed (compress.go)
+
 	userSyncOnce sync.Once
 	userSyncCh   chan struct{} // wakes RunUserSync (link.go)
 }
@@ -59,6 +62,8 @@ var security = map[string]string{
 	"Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 }
 
+const inviteNoGood = "This invite doesn't work any more. It was used, it ran out, or the person who made it is no longer an admin. Ask for a new one."
+
 type httpError struct {
 	status int
 	msg    string
@@ -67,13 +72,21 @@ type httpError struct {
 func (e httpError) Error() string       { return e.msg }
 func fail(status int, msg string) error { return httpError{status, msg} }
 
+// saveFailed keeps the file path out of the response; the log has the detail.
+func saveFailed(err error) error {
+	log.Printf("saving logins: %v", err)
+	return fail(500, "Couldn't save that.")
+}
+
 type ctx struct {
-	w      http.ResponseWriter
-	r      *http.Request
-	me     string
-	ip     string
-	body   map[string]any
-	params map[string]string
+	w       http.ResponseWriter
+	r       *http.Request
+	me      string
+	session dashboardSession
+	login   User // me's, as it was when the request was let in
+	ip      string
+	body    map[string]any
+	params  map[string]string
 }
 
 func (c *ctx) str(k string) string {
@@ -114,23 +127,24 @@ func (s *Server) routes() []route {
 		if c.me == "" {
 			return map[string]any{"user": nil}, nil
 		}
-		u := s.Store.Users()[c.me]
-		return map[string]any{"user": c.me, "admin": u.Admin(), "apps": orEmpty(u.Apps)}, nil
+		return map[string]any{"user": c.me, "admin": c.login.Admin(), "apps": orEmpty(c.login.Apps)}, nil
 	})
 	add("POST", "/api/login", true, func(c *ctx) (any, error) {
 		user := c.str("user")
 		if err := s.throttled(c.ip); err != nil {
 			return nil, err
 		}
-		if !s.Store.CheckPassword(user, c.str("password")) {
+		u, ok := s.Store.CheckPassword(user, c.str("password"))
+		if !ok {
 			s.failed(c.ip)
 			return nil, fail(401, "Wrong username or password.")
 		}
 		s.succeeded(c.ip)
-		c.w.Header().Add("Set-Cookie", s.Store.SessionCookie(user, s.Store.Users()[user].Gen))
+		c.w.Header().Add("Set-Cookie", s.Store.SessionCookie(user, u.Gen))
 		return map[string]any{"user": user}, nil
 	})
 	add("POST", "/api/logout", true, func(c *ctx) (any, error) {
+		s.Store.endSession(c.r.Header.Get("Cookie"))
 		c.w.Header().Add("Set-Cookie", ClearCookie)
 		return map[string]any{}, nil
 	})
@@ -144,7 +158,7 @@ func (s *Server) routes() []route {
 		}
 		if !s.Store.InviteValid(c.str("token")) {
 			s.failed(c.ip)
-			return nil, fail(410, "This invite was already used or has expired.")
+			return nil, fail(410, inviteNoGood)
 		}
 		switch {
 		case !names.DashboardUser(user):
@@ -156,13 +170,14 @@ func (s *Server) routes() []route {
 		case pw != c.str("password2"):
 			return nil, fail(400, "Passwords don't match.")
 		}
-		inv, ok := s.Store.UseInvite(c.str("token"))
-		if !ok {
-			return nil, fail(410, "This invite was already used or has expired.")
-		}
-		u := s.Store.SetPassword(user, pw, inv.By)
-		if inv.Role == Member {
-			s.Store.SetAccess(user, Member, inv.Apps)
+		u, err := s.Store.RedeemInvite(c.str("token"), user, pw)
+		switch {
+		case errors.Is(err, ErrInviteSpent):
+			return nil, fail(410, inviteNoGood)
+		case errors.Is(err, ErrNameTaken):
+			return nil, fail(400, "That username is taken.")
+		case err != nil:
+			return nil, saveFailed(err)
 		}
 		c.w.Header().Add("Set-Cookie", s.Store.SessionCookie(user, u.Gen))
 		return map[string]any{"user": user}, nil
@@ -185,7 +200,11 @@ func (s *Server) routes() []route {
 			return nil, fail(400, "You can't change your own access.")
 		}
 		role, apps := c.role()
-		if !s.Store.SetAccess(c.params["user"], role, apps) {
+		found, err := s.Store.SetAccess(c.params["user"], role, apps)
+		if err != nil {
+			return nil, saveFailed(err)
+		}
+		if !found {
 			return nil, fail(404, "No such user.")
 		}
 		return map[string]any{}, nil
@@ -194,7 +213,11 @@ func (s *Server) routes() []route {
 		if c.params["user"] == c.me {
 			return nil, fail(400, "You can't remove yourself.")
 		}
-		if !s.Store.Remove(c.params["user"]) {
+		found, err := s.Store.Remove(c.params["user"])
+		if err != nil {
+			return nil, saveFailed(err)
+		}
+		if !found {
 			return nil, fail(404, "No such user.")
 		}
 		return map[string]any{}, nil
@@ -204,8 +227,14 @@ func (s *Server) routes() []route {
 		if len(pw) < 12 || pw != c.str("password2") {
 			return nil, fail(400, "Passwords must match and be 12+ characters.")
 		}
-		u := s.Store.SetPassword(c.me, pw, "")
-		c.w.Header().Add("Set-Cookie", s.Store.SessionCookie(c.me, u.Gen))
+		cookie, err := s.Store.SetPassword(c.session, pw)
+		if errors.Is(err, ErrNoLogin) || errors.Is(err, ErrSessionEnded) {
+			return nil, fail(401, "You've been logged out, so your password wasn't changed.")
+		}
+		if err != nil {
+			return nil, saveFailed(err)
+		}
+		c.w.Header().Add("Set-Cookie", cookie)
 		return map[string]any{}, nil
 	})
 	// --- everything else goes to the root helper ---
@@ -282,7 +311,7 @@ func (s *Server) routes() []route {
 		}
 	}
 	add("GET", "/api/overview", false, helper("overview", nil, false))
-	add("GET", "/api/headroom", false, helper("headroom", p("range"), false))
+	add("GET", "/api/headroom", false, helper("headroom", p("range", "charts"), false))
 	add("POST", "/api/apps/:app/limits", false, helper("setLimits", p("app", "memory", "cpu", "tasks"), true))
 	add("POST", "/api/apps", false, helper("createApp", p("name", "memory", "cpu", "tasks", "repo"), true))
 	add("POST", "/api/apps/:app/delete", false, helper("deleteApp", p("app", "confirm"), true))
@@ -293,6 +322,7 @@ func (s *Server) routes() []route {
 	add("GET", "/api/apps/:app/sites/:site/logs", false, helper("siteLogs", p("app", "site"), false))
 	add("GET", "/api/apps/:app/sync-log", false, helper("syncLog", p("app"), false))
 	add("GET", "/api/apps/:app/instructions", false, helper("instructions", p("app", "site"), false))
+	both("GET", "/api/apps/:app/docs", s.appDocs)
 	add("POST", "/api/apps/:app/repo", false, helper("setRepo", p("app", "repo"), false))
 	add("POST", "/api/apps/:app/login", false, helper("setLogin", p("app", "on"), true))
 	add("POST", "/api/apps/:app/ports", false, helper("setPorts", p("app", "ports", "revoke"), true))
@@ -343,7 +373,7 @@ func (s *Server) routes() []route {
 		if err != nil {
 			return nil, fail(502, err.Error())
 		}
-		if u := s.Store.Users()[c.me]; !u.Admin() {
+		if u := c.login; !u.Admin() {
 			// a member's launcher: the sites of their apps, without which app serves them
 			mine := []card{}
 			for _, cd := range cs {
@@ -382,6 +412,10 @@ func (s *Server) routes() []route {
 	add("GET", "/api/apps/:app/tokens", false, helper("tokenList", p("app"), false))
 	add("POST", "/api/apps/:app/tokens", false, helper("tokenCreate", p("app", "label"), false))
 	add("POST", "/api/apps/:app/tokens/:id/revoke", false, helper("tokenRevoke", p("app", "id"), false))
+	both("GET", "/api/app-tokens", s.appTokens("appTokens"))
+	both("POST", "/api/app-tokens", s.appTokens("appTokenCreate", "app", "site", "label", "for", "scopes"))
+	both("POST", "/api/app-tokens/:id/revoke", s.appTokens("appTokenRevoke", "id"))
+	add("POST", "/api/names/:name/release", false, helper("nameRelease", p("name"), false))
 	add("GET", "/api/apps/:app/env", false, helper("envGet", p("app", "scope"), false))
 	add("POST", "/api/apps/:app/env", false, helper("envApply", p("app", "scope"), true))
 	add("GET", "/api/domains", false, helper("domains", nil, false))
@@ -609,7 +643,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	c.me = s.Store.SessionUser(r.Header.Get("Cookie"))
+	c.session, c.login = s.Store.Session(r.Header.Get("Cookie"))
+	c.me = c.session.user
 	for _, rt := range s.routes() {
 		if rt.method != r.Method {
 			continue
@@ -622,7 +657,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 401, map[string]string{"error": "Logged out."})
 			return
 		}
-		if !rt.open && !rt.member && !s.Store.Users()[c.me].Admin() {
+		if !rt.open && !rt.member && !c.login.Admin() {
 			writeJSON(w, 403, map[string]string{"error": "Only admins can do that."})
 			return
 		}
@@ -675,6 +710,11 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 func (s *Server) serveUI(w http.ResponseWriter, r *http.Request) {
 	p := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
 	data, err := fs.ReadFile(s.UI, p)
+	if err != nil && strings.HasPrefix(p, "assets/") { // from another build: a page in place of a script would only confuse
+		w.Header().Set("Cache-Control", "no-store")
+		http.NotFound(w, r)
+		return
+	}
 	if p == "" || err != nil {
 		p = "index.html" // SPA fallback
 		data, err = fs.ReadFile(s.UI, p)
@@ -687,6 +727,13 @@ func (s *Server) serveUI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", types[path.Ext(p)])
 	if strings.HasPrefix(p, "assets/") {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		if ext := path.Ext(p); ext == ".js" || ext == ".css" {
+			w.Header().Set("Vary", "Accept-Encoding")
+			if acceptsGzip(r) {
+				w.Header().Set("Content-Encoding", "gzip")
+				data = s.zipped.of(p, data)
+			}
+		}
 	} else {
 		w.Header().Set("Cache-Control", "no-cache")
 	}

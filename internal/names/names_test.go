@@ -41,7 +41,7 @@ func TestPreviewOf(t *testing.T) {
 		{"pr-12.myapp.x.com", "myapp", 12, true, true},
 		{"pr-3.client.com", "client.com", 3, true, true},
 		{"pr-3.blog.client.com", "blog.client.com", 3, true, true},
-		{"myapp-pr-12", "myapp", 12, true, false}, // the name before 1.62
+		{"myapp-pr-12", "myapp", 12, true, false}, // the name before 1.79
 		{"client.com", "", 0, false, false},
 		{"my-pr-app", "", 0, false, false},
 		{"pr-x.client.com", "", 0, false, false},

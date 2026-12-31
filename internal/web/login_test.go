@@ -20,8 +20,8 @@ func loginServer(t *testing.T) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st.SetPassword("ada", "correct horse battery", "")
-	st.SetPassword("mo", "correct horse battery", "ada")
+	addLogin(st, "ada", "correct horse battery", "")
+	addLogin(st, "mo", "correct horse battery", "ada")
 	st.SetAccess("mo", Member, []string{"notes", "notes", "../x"})
 	return &Server{Store: st, Socket: "/nonexistent"}
 }
@@ -112,7 +112,7 @@ func TestLoginHandOff(t *testing.T) {
 		t.Errorf("cookie worked on another host: %d", w.Code)
 	}
 	// a password change ends it
-	s.Store.SetPassword("ada", "another long password", "")
+	changePassword(s.Store, "ada", "another long password")
 	if w := do(s, check("notes", notes, c, true)); w.Code != 302 {
 		t.Errorf("cookie outlived a password change: %d", w.Code)
 	}
@@ -234,12 +234,12 @@ func TestMembersAPI(t *testing.T) {
 
 func TestMemberInvite(t *testing.T) {
 	s := loginServer(t)
-	inv, ok := s.Store.UseInvite(s.Store.MakeRoleInvite("ada", Member, []string{"notes", "blog"}))
-	if !ok || inv.Role != Member || strings.Join(inv.Apps, ",") != "blog,notes" {
-		t.Fatalf("member invite: %+v %v", inv, ok)
+	u, err := s.Store.RedeemInvite(s.Store.MakeRoleInvite("ada", Member, []string{"notes", "blog"}), "kit", "correct horse battery")
+	if err != nil || u.Role != Member || strings.Join(u.Apps, ",") != "blog,notes" {
+		t.Fatalf("member invite: %+v %v", u, err)
 	}
-	inv, ok = s.Store.UseInvite(s.Store.MakeInvite("ada"))
-	if !ok || inv.Role != "" {
-		t.Fatalf("admin invite: %+v %v", inv, ok)
+	u, err = s.Store.RedeemInvite(s.Store.MakeInvite("ada"), "lee", "correct horse battery")
+	if err != nil || !u.Admin() {
+		t.Fatalf("admin invite: %+v %v", u, err)
 	}
 }

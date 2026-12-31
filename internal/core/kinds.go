@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/sparkstonepdx/nook/internal/config"
+	"github.com/sparkstonepdx/nook/internal/names"
 	"github.com/sparkstonepdx/nook/internal/schedule"
 )
 
@@ -36,18 +37,22 @@ type Manifest struct {
 	Provides map[string]ProvideSpec `json:"provides,omitempty"` // services: interfaces it implements
 	Health   string                 `json:"health,omitempty"`   // web and service: a path that answers under 400 when it's working
 	CORS     bool                   `json:"cors,omitempty"`     // static: any origin may read its files (Access-Control-Allow-Origin: *)
+	GRPC     bool                   `json:"grpc,omitempty"`     // web: gRPC requests go to it over h2c (HTTP/2 without TLS), on the same $PORT
 	Auth     string                 `json:"auth,omitempty"`     // web: "nook-token" lets in only requests with a deploy token from this server; "nook-login" also lets in dashboard users allowed on the app
 	Open     []string               `json:"open,omitempty"`     // with auth: paths anyone may reach without a token, like "/v1/subscribe/*"
 	// OwnTokens (with auth): a request whose Authorization isn't one of nook's tokens goes on to the app with it, for
 	// the app to check its own tokens; without one, nook's login or token check stands as before.
-	OwnTokens bool         `json:"ownTokens,omitempty"`
-	Listen    string       `json:"listen,omitempty"`  // "any": may listen on unprivileged ports outside nook's app range too (CI runners)
-	Backup    *BackupSpec  `json:"backup,omitempty"`  // what a backup runs first, and leaves out (backup.go)
-	Sandbox   *SandboxSpec `json:"sandbox,omitempty"` // {"syscalls": "strict"}: the system call filter (opt-in while it's tried app by app)
-	Ports     []int        `json:"ports,omitempty"`   // web and service: public ports it listens on itself, once granted (publicports.go)
-	TLS       bool         `json:"tls,omitempty"`     // web: its hostname's certificate from Caddy, for TLS it serves itself (apptls.go)
-	DNS       string       `json:"dns,omitempty"`     // web and service: a script printing the DNS records its port domains need (dns.go)
-	calendar  string
+	OwnTokens bool `json:"ownTokens,omitempty"`
+	// Tokens (with auth): nook makes and checks tokens for this app, with scopes the app names (apptokens.go).
+	Tokens   *TokenSpec   `json:"tokens,omitempty"`
+	Listen   string       `json:"listen,omitempty"`  // "any": may listen on unprivileged ports outside nook's app range too (CI runners)
+	Backup   *BackupSpec  `json:"backup,omitempty"`  // what a backup runs first, and leaves out (backup.go)
+	Sandbox  *SandboxSpec `json:"sandbox,omitempty"` // {"syscalls": "strict"}: the system call filter (opt-in while it's tried app by app)
+	Ports    []PublicPort `json:"ports,omitempty"`   // web and service: public ports it listens on itself, once granted (publicports.go)
+	TLS      bool         `json:"tls,omitempty"`     // web: its hostname's certificate from Caddy, for TLS it serves itself (apptls.go)
+	DNS      string       `json:"dns,omitempty"`     // web and service: a script printing the DNS records its port domains need (dns.go)
+	Docs     string       `json:"docs,omitempty"`    // a Markdown file in the site folder: how to use the app, shown on the dashboard (appdocs.go)
+	calendar string
 }
 
 // SandboxSpec is a site's nook.json "sandbox". Syscalls "strict" turns on the system call filter (#34): systemd's
@@ -84,6 +89,14 @@ func (u *AppUser) readManifest(site string) (Manifest, error) {
 	if m.OwnTokens && m.Auth == "" {
 		return m, fmt.Errorf(`nook.json: ownTokens goes with "auth"`)
 	}
+	if m.Tokens != nil {
+		if m.Auth == "" {
+			return m, fmt.Errorf(`nook.json: tokens goes with "auth"`)
+		}
+		if err := m.Tokens.check(); err != nil {
+			return m, fmt.Errorf("nook.json: %v", err)
+		}
+	}
 	if m.Sandbox != nil && m.Sandbox.Syscalls != "" && m.Sandbox.Syscalls != "strict" {
 		return m, fmt.Errorf(`nook.json: sandbox.syscalls can only be "strict", not %q`, m.Sandbox.Syscalls)
 	}
@@ -110,10 +123,16 @@ func (u *AppUser) readManifest(site string) (Manifest, error) {
 	if m.DNS != "" && (!hookRE.MatchString(m.DNS) || strings.Contains(m.DNS, "..")) {
 		return m, fmt.Errorf("nook.json: dns is a script in the site folder, like ./dns.sh, not %q", m.DNS)
 	}
+	if m.Docs != "" && !names.DocsPath(m.Docs) {
+		return m, fmt.Errorf("nook.json: docs is a Markdown file in the site folder, like docs.md, not %q", m.Docs)
+	}
 	for _, p := range m.Ports {
-		if p < 1 || p > 65535 {
-			return m, fmt.Errorf("nook.json: %d isn't a port", p)
+		if p.Number < 1 || p.Number > 65535 {
+			return m, fmt.Errorf("nook.json: %s isn't a port", p)
 		}
+	}
+	if m.GRPC && m.Kind != "" && m.Kind != "web" {
+		return m, fmt.Errorf("nook.json: grpc is for web sites; Caddy sends nothing to a %s", m.Kind)
 	}
 	if m.Auth != "" && m.Kind != "" && m.Kind != "web" {
 		return m, fmt.Errorf("nook.json: auth is for web sites; a %s has no address to protect", m.Kind)

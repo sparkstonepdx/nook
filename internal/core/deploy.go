@@ -16,6 +16,7 @@ import (
 
 	"github.com/sparkstonepdx/nook/internal/config"
 	"github.com/sparkstonepdx/nook/internal/envfile"
+	"github.com/sparkstonepdx/nook/internal/grants"
 	"github.com/sparkstonepdx/nook/internal/names"
 	"github.com/sparkstonepdx/nook/internal/rpc"
 )
@@ -50,6 +51,8 @@ type DeployResult struct {
 	Live   bool   `json:"live"`
 	Kind   string `json:"kind,omitempty"`
 	Output string `json:"output"`
+	// set when it isn't live: why, and what to do about it
+	Problem string `json:"problem,omitempty"`
 	// set when the site declares a health path: whether it answered healthy after the deploy
 	Health  string `json:"health,omitempty"`
 	Healthy *bool  `json:"healthy,omitempty"`
@@ -102,7 +105,7 @@ func DispatchDeploy(req *rpc.Request, file *os.File) rpc.Response {
 	res := DeployResult{App: app, Site: name, URL: "https://" + names.HostOf(name, s.BaseDomain), Output: strings.TrimSpace(string(out))}
 	res.Live = err == nil
 	if legacy := u.legacyPreview(req.Params["site"], req.Params["pr"]); res.Live && legacy != "" {
-		u.asAppIn(nil, 64<<10, "site", "rm", legacy) // the same preview under its pre-1.62 name
+		u.asAppIn(nil, 64<<10, "site", "rm", legacy) // the same preview under its pre-1.79 name
 	}
 	for marker, kind := range map[string]string{"(running app)": "web", "(static)": "static", "(cron job)": "cron", "(service)": "service", "(runtime)": "runtime"} {
 		if strings.Contains(res.Output, marker) {
@@ -129,11 +132,24 @@ func DispatchDeploy(req *rpc.Request, file *os.File) rpc.Response {
 	if err != nil && !(errors.As(err, &ee) && ee.ExitCode() == 2) {
 		return deployFail(500, "%s", strings.TrimSpace(res.Output+" "+err.Error()))
 	}
+	if !res.Live {
+		res.Problem = notLiveReason(app, names.HostOf(name, s.BaseDomain))
+	}
 	r := data(res, nil)
 	if !res.Live {
-		r.Status = 409 // deployed but not served: the app isn't granted that hostname
+		r.Status = 409 // deployed but not served
 	}
 	return r
+}
+
+// notLiveReason says why a site that was just deployed isn't served, and what to do about it.
+func notLiveReason(app, host string) string {
+	h := New(io.Discard)
+	allowed, _ := grants.Load(config.GrantsFile)
+	if refused := h.refuse(app, host, config.LoadDashboard().Host, allowed, otherCaddyFiles(app)); refused != "" {
+		return refused
+	}
+	return "nook is still working on earlier changes. Your files arrived and go live after those. If they don't, the app's deploy history on the dashboard says why"
 }
 
 // undeploy removes a site (normally a preview when its PR closes).
@@ -150,7 +166,7 @@ func undeploy(req *rpc.Request) rpc.Response {
 	if err != nil {
 		return deployFail(400, "%v", err)
 	}
-	// a preview made before nook 1.62 has its old name: remove that one too, or only it when it's all there is
+	// a preview made before nook 1.79 has its old name: remove that one too, or only it when it's all there is
 	gone := []string{name}
 	if legacy := u.legacyPreview(req.Params["site"], req.Params["pr"]); legacy != "" {
 		if u.hasSite(name) {
@@ -176,7 +192,7 @@ func (u *AppUser) hasSite(site string) bool {
 	return err == nil
 }
 
-// legacyPreview is the pre-1.62 name of a plain site's preview when the app still has one, else "".
+// legacyPreview is the pre-1.79 name of a plain site's preview when the app still has one, else "".
 func (u *AppUser) legacyPreview(site, pr string) string {
 	n, err := strconv.Atoi(pr)
 	if err != nil || n < 1 {

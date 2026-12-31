@@ -1,10 +1,10 @@
 import { For, Show, createResource, createSignal } from "solid-js";
 import { api, runCmd } from "./api";
 import { Confirm, StatusBadge } from "./components";
-import { ago } from "./format";
+import { ago, listOf } from "./format";
 
 type Pkg = { name: string; from: string; to: string; security: boolean; app?: string };
-type SystemStatus = {
+export type SystemStatus = {
   os: string; kernel: string; packages: Pkg[]; security: number; restart: boolean; restartWhy?: string; auto: boolean;
   checkedAt?: string; updatedAt?: string; error?: string; upSince?: string; held?: string[]; stale: string[];
 };
@@ -59,7 +59,7 @@ export function SystemUpdates() {
             <Show when={st().restart}>
               <li class="row">
                 <span class="status-dot status-watch" aria-hidden="true" />
-                <span class="row-main"><span>Restart needed</span><small>{st().restartWhy}. Sites are down for the minute or so it takes.</small></span>
+                <span class="row-main"><span>The server needs a restart</span><small>Your sites will be down for the minute or so it takes. Why: {st().restartWhy}.</small></span>
                 <span class="row-end">
                   <Confirm label="Restart server" ask="Restart the server? Every site goes down until it's back." yes="Restart"
                     onYes={() => act("restart", "Restarting the server; this page comes back when it's up", "/api/system/restart", { confirm: "restart" })} />
@@ -69,7 +69,7 @@ export function SystemUpdates() {
             <Show when={st().stale.length}>
               <li class="row">
                 <span class="status-dot status-watch" aria-hidden="true" />
-                <span class="row-main"><span>Still on replaced libraries</span><small>{st().stale.map(unitLabel).join(", ")} {st().stale.length === 1 ? "keeps" : "keep"} running the old code until restarted; the next update restarts {st().stale.length === 1 ? "it" : "them"}.</small></span>
+                <span class="row-main"><span>Not everything is on the new versions yet</span><small>The next update restarts {listOf(st().stale.map(unitLabel))}.</small></span>
               </li>
             </Show>
           </ul>
@@ -91,7 +91,7 @@ export function SystemUpdates() {
           </Show>
           <label class="switch-row">
             <input type="checkbox" role="switch" checked={st().auto} onChange={(e) => act("auto", e.currentTarget.checked ? "Security fixes install by themselves" : "Security fixes wait for you", "/api/system/auto", { on: e.currentTarget.checked })} />
-            <span><span>Install security fixes by themselves</span><small>Once a day, with nook's own update check. Other updates and restarts still wait for you.</small></span>
+            <span><span>Install security fixes by themselves</span><small>Once a day. Other updates and restarts still wait for you.</small></span>
           </label>
         </div>
       )}

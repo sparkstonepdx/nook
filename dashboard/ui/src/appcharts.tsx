@@ -85,7 +85,7 @@ export function AppCharts(props: { app: string; onLimits: (app: string) => void 
   const cpuTrend = () => {
     const a = t()!;
     if (a.cpuPoints.length < 2) return "Measured every 5 minutes; the line shows after 10";
-    return `${Math.round(a.cpu)}% of a core on average today · peak ${cpuPeak()}% this week${cpuNear() ? " · held back by its limit at times" : ""}`;
+    return `${Math.round(a.cpu)}% on average today, ${cpuPeak()}% at its busiest this week${cpuNear() ? ". Its limit slows it down at times" : ""}`;
   };
   const parts = () => {
     const p = t()?.diskParts;

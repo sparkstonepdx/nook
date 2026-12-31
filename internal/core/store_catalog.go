@@ -26,32 +26,38 @@ type Artifact struct {
 }
 
 type CatalogApp struct {
-	ID          string              `json:"id"`
-	Name        string              `json:"name"`
-	Description string              `json:"description"`
-	Homepage    string              `json:"homepage,omitempty"`
-	Repo        string              `json:"repo,omitempty"` // the original project's source, set by catalog-build from source.github
-	Icon        *Image              `json:"icon,omitempty"`
-	Screenshots []Image             `json:"screenshots,omitempty"`
-	License     string              `json:"license,omitempty"`
-	Version     string              `json:"version"`
-	Kind        string              `json:"kind,omitempty"` // web (default), service, cron, runtime
-	Site        string              `json:"site,omitempty"` // default site name (default: the id)
-	Schedule    string              `json:"schedule,omitempty"`
-	Health      string              `json:"health,omitempty"`    // path answering < 400 when it's up
-	Auth        string              `json:"auth,omitempty"`      // "nook-token": only requests with a deploy token from this server; "nook-login": those or a nook login
-	Open        []string            `json:"open,omitempty"`      // with auth: paths that skip the token check
-	OwnTokens   bool                `json:"ownTokens,omitempty"` // with auth: the app checks tokens that aren't nook's
-	Listen      string              `json:"listen,omitempty"`    // "any": may listen on ports outside nook's app range (CI runners)
-	Ports       []int               `json:"ports,omitempty"`     // public ports it listens on itself (mail); installing grants them
-	Memory      string              `json:"memory,omitempty"`
-	CPU         string              `json:"cpu,omitempty"`
-	Tasks       string              `json:"tasks,omitempty"` // processes and threads, all together (TasksMax); a build runner needs thousands
-	Needs       []string            `json:"needs,omitempty"`
-	Env         []EnvField          `json:"env,omitempty"`
-	Binary      string              `json:"binary,omitempty"`    // executable's file name inside the artifact (none for an apt app)
-	Files       map[string]string   `json:"files,omitempty"`     // more files for the site folder (run, config ...)
-	Artifacts   map[string]Artifact `json:"artifacts,omitempty"` // by GOARCH
+	ID           string              `json:"id"`
+	Name         string              `json:"name"`
+	Description  string              `json:"description"`
+	Homepage     string              `json:"homepage,omitempty"`
+	Repo         string              `json:"repo,omitempty"` // the original project's source, set by catalog-build from source.github
+	Icon         *Image              `json:"icon,omitempty"`
+	Screenshots  []Image             `json:"screenshots,omitempty"`
+	License      string              `json:"license,omitempty"`
+	Version      string              `json:"version"`
+	Nook         string              `json:"nook,omitempty"`         // the oldest nook it works on, like 1.64.0 (catalog_index.go)
+	Experimental bool                `json:"experimental,omitempty"` // new or little tested: the store says so, and nothing else changes
+	Kind         string              `json:"kind,omitempty"`         // web (default), service, cron, runtime
+	Site         string              `json:"site,omitempty"`         // default site name (default: the id)
+	Schedule     string              `json:"schedule,omitempty"`
+	Health       string              `json:"health,omitempty"`    // path answering < 400 when it's up
+	GRPC         bool                `json:"grpc,omitempty"`      // gRPC requests go to it over h2c
+	Auth         string              `json:"auth,omitempty"`      // "nook-token": only requests with a deploy token from this server; "nook-login": those or a nook login
+	Open         []string            `json:"open,omitempty"`      // with auth: paths that skip the token check
+	OwnTokens    bool                `json:"ownTokens,omitempty"` // with auth: the app checks tokens that aren't nook's
+	Tokens       *TokenSpec          `json:"tokens,omitempty"`    // with auth: tokens nook makes and checks for the app (apptokens.go)
+	Listen       string              `json:"listen,omitempty"`    // "any": may listen on ports outside nook's app range (CI runners)
+	Ports        []PublicPort        `json:"ports,omitempty"`     // public ports it listens on itself (mail); installing grants them
+	Memory       string              `json:"memory,omitempty"`
+	CPU          string              `json:"cpu,omitempty"`
+	Tasks        string              `json:"tasks,omitempty"` // processes and threads, all together (TasksMax); a build runner needs thousands
+	Needs        []string            `json:"needs,omitempty"`
+	Env          []EnvField          `json:"env,omitempty"`
+	Binary       string              `json:"binary,omitempty"`    // executable's file name inside the artifact (none for an apt app)
+	Files        map[string]string   `json:"files,omitempty"`     // more files for the site folder (run, config ...)
+	Artifacts    map[string]Artifact `json:"artifacts,omitempty"` // by GOARCH
+	Backup       *BackupSpec         `json:"backup,omitempty"`    // what a backup runs first, and leaves out (backup.go)
+	Docs         string              `json:"docs,omitempty"`      // how to use it, as Markdown (appdocs.go); in the catalog repo, the path of the file
 
 	// An app whose files come from apt (#42), official catalog only: apt runs package scripts as root.
 	Apt      *AptSource `json:"apt,omitempty"`
@@ -67,6 +73,8 @@ type CatalogApp struct {
 	Catalog     string `json:"catalog,omitempty"`
 	CatalogName string `json:"catalogName,omitempty"`
 	Official    bool   `json:"official,omitempty"`
+	// This nook is older than Nook says, so the entry is only its listing and can't be installed or updated to.
+	NeedsNewerNook bool `json:"needsNewerNook,omitempty"`
 }
 
 // Image is a picture in the catalog repo, published next to index.json and pinned by its hash. Servers
@@ -98,11 +106,39 @@ type Catalog struct {
 	Apps      []CatalogApp       `json:"apps"`
 	Repos     map[string]AptRepo `json:"repos,omitempty"` // third-party apt repositories the catalog's apt apps name
 	FetchedAt string             `json:"fetchedAt,omitempty"`
+	ReadBy    string             `json:"readBy,omitempty"` // the nook version that read this copy
+}
+
+// checkListing checks what the store shows about an app.
+func (a CatalogApp) checkListing() error {
+	if !catalogIDRE.MatchString(a.ID) || a.Name == "" || a.Version == "" || len(a.Version) > 40 {
+		return fmt.Errorf("catalog entry %q: bad id, name or version", a.ID)
+	}
+	if a.Nook != "" && !nookVersionRE.MatchString(a.Nook) {
+		return fmt.Errorf("catalog entry %s: nook is a version like 1.64.0, not %q", a.ID, a.Nook)
+	}
+	if a.Repo != "" && !strings.HasPrefix(a.Repo, "https://") {
+		return fmt.Errorf("catalog entry %s: repo must be an https URL", a.ID)
+	}
+	if a.Icon != nil {
+		if err := a.Icon.check(); err != nil {
+			return fmt.Errorf("catalog entry %s: %v", a.ID, err)
+		}
+	}
+	if len(a.Screenshots) > MaxScreenshots {
+		return fmt.Errorf("catalog entry %s: at most %d screenshots", a.ID, MaxScreenshots)
+	}
+	for _, i := range a.Screenshots {
+		if err := i.check(); err != nil {
+			return fmt.Errorf("catalog entry %s: %v", a.ID, err)
+		}
+	}
+	return nil
 }
 
 func (a CatalogApp) check() error {
-	if !catalogIDRE.MatchString(a.ID) || a.Name == "" || a.Version == "" || len(a.Version) > 40 {
-		return fmt.Errorf("catalog entry %q: bad id, name or version", a.ID)
+	if err := a.checkListing(); err != nil {
+		return err
 	}
 	if a.Apt != nil {
 		if err := a.checkApt(); err != nil {
@@ -131,30 +167,25 @@ func (a CatalogApp) check() error {
 			return fmt.Errorf("catalog entry %s/%s: bad artifact", a.ID, arch)
 		}
 	}
-	if a.Repo != "" && !strings.HasPrefix(a.Repo, "https://") {
-		return fmt.Errorf("catalog entry %s: repo must be an https URL", a.ID)
-	}
-	if a.Icon != nil {
-		if err := a.Icon.check(); err != nil {
-			return fmt.Errorf("catalog entry %s: %v", a.ID, err)
-		}
-	}
-	if len(a.Screenshots) > MaxScreenshots {
-		return fmt.Errorf("catalog entry %s: at most %d screenshots", a.ID, MaxScreenshots)
-	}
-	for _, i := range a.Screenshots {
-		if err := i.check(); err != nil {
-			return fmt.Errorf("catalog entry %s: %v", a.ID, err)
-		}
-	}
 	if a.Site != "" && !names.Site(a.Site) {
 		return fmt.Errorf("catalog entry %s: bad site", a.ID)
 	}
 	if a.Auth != "" && (a.Auth != "nook-token" && a.Auth != "nook-login" || a.kind() != "web") {
 		return fmt.Errorf(`catalog entry %s: auth can only be "nook-token" or "nook-login", on a web app`, a.ID)
 	}
+	if a.GRPC && a.kind() != "web" {
+		return fmt.Errorf("catalog entry %s: grpc is for a web app", a.ID)
+	}
 	if a.OwnTokens && a.Auth == "" {
 		return fmt.Errorf("catalog entry %s: ownTokens goes with auth", a.ID)
+	}
+	if a.Tokens != nil {
+		if a.Auth == "" {
+			return fmt.Errorf("catalog entry %s: tokens goes with auth", a.ID)
+		}
+		if err := a.Tokens.check(); err != nil {
+			return fmt.Errorf("catalog entry %s: %v", a.ID, err)
+		}
 	}
 	if len(a.Open) > 0 && a.Auth == "" || len(a.Open) > 20 {
 		return fmt.Errorf("catalog entry %s: open needs auth, and at most 20 paths", a.ID)
@@ -187,6 +218,14 @@ func (a CatalogApp) check() error {
 	for _, f := range a.Env {
 		if !envNameRE.MatchString(f.Key) || names.ReservedEnv[f.Key] {
 			return fmt.Errorf("catalog entry %s: bad env %q", a.ID, f.Key)
+		}
+	}
+	if err := a.checkDocs(); err != nil {
+		return err
+	}
+	if a.Backup != nil {
+		if err := a.Backup.check(); err != nil {
+			return fmt.Errorf("catalog entry %s: %v", a.ID, err)
 		}
 	}
 	m := Manifest{Kind: a.kind(), Needs: a.Needs, Provides: a.Provides}

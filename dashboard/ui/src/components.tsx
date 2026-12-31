@@ -8,14 +8,14 @@ import { applyUpdate, updateReady } from "./update";
 import { api, user, setUser, result, setResult, runCmd, notices, dismiss, say } from "./api";
 export { UpdateBanner, UpdateFooter, sayIfUpdated, useUpdate } from "./updates";
 
+// The four sections, and the pages that belong to each.
 const links = [
-  { href: "/", label: "Apps", end: true },
-  { href: "/domains", label: "Domains" },
-  { href: "/services", label: "Services" },
-  { href: "/store", label: "Store" },
-  { href: "/users", label: "Users" },
-  { href: "/backups", label: "Backups" },
+  { href: "/", label: "Apps", icon: "M5 4h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM15 4h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM5 14h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1ZM15 14h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1Z", pages: ["/apps/"] },
+  { href: "/store", label: "Store", icon: "M5 8h14l1 11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1ZM8.5 11V7a3.5 3.5 0 0 1 7 0v4", pages: [] },
+  { href: "/server", label: "Server", icon: "M5 4h14a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM5 14h14a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1ZM8 7h.01M8 17h.01", pages: ["/backups", "/certificates", "/domains", "/not-found", "/services"] },
+  { href: "/users", label: "People", icon: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM2.5 20v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1M16 4.3a3.5 3.5 0 0 1 0 6.4M18.5 14.4a5 5 0 0 1 3 4.6v1", pages: ["/tokens"] },
 ];
+const isHere = (link: (typeof links)[number], path: string) => path === link.href || (link.href !== "/" && path.startsWith(link.href)) || link.pages.some((page) => path.startsWith(page));
 
 // On a wide screen the sections are in the top bar; on a phone they move to a dock under the thumb.
 export function Nav() {
@@ -33,11 +33,15 @@ export function Nav() {
         </div>
       </header>
       <Dock>
-        <OverflowNav class="dock-nav" link="dock-link" up max={5} />
+        <OverflowNav class="dock-nav" link="dock-link" icons up max={5} />
       </Dock>
     </>
   );
 }
+
+const SectionIcon = (props: { path: string }) => (
+  <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d={props.path} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+);
 
 /** The three-line menu mark. */
 const MenuIcon = () => (
@@ -48,7 +52,7 @@ const MenuIcon = () => (
 // The current one always stays out in the bar. Widths come from an invisible copy at natural size, so nothing
 // wraps or scrolls sideways. up: the menu opens upward (the dock, at the bottom of the screen). max: the most slots in
 // the row, ≡ included (build-docs: the bottom row holds five at most, however wide the screen).
-function OverflowNav(props: { class: string; link: string; up?: boolean; max?: number }) {
+function OverflowNav(props: { class: string; link: string; icons?: boolean; up?: boolean; max?: number }) {
   const location = useLocation();
   const [shown, setShown] = createSignal(links.length);
   const [open, setOpen] = createSignal(false);
@@ -64,7 +68,7 @@ function OverflowNav(props: { class: string; link: string; up?: boolean; max?: n
     while (n > 1 && total(n) + more > room) n--;
     setShown(n);
   };
-  const here = () => links.findIndex((l) => (l.end ? location.pathname === l.href : location.pathname.startsWith(l.href)));
+  const here = () => links.findIndex((l) => isHere(l, location.pathname));
   const inBar = createMemo(() => {
     const n = shown(), i = here();
     const idx = links.map((_, k) => k).slice(0, n);
@@ -85,20 +89,20 @@ function OverflowNav(props: { class: string; link: string; up?: boolean; max?: n
   createEffect(() => { location.pathname; setOpen(false); });
   return (
     <nav class={`${props.class} overflow-nav`} aria-label="Sections" ref={nav}>
-      <For each={links}>{(l, i) => <Show when={inBar().has(i())}><A href={l.href} end={l.end} class={props.link} activeClass="nav-active">{l.label}</A></Show>}</For>
+      <For each={links}>{(l, i) => <Show when={inBar().has(i())}><A href={l.href} class={props.link} activeClass="" classList={{ "nav-active": isHere(l, location.pathname) }} aria-current={isHere(l, location.pathname) ? "page" : undefined}><Show when={props.icons}><SectionIcon path={l.icon} /></Show>{l.label}</A></Show>}</For>
       <Show when={inBar().size < links.length}>
         <div class="nav-more">
           <button type="button" class={`${props.link} menu-btn`} aria-label="More sections" aria-haspopup="true" aria-expanded={open() ? "true" : "false"} onClick={() => setOpen(!open())}><MenuIcon /></button>
           <Show when={open()}>
             <div class={`nav-menu${props.up ? " up" : ""}`} role="menu">
-              <For each={links}>{(l, i) => <Show when={!inBar().has(i())}><A href={l.href} role="menuitem" end={l.end} activeClass="nav-active" onClick={() => setOpen(false)}>{l.label}</A></Show>}</For>
+              <For each={links}>{(l, i) => <Show when={!inBar().has(i())}><A href={l.href} role="menuitem" activeClass="" classList={{ "nav-active": isHere(l, location.pathname) }} onClick={() => setOpen(false)}>{l.label}</A></Show>}</For>
             </div>
           </Show>
         </div>
       </Show>
       {/* the same links at their natural width, out of sight, for measuring */}
       <div class="nav-ruler" aria-hidden="true" ref={ruler}>
-        <For each={links}>{(l) => <span class={props.link}>{l.label}</span>}</For>
+        <For each={links}>{(l) => <span class={props.link}><Show when={props.icons}><SectionIcon path={l.icon} /></Show>{l.label}</span>}</For>
         <span class={`${props.link} menu-btn`}><MenuIcon /></span>
       </div>
     </nav>
@@ -182,6 +186,13 @@ export function Notices() {
 // A sheet slides up from the bottom (centred from 700px). It closes with ×, Escape, Back, or a tap on the
 // backdrop after the first 400 ms. Swipe-to-close is @sparkstone/kit's, which needs Solid 2.
 let sheetIds = 0;
+let steppedBack = Promise.resolve(); // done once a closed sheet's step back in the history is
+
+// For going to another page as a sheet closes: a page pushed while the step back is on its way would be undone by it.
+export function useLeave() {
+  const navigate = useNavigate();
+  return async (to: string) => { await steppedBack; navigate(to); };
+}
 
 // The mark: an arch with an app inside. The window is a hole, so it sits on any background.
 export function Logo() {
@@ -216,7 +227,13 @@ export function Sheet(props: { open: boolean; title: string; onClose: () => void
       document.body.style.overflow = "";
       // Step back over our own history entry, unless something navigated past it: a link in the sheet
       // unmounts the page before the router pushes the new URL, so look once that's happened.
-      if (pushed) setTimeout(() => { if (history.state?.sheet === id) history.back(); });
+      if (pushed) {
+        steppedBack = new Promise((done) => setTimeout(() => {
+          if (history.state?.sheet !== id) return done();
+          window.addEventListener("popstate", () => done(), { once: true });
+          history.back();
+        }));
+      }
       pushed = false;
     });
   });
@@ -303,6 +320,23 @@ export function Field(props: { label: string; children: JSX.Element; hint?: stri
   );
 }
 
+// App names are lowercase, and phone keyboards start a field with a capital.
+export function AppNameInput(props: JSX.InputHTMLAttributes<HTMLInputElement>) {
+  const lowercase = (input: HTMLInputElement) => {
+    const lowered = input.value.toLowerCase();
+    if (lowered === input.value) return;
+    const cursor = input.selectionStart;
+    input.value = lowered;
+    input.setSelectionRange(cursor, cursor);
+  };
+  return (
+    <input required pattern="[a-z][a-z0-9\-]{1,23}" autocapitalize="none" autocomplete="off" {...props}
+      // rewriting a word the keyboard is still composing can type it twice, so that waits until the field is left
+      onInput={(event) => { if (!event.isComposing) lowercase(event.currentTarget); }}
+      onChange={(event) => lowercase(event.currentTarget)} />
+  );
+}
+
 export function ErrorAlert(props: { error?: string }) {
   return <Show when={props.error}><div class="note note-bad" role="alert">{props.error}</div></Show>;
 }
@@ -319,6 +353,14 @@ export function PageHead(props: { title: JSX.Element; back?: { href: string; lab
   );
 }
 
+
+export function LinkRow(props: { href: string; label: string; children?: JSX.Element }) {
+  return <li><A class="row" href={props.href}><span class="row-main"><span>{props.label}</span><small>{props.children}</small></span><span class="row-end"><span class="chev">›</span></span></A></li>;
+}
+
+export function SheetRow(props: { label: string; onOpen: () => void; children?: JSX.Element }) {
+  return <li><button class="row" onClick={props.onOpen}><span class="row-main"><span>{props.label}</span><small>{props.children}</small></span><span class="row-end"><span class="chev">›</span></span></button></li>;
+}
 
 // A deploy token, shown once: the token with its own Copy, and the gh command that stores it in the repo,
 // apart from the setup instructions (which never contain it).

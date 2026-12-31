@@ -1,6 +1,9 @@
 package core
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -9,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -185,5 +189,42 @@ func TestEnsureResticRefusesBadChecksum(t *testing.T) {
 	}
 	if _, err := os.Stat(resticBin); err == nil {
 		t.Fatal("a bad download was installed")
+	}
+}
+
+// A store app's backup settings reach its nook.json, and an entry can't leave out anything outside the app's home.
+func TestCatalogBackup(t *testing.T) {
+	entry := CatalogApp{ID: "thing", Name: "Thing", Version: "v1", Binary: "thing", Backup: &BackupSpec{Run: "./backup.sh", Skip: []string{"data/cache"}}}
+	if err := entry.check(); err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := packageBytes(t, entry, []byte("ELF"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unzipped, err := gzip.NewReader(bytes.NewReader(pkg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest Manifest
+	for archive := tar.NewReader(unzipped); ; {
+		header, err := archive.Next()
+		if err != nil {
+			break
+		}
+		if header.Name == "nook.json" {
+			if err := json.NewDecoder(archive).Decode(&manifest); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if manifest.Backup == nil || manifest.Backup.Run != "./backup.sh" || !slices.Equal(manifest.Backup.Skip, []string{"data/cache"}) {
+		t.Fatalf("nook.json backup: %+v", manifest.Backup)
+	}
+	for _, bad := range []BackupSpec{{Skip: []string{"../other"}}, {Skip: []string{"/etc"}}, {Run: "backup.sh"}, {Run: "./../x"}} {
+		entry.Backup = &bad
+		if entry.check() == nil {
+			t.Errorf("%+v was accepted", bad)
+		}
 	}
 }

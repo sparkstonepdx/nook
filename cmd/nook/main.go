@@ -97,6 +97,13 @@ func main() {
 			os.Exit(2)
 		}
 		readCapped(filepath.Join(home(), "sites", os.Args[2], "nook.json"), 16<<10)
+	case "internal-read-docs": // run by nook-admin as this app's user: the file sites/SITE/nook.json names as its docs
+		if len(os.Args) != 3 || !names.Site(os.Args[2]) {
+			os.Exit(2)
+		}
+		if err := readDocs(filepath.Join(home(), "sites", os.Args[2]), os.Stdout); err != nil {
+			die("%v", err)
+		}
 	case "internal-read-env": // run by nook-admin as this app's user
 		readCapped(filepath.Join(home(), "secrets.env"), 64<<10)
 	case "internal-read-keys": // migration from the old layout, run as this app's user
@@ -223,7 +230,7 @@ func site(args []string) int {
 			fmt.Printf("deployed %s (%s)\n", s, kind)
 			return 0
 		}
-		fmt.Printf("deployed %s (%s), but it is NOT live: this app isn't allowed that hostname, it's reserved, or another app has it. Ask the server admin.\n", s, kind)
+		fmt.Printf("deployed %s (%s), but it isn't live yet\n", s, kind)
 		return 2
 	case "rm":
 		if len(args) != 2 {

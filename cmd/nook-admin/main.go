@@ -40,7 +40,7 @@ const usage = `nook-admin: run apps and static sites on this server.  (root)
   nook-admin backup [status|setup|run|snapshots [APP]|restore APP [SNAPSHOT]|skip APP on|off]
                                                  backups to an S3-compatible bucket (restic)
   nook-admin login NAME [on|off]                 put an app's sites behind the dashboard login (or show it)
-  nook-admin ports NAME [grant|revoke 25,993]    let an app listen on public ports itself, like mail (or list them)
+  nook-admin ports NAME [grant|revoke 25,993]    let an app listen on public ports itself, like mail (or list them); 3478/udp for UDP
   nook-admin system [check|update [--security]|auto on|off|restart]   the server's own packages and restarts
   nook-admin directory [add|rm HOST]              sites listed in the public directory (GET /api/v1/directory)
   nook-admin sync NAME | --all                   rebuild routes and services (runs on its own after deploys)
@@ -109,6 +109,7 @@ func main() {
 	}
 	cmd, args := os.Args[1], os.Args[2:]
 	h := core.New(os.Stdout)
+	h.By = core.MadeOnServer
 	switch cmd {
 	case "version":
 		fmt.Println(version)
@@ -318,8 +319,7 @@ func main() {
 			fmt.Printf("The dashboard is at https://%s once its certificate comes (its DNS has to point here).\n", strings.ToLower(strings.TrimSpace(args[0])))
 		}
 		if len(core.GetLinks().Links) > 0 {
-			fmt.Println("Telling linked servers the new address once it answers (up to 4 minutes)...")
-			core.LinkAnnounce()
+			fmt.Println("nook tells your linked servers the new address as soon as it answers there.")
 		}
 	case "link":
 		needRoot()
@@ -343,7 +343,7 @@ func main() {
 			} else if len(args) != 1 {
 				die(fmt.Errorf("usage: nook-admin link code [--manage operator|admin]"))
 			}
-			code, err := h.LinkCode(kind, role)
+			code, err := h.LinkCode(kind, role, core.MadeOnServer)
 			die(err)
 			fmt.Printf("On the other server, within 24 hours: Server page, Linked servers, Link, and paste\n\n  %s\n\nor run nook-admin link join CODE there. Keep it private: whoever has it can act on this server.\n", code)
 		case (len(args) == 2 || len(args) == 3) && args[0] == "join":

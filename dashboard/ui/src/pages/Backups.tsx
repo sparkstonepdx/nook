@@ -1,12 +1,12 @@
 import { PageHead } from "../components";
 import { Backups as BackupPanel } from "../backups";
 
-// Server-wide backups: setup, the last run, Back up now. Each app's switch and Restore stay in its Manage sheet.
+// Server-wide backups: setup, the last run, Back up now. Each app's switch and Restore are on its own page.
 export default function Backups() {
   return (
     <>
-      <PageHead title="Backups" />
-      <p class="lede">To leave an app out or restore it, open its Manage sheet.</p>
+      <PageHead back={{ href: "/server", label: "Server" }} title="Backups" />
+      <p class="lede">To restore one app, or stop backing it up, open it on Apps.</p>
       <BackupPanel />
     </>
   );

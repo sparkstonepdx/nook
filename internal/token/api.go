@@ -20,3 +20,11 @@ func APIServer(tok string) (string, bool) {
 	}
 	return m[1] + m[2], true
 }
+
+// AppPrefix starts an app token: one made in the dashboard for an app's own access (core/apptokens.go).
+const AppPrefix = "nookapp_"
+
+var appRE = regexp.MustCompile(`^` + AppPrefix + `[A-Za-z0-9_-]{43}$`)
+
+// IsApp reports whether s looks like an app token.
+func IsApp(s string) bool { return appRE.MatchString(s) }

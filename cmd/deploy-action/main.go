@@ -119,7 +119,7 @@ func main() {
 	}
 
 	if closing {
-		// a preview made before nook 1.62 has its old name (site-pr-N): remove it too, and count either as removed
+		// a preview made before nook 1.79 has its old name (site-pr-N): remove it too, and count either as removed
 		removed := ssh("nook site rm "+name) == 0
 		if legacy := names.LegacyPreview(site, pr); legacy != "" && ssh("nook site rm "+legacy) == 0 {
 			removed = true
@@ -148,7 +148,7 @@ func main() {
 	switch code := ssh("nook site deploy " + upload + " " + name); code {
 	case 0:
 	case 2:
-		fail("%s didn't go live: this app isn't allowed that hostname, it's reserved, or another app has it. Grant it on the dashboard's Domains page.", host)
+		fail("%s didn't go live. The app's deploy history on the dashboard says why.", host)
 	default:
 		fail("deploy failed (exit %d)", code)
 	}
