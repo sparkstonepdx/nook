@@ -1,5 +1,16 @@
 # nook
 
+## 1.72.0
+
+### Minor Changes
+
+- 3e39f94: Apps can bring their own docs: `"docs": "docs.md"` in `nook.json` or a catalog entry. The app's page links to them, people who were given the app can read them too, and they show this server's own addresses and settings.
+
+### Patch Changes
+
+- 29f9c1c: App names turn lowercase as you type them, so a phone keyboard's capital letter no longer gets in the way.
+- e66bb2a: In the Store, an installed app's Settings button opens the app's page.
+
 ## 1.71.0
 
 ### Minor Changes
