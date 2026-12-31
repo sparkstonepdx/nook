@@ -819,7 +819,7 @@ type AppBundle struct {
 	Modes    map[string]uint32 `json:"modes"`
 	Grants   []grants.Grant    `json:"grants"`
 	Domain   string            `json:"domain"` // the old server's default domain
-	Sites    []string          `json:"sites"` // the ones that worked on the old server
+	Sites    []string          `json:"sites"`  // the ones that worked on the old server
 	Store    *Installed        `json:"store,omitempty"`
 	GitHub   string            `json:"github,omitempty"` // the repo that deploys it
 }
