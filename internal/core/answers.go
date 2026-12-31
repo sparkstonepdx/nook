@@ -70,18 +70,9 @@ type LinkCAView struct {
 	CA string `json:"ca"`
 }
 
-// AppMovedOut is an app's backup bundle for moving it (appMoveOut), with what the backup printed.
-type AppMovedOut struct {
-	Bundle AppBundle `json:"bundle"`
-	Out    string    `json:"out"`
-}
-
-// AppMovedIn is an app restored here from another server (appMoveIn): its new deploy token, what the restore
-// printed, and what went wrong after it was in (starting it, say), which doesn't undo the move.
-type AppMovedIn struct {
-	Token   string `json:"token"`
-	Out     string `json:"out"`
-	Warning string `json:"warning,omitempty"`
+// AppMoveJobList is the moves of single apps that this server runs or ran (appMoves).
+type AppMoveJobList struct {
+	Jobs []AppMoveJob `json:"jobs"`
 }
 
 // HostKeys are a new server's SSH host keys, to confirm one (serverScan).

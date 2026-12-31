@@ -1,6 +1,6 @@
 import { For, Show, createEffect, createMemo, createResource, createSignal, untrack } from "solid-js";
 import { api, attempt, runCmd, say } from "./api";
-import { Confirm, ErrorAlert, Field, Sheet, StatusBadge } from "./components";
+import { Confirm, ConfirmStrip, ErrorAlert, Field, Sheet, StatusBadge } from "./components";
 import { live } from "./live";
 import { nextServices, type ServicesEvent, type ServicesState } from "./services-view";
 
@@ -11,7 +11,7 @@ type Iface = { name: string; desc: string; env: string[] };
 type Provider = { id: string; interface: string; desc: string; version?: string; ready: boolean; note?: string };
 type Move = { id: string; version?: string };
 export type Binding = { app: string; interface: string; provider: string; as?: Record<string, string>; env: string[]; ready: boolean; moves?: Move[] };
-type Migration = { app: string; interface: string; from: string; to: string; started: string; done?: boolean; error?: string; out?: string };
+type Migration = { app: string; interface: string; from: string; to: string; started: string; state?: "copying" | "switching" | "settling" | "undoing" | "starting" | "ended"; problem?: string; done?: boolean; error?: string; out?: string };
 type Request = { app: string; interface: string; wants?: string; sites: string[]; optional?: boolean };
 export type ServicesView = { apps: string[]; interfaces: Iface[]; providers: Provider[]; bindings: Binding[]; requests: Request[]; migrations: Migration[] };
 
@@ -105,6 +105,19 @@ export function ServiceConnections(props: { services: ReturnType<typeof createSe
     if (await attempt(`Couldn't move ${binding.app}`, () => api("/api/services/migrate", { app: binding.app, interface: binding.interface, provider: to }))) refetch();
   };
 
+  const [askingCallOff, setAskingCallOff] = createSignal(""); // out here, since the rows are made again with each answer
+  const callOff = async (binding: Binding) => {
+    await attempt(`Couldn't do that for ${binding.app}`, () => api("/api/services/migrate/call-off", { app: binding.app }));
+    refetch();
+  };
+  const moveText = (migration: Migration) => {
+    const to = providerName(migration.to);
+    if (migration.problem) return `Moving to ${to} stopped part way, and ${migration.app} is stopped. ${migration.problem}`;
+    if (migration.state === "undoing") return `Not moving to ${to} after all. ${migration.app} starts again on the data it had.`;
+    if (migration.state === "settling" || migration.state === "starting") return `Starting ${migration.app} again.`;
+    return `Moving to ${to}. ${migration.app} is stopped while its data is copied.`;
+  };
+
   return (
     <>
       <ErrorAlert error={props.services.problem()} />
@@ -126,11 +139,17 @@ export function ServiceConnections(props: { services: ReturnType<typeof createSe
                 <span class="row-main">
                   <span><Show when={!props.app}>{binding.app} <span class="text-secondary">uses</span> </Show>{providerName(binding.provider)}</span>
                   <small>Gives it {serviceName(binding.interface)}<Show when={binding.env.length}>, through <span class="mono">{binding.env.join(" ")}</span></Show></small>
-                  <Show when={isMoving(binding)}><small>Moving to {providerName(migrationOf(binding)!.to)}. {binding.app} is stopped while its data is copied.</small></Show>
+                  <Show when={isMoving(binding)}><small classList={{ "text-error": !!migrationOf(binding)!.problem }}>{moveText(migrationOf(binding)!)}</small></Show>
                   <Show when={migrationOf(binding)?.error}><small class="text-error">Couldn't move to {providerName(migrationOf(binding)!.to)}: {migrationOf(binding)!.error}</small></Show>
                 </span>
                 <span class="row-end">
                   <Show when={!binding.ready}><StatusBadge ok={false}>not running</StatusBadge></Show>
+                  <Show when={isMoving(binding) && migrationOf(binding)!.problem}><button class="btn btn-sm btn-secondary" onClick={() => callOff(binding)}>Try again</button></Show>
+                  <Show when={migrationOf(binding)?.state === "copying" && !migrationOf(binding)!.problem}>
+                    <Show when={askingCallOff() === binding.app} fallback={<button class="btn btn-ghost btn-sm" onClick={() => setAskingCallOff(binding.app)}>Call it off</button>}>
+                      <ConfirmStrip yes="Call it off" onNo={() => setAskingCallOff("")} onYes={() => { setAskingCallOff(""); callOff(binding); }} ask={`Stop copying, and start ${binding.app} on the data it had?`} />
+                    </Show>
+                  </Show>
                   <Show when={!isMoving(binding)}>
                     <Show when={binding.moves?.length}><button class="btn btn-sm btn-secondary" onClick={() => setMoving(binding)}>Move</button></Show>
                     <Confirm label="Disconnect" yes="Disconnect" onYes={() => disconnect(binding)}

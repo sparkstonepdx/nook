@@ -331,8 +331,11 @@ func TestNoAppMovesOntoAServerThatMovedAway(t *testing.T) {
 	if err := saveMoveState(moveMoved); err != nil {
 		t.Fatal(err)
 	}
-	_, err := New(&strings.Builder{}).AppMoveIn(AppBundle{App: "shop", From: "srv-2", Repo: LoadBackupConfig().Repo})
-	if err == nil || err.Error() != AppsHeld().Error() {
-		t.Errorf("took the app: %v", err)
+	repo := LoadBackupConfig().Repo
+	for _, ask := range []AppMoveAsk{{Step: stepCanArrive, Repo: repo}, {Step: string(arriveAsked), Bundle: &AppBundle{App: "shop", From: "srv-2", Repo: repo, Snapshot: "4f2a9c1e"}}} {
+		ask.App, ask.ID = "shop", "one"
+		if answer := New(&strings.Builder{}).AppMoveStep(ask); answer.Refused != AppsHeld().Error() || answer.State != appNotMoving {
+			t.Errorf("%s: %+v", ask.Step, answer)
+		}
 	}
 }

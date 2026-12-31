@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -68,6 +69,9 @@ func DispatchDeploy(req *rpc.Request, file *os.File) rpc.Response {
 	app, ok := TokenApp(req.Secret)
 	if !ok {
 		return deployFail(401, "unknown deploy token")
+	}
+	if err := notMoving(app); err != nil {
+		return deployFail(http.StatusConflict, "%v. Deploy to the server that it runs on after the move", err)
 	}
 	if file == nil {
 		return deployFail(400, "no upload")
@@ -158,6 +162,9 @@ func notLiveReason(app, site string, answer publishing.Answer) string {
 	if held := AppsHeld(); answer == publishing.AnswerWaiting && held != nil {
 		return held.Error() + ". Your files arrived, and go live here if the apps do"
 	}
+	if held := heldByMove(app); answer == publishing.AnswerWaiting && held != nil {
+		return held.Error() + ". Your files arrived, and go live when it starts again"
+	}
 	if answer == publishing.AnswerWaiting && isUnwatched(app) {
 		return "nook isn't publishing this app's files for now, because the app is being moved or restored. Your files arrived. To publish them here, press Check now on the app's page"
 	}
@@ -182,6 +189,9 @@ func undeploy(req *rpc.Request) rpc.Response {
 	name, err := DeployTarget(req.Params["site"], req.Params["pr"])
 	if err != nil {
 		return deployFail(400, "%v", err)
+	}
+	if err := notMoving(app); err != nil {
+		return deployFail(http.StatusConflict, "%v", err)
 	}
 	u, err := LookupApp(app)
 	if err != nil {

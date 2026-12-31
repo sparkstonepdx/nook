@@ -1,10 +1,11 @@
 import { StatusBadge } from "./components";
 import type { PublicPort } from "./api";
+import type { AppMoving } from "./appmove-words";
 
 // An app and its sites, as the server reports them (the "overview" topic), and how the dashboard words their state.
 
 export type Site = { name: string; host: string; running: boolean; live: boolean; refused?: string; failed?: string; port: string; ActiveState?: string; SubState?: string; MainPID?: string; MemoryCurrent?: string; NRestarts?: string; kind: "static" | "web" | "service" | "cron"; schedule?: string; next?: string; last?: string; result?: string; health?: string; healthy?: boolean; checking?: boolean; healthError?: string; strict?: boolean };
-export type App = { name: string; changed: number; memory: string; memoryMax: string; cpu: string; tasks: string; tasksMax: string; watcher: string; sites: Site[]; redirects: string[]; grants: string[][]; login: boolean; loginApp: boolean; ports: PublicPort[]; portsAsk: PublicPort[] };
+export type App = { name: string; changed: number; memory: string; memoryMax: string; cpu: string; tasks: string; tasksMax: string; watcher: string; sites: Site[]; redirects: string[]; grants: string[][]; login: boolean; loginApp: boolean; ports: PublicPort[]; portsAsk: PublicPort[]; moving?: AppMoving; dataTo?: string };
 /** Where this server is in a move of everything on it (core/movestate.go). Only "serving" runs its apps here. */
 export type MoveState = "serving" | "stopping" | "stopped" | "moved" | "arriving" | "unknown";
 export type Overview = { baseDomain: string; apps: App[]; move?: MoveState; system: { free: string; df: string; caddy: string }; defaults: { memory: string; cpu: string; tasks: string } };
@@ -24,8 +25,10 @@ export function siteIssue(s: Site) {
 // The web server still answers while it loads a change.
 export const webServerUp = (state: string) => state === "active" || state === "reloading" || state === "refreshing";
 
-export const watcherStopped = (app: App) => app.watcher !== "active";
-export const appIssues = (app: App) => app.sites.filter(siteIssue).length + (watcherStopped(app) ? 1 : 0);
+/** Stopped by nook while it, or its data, moves: then nothing about its sites is a problem. */
+export const isMoving = (app: App) => !!app.moving || !!app.dataTo;
+export const watcherStopped = (app: App) => app.watcher !== "active" && !isMoving(app);
+export const appIssues = (app: App) => isMoving(app) ? 0 : app.sites.filter(siteIssue).length + (watcherStopped(app) ? 1 : 0);
 
 export const isPreview = (name: string) => /^pr-\d+\./.test(name) || /-pr-\d+$/.test(name);
 

@@ -397,6 +397,26 @@ func TestWorkThatWasLeftWaitsForTheHoldToEnd(t *testing.T) {
 			func(t *testing.T) { must(t, saveMoveState(moveStopped)) },
 			func(t *testing.T) { must(t, quiet().MoveResume(false)) },
 		},
+		"moving to another server": {
+			func(t *testing.T) {
+				must(t, quiet().stopAndHold("wren"))
+				must(t, saveAppMove(appMoveRecord{ID: "one", App: "wren", State: appStopped}))
+			},
+			func(t *testing.T) {
+				must(t, saveAppMove(appMoveRecord{ID: "one", App: "wren", State: appReturning}))
+				must(t, quiet().startHeld("wren"))
+			},
+		},
+		"moving its data": {
+			func(t *testing.T) {
+				must(t, quiet().stopAndHold("wren"))
+				must(t, saveMigration(Migration{App: "wren", State: dataCopying}))
+			},
+			func(t *testing.T) {
+				must(t, saveMigration(Migration{App: "wren", State: dataStarting}))
+				must(t, quiet().startHeld("wren"))
+			},
+		},
 	}
 	itsOwn := func(k *killedSync, begin func()) {
 		k.write(inSites("api", "nook.json"), `{"health": "/ok"}`)

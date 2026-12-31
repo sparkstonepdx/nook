@@ -21,9 +21,10 @@ import (
 
 // fakeRestic stands in for restic: it logs each call (args, then the repo and password it was given) and
 // answers backup with a summary line and snapshots with one snapshot.
-func fakeRestic(t *testing.T) (log string) {
+func fakeRestic(t *testing.T) (log string) { return fakeResticAt(t, t.TempDir()) }
+
+func fakeResticAt(t *testing.T, dir string) (log string) {
 	t.Helper()
-	dir := t.TempDir()
 	log = filepath.Join(dir, "calls")
 	script := `#!/bin/sh
 echo "$* | repo=$RESTIC_REPOSITORY pw=$RESTIC_PASSWORD key=$AWS_ACCESS_KEY_ID" >> ` + log + `

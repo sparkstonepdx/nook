@@ -290,6 +290,9 @@ func interfaceEnv(p Provider) []string {
 
 // Bind connects app to provider for iface. as renames env vars ("DATABASE_URL" -> "PG_URL").
 func (h *Host) Bind(app, iface, providerID string, as map[string]string) error {
+	if err := notInAnyMove(app); err != nil {
+		return err
+	}
 	if _, err := LookupApp(app); err != nil {
 		return err
 	}
@@ -306,6 +309,9 @@ func (h *Host) Bind(app, iface, providerID string, as map[string]string) error {
 	p, ok := findProvider(providerID, iface)
 	if !ok {
 		return fmt.Errorf("%s doesn't provide %q", providerID, iface)
+	}
+	if err := notMoving(p.app); err != nil {
+		return err
 	}
 	if p.app == app {
 		return fmt.Errorf("an app can't bind to its own service; it can reach it already")
@@ -383,6 +389,9 @@ func (h *Host) resyncStatic(app string, spec ProvideSpec) error {
 
 // Unbind removes app's binding for iface. Data (a database) stays; only the connection goes.
 func (h *Host) Unbind(app, iface string) error {
+	if err := notInAnyMove(app); err != nil {
+		return err
+	}
 	unlock, err := Lock()
 	if err != nil {
 		return err

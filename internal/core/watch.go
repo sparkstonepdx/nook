@@ -399,7 +399,7 @@ func watcherState(app string) string {
 	switch {
 	case theWatcher.siteWatcher == nil || theWatcher.stopped() != nil:
 		return "failed"
-	case isUnwatched(app), AppsHeld() != nil:
+	case isUnwatched(app), heldByMove(app) != nil, AppsHeld() != nil:
 		return "inactive"
 	default:
 		return "active"
@@ -422,6 +422,9 @@ func retirePathUnits() {
 
 // CheckNow publishes app's files, and goes back to watching them if that had stopped.
 func (h *Host) CheckNow(app string) error {
+	if err := notMoving(app); err != nil {
+		return err
+	}
 	if _, err := LookupApp(app); err != nil {
 		return err
 	}
