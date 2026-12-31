@@ -26,6 +26,7 @@ import (
 type Host struct {
 	S   config.Settings
 	Out io.Writer
+	By  string // who asked: a dashboard login, one@server from a linked server, or MadeOnServer. Empty when nobody did
 }
 
 func New(out io.Writer) *Host { return &Host{S: config.Load(), Out: out} }
@@ -97,19 +98,33 @@ func LookupApp(app string) (*AppUser, error) {
 	if !names.App(app) {
 		return nil, fmt.Errorf("invalid app name %q", app)
 	}
-	u, err := user.Lookup("nook-" + app)
+	uid, gid, err := appAccount(app)
 	if err != nil {
 		return nil, fmt.Errorf("no app named %s", app)
 	}
-	uid, _ := strconv.Atoi(u.Uid)
-	gid, _ := strconv.Atoi(u.Gid)
 	return &AppUser{Name: app, Home: filepath.Join(config.AppsDir, app), UID: uid, GID: gid}, nil
+}
+
+// appAccount is a var for tests.
+var appAccount = func(app string) (uid, gid int, err error) {
+	u, err := user.Lookup("nook-" + app)
+	if err != nil {
+		return 0, 0, err
+	}
+	uid, _ = strconv.Atoi(u.Uid)
+	gid, _ = strconv.Atoi(u.Gid)
+	return uid, gid, nil
+}
+
+// asUser runs a command as the app's user (a var for tests).
+var asUser = func(u *AppUser) *syscall.SysProcAttr {
+	return &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(u.UID), Gid: uint32(u.GID), Groups: []uint32{}}}
 }
 
 // AsApp runs the user-level `nook` binary as the app user (never root), returning stdout capped at max bytes.
 func (u *AppUser) AsApp(max int64, args ...string) ([]byte, error) {
 	cmd := exec.Command(config.AppBin, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(u.UID), Gid: uint32(u.GID), Groups: []uint32{}}}
+	cmd.SysProcAttr = asUser(u)
 	cmd.Dir = "/"
 	cmd.Env = []string{"HOME=" + u.Home, "USER=nook-" + u.Name, "PATH=/usr/local/bin:/usr/bin:/bin"}
 	var errb bytes.Buffer
@@ -140,7 +155,7 @@ func (u *AppUser) AsApp(max int64, args ...string) ([]byte, error) {
 // memory. If read stops early the rest is drained, so the child never blocks on a full pipe.
 func (u *AppUser) AsAppStream(read func(io.Reader) error, args ...string) error {
 	cmd := exec.Command(config.AppBin, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(u.UID), Gid: uint32(u.GID), Groups: []uint32{}}}
+	cmd.SysProcAttr = asUser(u)
 	cmd.Dir = "/"
 	cmd.Env = []string{"HOME=" + u.Home, "USER=nook-" + u.Name, "PATH=/usr/local/bin:/usr/bin:/bin"}
 	errb := &limited{&bytes.Buffer{}, 64 << 10}
@@ -182,7 +197,7 @@ func Apps() []string {
 	var out []string
 	for _, e := range entries {
 		if names.App(e.Name()) {
-			if _, err := user.Lookup("nook-" + e.Name()); err == nil {
+			if _, err := LookupApp(e.Name()); err == nil {
 				out = append(out, e.Name())
 			}
 		}

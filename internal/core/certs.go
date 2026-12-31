@@ -20,8 +20,10 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -286,20 +288,52 @@ func wildcardState() string {
 	return strings.Join(parts, " ")
 }
 
+const (
+	wildcardLookEvery    = 2 * time.Minute
+	wildcardLongestRetry = 30 * time.Minute
+)
+
+// wildcardHosts is whether the published hosts match the wildcards they were last published for. The zero value is
+// a server with no wildcards.
+type wildcardHosts struct {
+	published string        // the wildcardState every host was published for
+	wait      time.Duration // after a pass that failed: how long until the next one, longer each time; 0 when none did
+	retry     time.Time
+	failed    string // the wildcardState it failed for
+}
+
+// look publishes the hosts again when the wildcards aren't the ones they were published for. A pass that fails is
+// still to do, and is tried again after a while, or as soon as the wildcards change again.
+func (hosts wildcardHosts) look(wildcards string, now time.Time, publish func() error) wildcardHosts {
+	if wildcards == hosts.published && hosts.wait == 0 {
+		return hosts
+	}
+	if hosts.wait > 0 && wildcards == hosts.failed && now.Before(hosts.retry) {
+		return hosts
+	}
+	if err := publish(); err != nil {
+		log.Printf("moving hosts to the wildcard certificates that are ready: %v", err)
+		wait := wildcardLookEvery
+		if wildcards == hosts.failed {
+			wait = min(max(hosts.wait*2, wildcardLookEvery), wildcardLongestRetry)
+		}
+		return wildcardHosts{published: hosts.published, failed: wildcards, wait: wait, retry: now.Add(wait)}
+	}
+	return wildcardHosts{published: wildcards}
+}
+
 // WatchWildcards regenerates the Caddy config whenever a wildcard is issued (or one is added or removed), so hosts
 // move onto it as soon as it exists. Run by the helper; the first look also updates config written by an older nook.
+// Before that, it finishes a change of this server's names that was cut short, which regenerates the same files.
 func WatchWildcards() {
-	last := ""
+	resumeServerNames(New(io.Discard))
+	var hosts wildcardHosts
 	for {
-		if st := wildcardState(); st != last {
-			if last != "" || st != "" {
-				h := New(io.Discard)
-				h.SyncAll()
-				h.AdminCaddy()
-			}
-			last = st
-		}
-		time.Sleep(2 * time.Minute)
+		hosts = hosts.look(wildcardState(), time.Now(), func() error {
+			h := New(io.Discard)
+			return errors.Join(h.SyncAll(), h.AdminCaddy())
+		})
+		time.Sleep(wildcardLookEvery)
 	}
 }
 

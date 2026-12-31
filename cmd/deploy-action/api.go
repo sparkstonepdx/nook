@@ -86,7 +86,7 @@ func apiMain(tok string) {
 	pr, closing := previewInfo()
 	name, q := site, ""
 	if pr > 0 {
-		name, q = names.Preview(site, pr), "?pr="+strconv.Itoa(pr)
+		name, q = names.Preview(site, pr, who.Domain), "?pr="+strconv.Itoa(pr)
 	}
 	host := names.HostOf(name, who.Domain)
 	url := "https://" + host

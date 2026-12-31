@@ -13,8 +13,8 @@ export type ConnectionState =
 export type ConnectionEvent =
   | { name: "subscribed" }
   | { name: "opened" }
-  | { name: "closed"; wanted: boolean } // wanted: something still subscribes
-  | { name: "wait over" };
+  | { name: "closed"; wanted: boolean } // wanted: a page that needs a login is open, or something still subscribes
+  | { name: "wait over"; wanted: boolean };
 
 export function nextConnection(state: ConnectionState, event: ConnectionEvent): ConnectionState {
   switch (state.name) {
@@ -28,6 +28,7 @@ export function nextConnection(state: ConnectionState, event: ConnectionEvent): 
       if (event.name === "closed") return event.wanted ? { name: "waiting", failedTries: 0 } : { name: "idle" };
       return state;
     case "waiting":
+      if (event.name === "wait over" && !event.wanted) return { name: "idle" };
       if (event.name === "subscribed" || event.name === "wait over") return { name: "connecting", failedTries: state.failedTries, again: true };
       return state;
     default:

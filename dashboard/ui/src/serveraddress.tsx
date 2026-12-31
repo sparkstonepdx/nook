@@ -8,20 +8,25 @@ type SheetProps = { domains: Domains; open: boolean; onClose: () => void; after:
 export function DefaultDomainSheet(props: SheetProps) {
   const [moving, setMoving] = createSignal(""); // the domain waiting on "Change?"
   const close = () => { setMoving(""); props.onClose(); };
+  const change = (to: string) => { close(); props.after(runCmd(`Default domain is now ${to}`, "/api/default-domain", { domain: to })); };
   return (
     <Sheet open={props.open} title="Default domain" onClose={close}>
       <form class="stack" onSubmit={(event) => {
         event.preventDefault();
         const domain = String(new FormData(event.currentTarget).get("domain") || "").trim();
         if (domain !== props.domains.baseDomain) setMoving(domain);
+        else if (props.domains.baseDomainUnfinished) change(domain);
       }}>
+        <Show when={props.domains.baseDomainUnfinished}>
+          <div class="note note-warn"><span>The last change didn't finish, so some apps can still be at their old addresses. Press Change to try again.</span></div>
+        </Show>
         <Field label="Domain" hint="New apps get an address under it: an app's blog folder is at blog.example.com.">
           <input class="input" name="domain" value={props.domains.baseDomain} required />
         </Field>
         <Show when={moving()} fallback={<div class="actions-row"><button class="btn">Change</button></div>}>
           {(domain) => (
             <ConfirmStrip ask={`Change it to ${domain()}? Every app at an address under ${props.domains.baseDomain} moves to ${domain()}.`} yes="Change" onNo={() => setMoving("")}
-              onYes={() => { const to = domain(); close(); props.after(runCmd(`Default domain is now ${to}`, "/api/default-domain", { domain: to })); }} />
+              onYes={() => change(domain())} />
           )}
         </Show>
       </form>

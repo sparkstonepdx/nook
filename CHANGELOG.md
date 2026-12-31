@@ -1,5 +1,44 @@
 # nook
 
+## 1.79.0
+
+### Minor Changes
+
+- 9312c2d: PR previews of a plain site now sit one level under it: `pr-12.blog.example.com` for `blog`, not `blog-pr-12.example.com` (hostname sites already worked this way: `pr-12.client.com`). Previews made before keep their old name until their PR's next deploy or its close, which removes them. With wildcard certificates on, each site with previews gets a `*.blog.example.com` wildcard by itself. The name needs DNS: a wildcard record for the default domain covers it unless the site's own name has a record of its own, and with own DNS records on nook adds it.
+
+## 1.78.0
+
+### Minor Changes
+
+- 7459376: Web pages on another site can call an app that needs a token: the browser's CORS preflight now reaches the app instead of getting a 401.
+
+## 1.77.1
+
+### Patch Changes
+
+- 1efec9f: The deploy instructions link to the right address for the docs.
+
+## 1.77.0
+
+### Minor Changes
+
+- 5d3b96b: The Deploy page and `nook-admin token list` say who made each deploy token, so you know which to revoke when someone leaves. Tokens made before this version don't say.
+  
+  People with a dot in their username, like `ann.lee`, stay logged in. Before, they went straight back to the login page.
+
+## 1.76.3
+
+### Patch Changes
+
+- d631641: Taking access away now takes effect at once, and changes that stop half way can be finished.
+  
+  - When you remove someone, or take away their access to the dashboard, the dashboard pages they have open go to the login page right away, or to their own apps if they keep some. The same happens when a login runs out. A password change they had already sent can't bring their login back, and invites and server link codes they made stop working.
+  - When you unlink a server, what's open between the two closes right away, and a request that was already on its way can't bring the link back.
+  - If changing the default domain stops half way, the Server page says so, and you can press Change to finish it. If the web server refuses a new dashboard address, nook keeps the old one.
+  - Linked servers hear about a new dashboard address however long its certificate takes, and always get the latest one.
+  - If moving sites to a new wildcard certificate fails, nook tries again.
+  - People who only have some apps see their apps again. Since 1.73.0 their page was blank.
+
 ## 1.76.2
 
 ### Patch Changes

@@ -1,6 +1,6 @@
 import { createEffect, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
-import { server as acting } from "./api";
+import { checkAccess, server as acting } from "./api";
 import { isLost, nextConnection, retryWait, type ConnectionEvent, type ConnectionState } from "./live-connection";
 
 // Live values over one websocket per tab (internal/web/live.go): subscribe to a topic, get its value now and
@@ -17,6 +17,7 @@ let nextId = 1;
 const [connection, setConnection] = createSignal<ConnectionState>({ name: "idle" });
 /** The connection dropped and couldn't be had back yet, so what's on screen may be old. */
 export const connectionLost = () => isLost(connection());
+let pagesOpen = 0; // pages that need a login
 const reconnected: (() => void)[] = [];
 /** fn runs each time the socket comes back after dropping: nook-web restarted (an update, say). */
 export const onReconnect = (fn: () => void) => { reconnected.push(fn); };
@@ -31,12 +32,21 @@ function moveConnection(event: ConnectionEvent) {
   setConnection(now);
   clearTimeout(waitTimer);
   if (now.name === "connecting") connect();
-  if (now.name === "waiting") waitTimer = setTimeout(() => moveConnection({ name: "wait over" }), retryWait(now.failedTries));
+  if (now.name === "waiting") waitTimer = setTimeout(() => moveConnection({ name: "wait over", wanted: wanted() }), retryWait(now.failedTries));
   if (now.name === "open") {
     for (const [id, s] of subs) send(subMsg(id, s));
     if (before.name === "connecting" && before.again) for (const fn of reconnected) fn();
   }
   if (before.name === "open") for (const s of subs.values()) s.onDrop();
+}
+
+const wanted = () => subs.size > 0 || pagesOpen > 0;
+
+/** Keep the socket for as long as the calling component is there: the server ends it when this login ends. */
+export function keepConnected() {
+  pagesOpen++;
+  moveConnection({ name: "subscribed" });
+  onCleanup(() => { pagesOpen--; });
 }
 
 function connect() {
@@ -55,7 +65,10 @@ function connect() {
       if (m.closed) setTimeout(() => { if (subs.get(m.id) === s) send(subMsg(m.id, s)); }, 3000);
     }
   };
-  ws.onclose = () => moveConnection({ name: "closed", wanted: subs.size > 0 });
+  ws.onclose = () => {
+    moveConnection({ name: "closed", wanted: wanted() });
+    checkAccess();
+  };
 }
 
 function subscribe(s: Sub) {

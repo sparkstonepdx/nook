@@ -101,7 +101,7 @@ export default function Server() {
               <LinkRow href="/domains" label="Domains">Which addresses your apps can use, and their DNS records</LinkRow>
               <Show when={knownDomains()}>
                 {(known) => (<>
-                  <SheetRow label="Default domain" onOpen={() => setOpen("defaultDomain")}>{known().baseDomain}</SheetRow>
+                  <SheetRow label="Default domain" onOpen={() => setOpen("defaultDomain")}>{known().baseDomain}{known().baseDomainUnfinished ? ". The last change didn't finish" : ""}</SheetRow>
                   <SheetRow label="Dashboard address" onOpen={() => setOpen("dashboardAddress")}>{known().dashboardHost || `Only the IP address, ${known().ip}`}</SheetRow>
                 </>)}
               </Show>
