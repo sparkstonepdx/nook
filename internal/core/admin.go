@@ -101,7 +101,10 @@ func (h *Host) SetDefaultDomain(d string) error {
 		return err
 	}
 	h.S = config.Load()
-	if err = h.AdminCaddy(); err == nil {
+	if err = h.movePreviews(leaving, d); err == nil {
+		err = h.AdminCaddy()
+	}
+	if err == nil {
 		err = h.SyncAll()
 	}
 	if err != nil {

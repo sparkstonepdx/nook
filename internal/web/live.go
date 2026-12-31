@@ -41,6 +41,7 @@ var topics = map[string]topic{
 	"backup":    {op: "backupStatus", every: time.Second},
 	"storeJobs": {op: "storeJobs", every: time.Second},
 	"setup":     {op: "serverSetupStatus", every: time.Second},
+	"services":  {op: "services", every: 2 * time.Second},
 	"syncLog":   {op: "syncLog", params: []string{"app"}, every: 2 * time.Second},
 	"siteLogs":  {op: "siteLogs", params: []string{"app", "site"}, follow: true},
 }

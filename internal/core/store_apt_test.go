@@ -58,6 +58,9 @@ func TestAptEntry(t *testing.T) {
 }
 
 func TestAptPackage(t *testing.T) {
+	before := storeScratch
+	storeScratch = t.TempDir()
+	t.Cleanup(func() { storeScratch = before })
 	a := pgEntry().withVersion("17")
 	pkg, done, err := aptPackage(a)
 	if err != nil {

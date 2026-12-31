@@ -71,7 +71,7 @@ export function NeedsYou(props: { apps: App[]; webServerRunning: boolean; headro
     ];
     return [...all.filter((need) => need.level === "tight"), ...all.filter((need) => need.level === "watch")];
   };
-  const waiting = () => waitingFor(props.services.view.error ? undefined : props.services.view());
+  const waiting = () => waitingFor(props.services.view());
   return (
     <Show when={needs().length || waiting().length}>
       <section class="section needs-you">

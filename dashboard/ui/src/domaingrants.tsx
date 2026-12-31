@@ -1,7 +1,8 @@
-import { For, Show, createResource, createSignal } from "solid-js";
+import { For, Show, createSignal } from "solid-js";
 import { api, runCmd } from "./api";
 import { grantLabel } from "./apps";
 import { Confirm, Field, Sheet, StatusBadge } from "./components";
+import { nextDNSSheet, type DNSSheetEvent, type DNSSheetState, type Wanted } from "./dns-sheet";
 
 // The addresses apps may use: the list, and allowing another. For every app on Domains, or for one on its own page.
 
@@ -12,7 +13,8 @@ export type Domains = {
   dashboardHost: string; ipAccess: boolean; ipPort: string; cloudflare?: boolean;
 };
 type DNSChange = { type: string; name: string; value: string; action: "ok" | "add" | "replace"; old?: string[] };
-type DNSPlan = { domain: string; app: string; zone: string; changes: DNSChange[] };
+// version names the plan, so the server only makes the changes that were shown
+type DNSPlan = { domain: string; app: string; zone: string; version?: string; changes: DNSChange[] };
 type After = (done?: Promise<unknown>) => void;
 
 const kindLabel: Record<string, string> = {
@@ -23,7 +25,13 @@ const isPorts = (kind: string) => kind === "port-domain" || kind === "port-host"
 const dnsLabel = { ok: "already set", add: "will be added", replace: "will be replaced" };
 
 export function DomainGrants(props: { domains: Domains; app?: string; after: After }) {
-  const [planFor, setPlanFor] = createSignal<{ app: string; domain: string } | null>(null);
+  const [dnsSheet, setDNSSheet] = createSignal<DNSSheetState<DNSPlan>>({ name: "closed" });
+  const moveDNSSheet = (event: DNSSheetEvent<DNSPlan>) => setDNSSheet((state) => nextDNSSheet(state, event));
+  const planDNS = async (wanted: Wanted) => {
+    moveDNSSheet({ name: "opened", wanted });
+    try { moveDNSSheet({ name: "plan arrived", wanted, plan: await api<DNSPlan>("/api/dns/plan", wanted) }); }
+    catch (error) { moveDNSSheet({ name: "plan failed", wanted, problem: (error as Error).message }); }
+  };
   const grants = () => props.domains.grants.filter((grant) => !props.app || grant.app === props.app);
   const remove = (grant: Grant) => props.after(runCmd(`${grant.app} can't use ${grantLabel(grant.kind, grant.name)} now`, "/api/grants", { ...grant, op: "remove" }));
   return (
@@ -34,7 +42,7 @@ export function DomainGrants(props: { domains: Domains; app?: string; after: Aft
             <li class="row">
               <span class="row-main"><span class="mono">{grantLabel(grant.kind, grant.name)}<Show when={grant.ports}> {grant.ports!.split(",").join(", ")}</Show></span><small>{props.app ? "" : `${grant.app} · `}{kindLabel[grant.kind]}</small></span>
               <span class="row-end">
-                <Show when={grant.ports && props.domains.cloudflare}><button class="btn btn-secondary btn-sm" onClick={() => setPlanFor({ app: grant.app, domain: grant.name })}>Set up DNS</button></Show>
+                <Show when={grant.ports && props.domains.cloudflare}><button class="btn btn-secondary btn-sm" onClick={() => planDNS({ app: grant.app, domain: grant.name })}>Set up DNS</button></Show>
                 <Confirm label="Remove" yes="Remove" onYes={() => remove(grant)} ask={grant.ports
                   ? `Stop ${grant.app} using ${grant.name}'s ports ${grant.ports}? ${grant.app} will restart. Its DNS records stay until you delete them.`
                   : `Stop ${grant.app} using ${grantLabel(grant.kind, grant.name)}? Its sites there will go offline.`} />
@@ -43,28 +51,31 @@ export function DomainGrants(props: { domains: Domains; app?: string; after: Aft
           )}
         </For>
       </ul>
-      <DNSSheet wanted={planFor()} onClose={() => setPlanFor(null)} after={props.after} />
+      <DNSSheet state={dnsSheet()} onClose={() => moveDNSSheet({ name: "closed" })} after={props.after} />
     </>
   );
 }
 
-function DNSSheet(props: { wanted: { app: string; domain: string } | null; onClose: () => void; after: After }) {
-  const [plan] = createResource(() => props.wanted, (wanted) => api<DNSPlan>("/api/dns/plan", wanted));
+function DNSSheet(props: { state: DNSSheetState<DNSPlan>; onClose: () => void; after: After }) {
+  const wanted = () => (props.state.name === "closed" ? undefined : props.state.wanted);
+  const plan = () => (props.state.name === "planned" ? props.state.plan : undefined);
+  const problem = () => (props.state.name === "failed" ? props.state.problem : "");
   const pending = () => (plan()?.changes ?? []).filter((change) => change.action !== "ok");
   const replaced = () => pending().filter((change) => change.action === "replace");
   const apply = () => {
-    const wanted = props.wanted!;
+    const { domain, app } = wanted()!;
+    const shown = plan()!.version;
     props.onClose();
-    props.after(runCmd(`DNS is set up for ${wanted.domain}`, "/api/dns/set", wanted));
+    props.after(runCmd(`DNS is set up for ${domain}`, "/api/dns/set", { app, domain, shown }));
   };
   return (
-    <Sheet open={!!props.wanted} title={`DNS for ${props.wanted?.domain}`} onClose={props.onClose}
+    <Sheet open={!!wanted()} title={`DNS for ${wanted()?.domain}`} onClose={props.onClose}
       footer={<><button class="btn btn-secondary" onClick={props.onClose}>{pending().length ? "Cancel" : "Close"}</button><Show when={pending().length}>
         <button class="btn" onClick={apply}>{replaced().length ? `Replace ${replaced().length} and add ${pending().length - replaced().length}` : `Add ${pending().length}`}</button>
       </Show></>}>
-      <Show when={plan.error}><div class="note note-bad">{String(plan.error?.message)}</div></Show>
-      <Show when={plan.loading}><p class="hint">Asking {props.wanted?.app} and Cloudflare…</p></Show>
-      <Show when={!plan.error && plan()}>{(found) => (<>
+      <Show when={problem()}><div class="note note-bad">{problem()}</div></Show>
+      <Show when={props.state.name === "loading"}><p class="hint">Asking {wanted()?.app} and Cloudflare…</p></Show>
+      <Show when={plan()}>{(found) => (<>
         <p class="hint">{found().app} needs these records at Cloudflare, under {found().zone}. <Show when={!pending().length}>They're all there already.</Show></p>
         <Show when={replaced().some((change) => change.type === "MX")}><div class="note note-warn"><span>This changes where the domain's email goes. New mail will arrive at {found().app} instead.</span></div></Show>
         <ul class="list">
