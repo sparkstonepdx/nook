@@ -17,6 +17,42 @@ type Record struct {
 	Sites   map[string]Status `json:"sites"`
 	Loaded  string            `json:"loaded,omitempty"`  // digest of the app's config the web server has
 	Serving []string          `json:"serving,omitempty"` // the addresses in that config
+
+	// Unfinished is there from when a sync begins until it's done, with what systemd still has to do for each unit.
+	Unfinished map[string]UnitWork `json:"unfinished,omitzero"`
+}
+
+type UnitWork string
+
+const (
+	Restart UnitWork = "restart" // and start it with the server
+	Run     UnitWork = "run"     // a cron job, once, now
+	Removed UnitWork = "removed" // it's stopped and its file goes, which systemd has to notice
+)
+
+// Begin says that a sync is on its way.
+func (r *Record) Begin() {
+	if r.Unfinished == nil {
+		r.Unfinished = map[string]UnitWork{}
+	}
+}
+
+// End says that the sync is done, unless something is left for the next one.
+func (r *Record) End() {
+	if len(r.Unfinished) == 0 {
+		r.Unfinished = nil
+	}
+}
+
+// Need adds work for units, and says whether that was news.
+func (r *Record) Need(work UnitWork, units ...string) bool {
+	r.Begin()
+	news := false
+	for _, unit := range units {
+		news = news || r.Unfinished[unit] != work
+		r.Unfinished[unit] = work
+	}
+	return news
 }
 
 func recordPath(app string) string { return filepath.Join(config.PublishDir, app+recordExtension) }

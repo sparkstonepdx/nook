@@ -11,6 +11,12 @@ import (
 // Under puts nook's paths under a temporary folder until the test ends, and returns that folder.
 func Under(t *testing.T) string {
 	root := t.TempDir()
+	At(t, root)
+	return root
+}
+
+// At is Under in a folder of the test's choice, which can have an earlier run's files in it.
+func At(t *testing.T, root string) {
 	for _, path := range []*string{
 		&config.ConfigFile, &config.DashboardEnv, &config.UpdateEnv, &config.GrantsFile, &config.PortsFile, &config.FirewallFile,
 		&config.TokensFile, &config.BindingsFile, &config.StoreFile, &config.StateDir, &config.EnvDir, &config.SSHKeysDir,
@@ -22,5 +28,4 @@ func Under(t *testing.T) string {
 		*path = filepath.Join(root, original)
 		t.Cleanup(func() { *path = original })
 	}
-	return root
 }

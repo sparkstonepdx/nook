@@ -293,8 +293,12 @@ func changedSinceSync(app string) bool {
 	return anySite(app, func(status publishing.Status) bool { return status.State == publishing.Waiting })
 }
 
-// publishingBehind says whether app needs a sync: something changed, or the last one didn't get it live.
+// publishingBehind says whether app needs a sync: something changed, or the last one didn't get to its end or didn't
+// get it live.
 func publishingBehind(app string) bool {
+	if record, _ := publishing.Read(app); record.Unfinished != nil {
+		return true
+	}
 	return anySite(app, func(status publishing.Status) bool {
 		return status.State.Answer() == publishing.AnswerWaiting || status.State == publishing.LoadFailed
 	})
