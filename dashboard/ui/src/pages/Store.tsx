@@ -422,7 +422,7 @@ function InstalledSheet(props: { row?: Row; onClose: () => void; onDone: () => v
                   props.onDone();
                 }}>{installingPkgs() ? "Installing…" : "Install packages"}</button>
               </Show>
-              <A class="btn btn-secondary" href={`/apps/${r().app}/env`}>Settings</A>
+              <A class="btn btn-secondary" href={`/apps/${r().app}`}>Settings</A>
             </div>
           </div>
           </Show>
