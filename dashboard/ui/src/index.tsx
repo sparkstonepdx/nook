@@ -51,14 +51,15 @@ function StayConnected() {
   return null;
 }
 
-// pages that need a login
+// Pages that need a login. MemberHome loads later, and needs an element of its own to load into: straight under the
+// root, Solid loses its place and the page stays blank.
 function Authed(props: ParentProps) {
   const loc = useLocation();
   return (
     <Show when={user() !== undefined}>
       <Show when={user()} fallback={<Navigate href={`/login?next=${encodeURIComponent(location.pathname + location.search)}`} />}>
         <StayConnected />
-        <Show when={admin()} fallback={<Show when={APP_DOCS.test(loc.pathname)} fallback={<MemberHome />}><main class="container page">{props.children}</main></Show>}>
+        <Show when={admin()} fallback={<Show when={APP_DOCS.test(loc.pathname)} fallback={<div><MemberHome /></div>}><main class="container page">{props.children}</main></Show>}>
           <Nav />
           <Page>{props.children}</Page>
         </Show>

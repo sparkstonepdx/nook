@@ -9,3 +9,4 @@ Taking access away now takes effect at once, and changes that stop half way can 
 - If changing the default domain stops half way, the Server page says so, and you can press Change to finish it. If the web server refuses a new dashboard address, nook keeps the old one.
 - Linked servers hear about a new dashboard address however long its certificate takes, and always get the latest one.
 - If moving sites to a new wildcard certificate fails, nook tries again.
+- People who only have some apps see their apps again. Since 1.73.0 their page was blank.
