@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -193,8 +194,6 @@ func (h *Host) writeApp(app string) (appChange, error) {
 	os.Chown(logDir, 0, u.GID)
 	os.Chmod(logDir, 0o750)
 
-	envChanged := h.importUserEnv(u)
-
 	sitesPath := filepath.Join(u.Home, "sites")
 	sites, err := openDirNoFollow(sitesPath)
 	if err != nil {
@@ -206,6 +205,9 @@ func (h *Host) writeApp(app string) (appChange, error) {
 	}
 
 	record, _ := publishing.Read(app)
+	lastOneDied := record.Unfinished != nil
+	reload := len(record.Unfinished) > 0
+	record.Begin()
 	versions := startSync(record, sites)
 	saveRecord := func() {
 		if err := publishing.Write(app, u.GID, record); err != nil {
@@ -213,7 +215,26 @@ func (h *Host) writeApp(app string) (appChange, error) {
 		}
 	}
 	saveRecord()
+	need := func(work publishing.UnitWork, units ...string) {
+		if record.Need(work, units...) {
+			saveRecord()
+		}
+	}
+	var notStopped error
+	stopUnit := func(site string) {
+		need(publishing.Removed, UnitName(app, site))
+		notStopped = errors.Join(notStopped, h.stopUnit(app, site))
+	}
+	stopCron := func(site string) {
+		need(publishing.Removed, cronTimer(app, site), cronService(app, site))
+		notStopped = errors.Join(notStopped, h.stopCron(app, site))
+	}
+	h.importUserEnv(u, func() { need(publishing.Restart, runningUnits(app)...) })
+	leaveAsIs := map[string]bool{} // units of sites that failed
 	siteFailed := func(site string, err error) {
+		for _, unit := range []string{UnitName(app, site), cronTimer(app, site), cronService(app, site)} {
+			leaveAsIs[unit] = true
+		}
 		h.say("%s: %s: %v", app, site, err)
 		record.Move(site, publishing.Event{Name: publishing.StepFailed, Why: err.Error()})
 	}
@@ -223,15 +244,12 @@ func (h *Host) writeApp(app string) (appChange, error) {
 	var published []caddyfile.Site
 	hosts := map[string]bool{}
 	seen, cronSeen, runtimeSeen := map[string]bool{}, map[string]bool{}, map[string]bool{}
-	var runtimesChanged []string
+	boundTo := map[string]*boundApp{}      // apps bound to a runtime that changed
 	publicTaken := map[PublicPort]string{} // public port -> the site listening on it
 	publicMissing := map[PublicPort]bool{} // asked for and not granted
 	svc := appServices{Needs: map[string][]string{}, Provides: map[string]map[string]ProvideSpec{}}
 	tokenSpecs := map[string]TokenSpec{} // sites whose tokens nook makes
 	svcKeep := false                     // a manifest couldn't be read: keep the last record rather than forget its services
-	var cronChanged, cronRunNow []string
-	reload := false
-	var restartUnits []string
 
 	var entries []string
 	if sites != nil {
@@ -278,11 +296,21 @@ func (h *Host) writeApp(app string) (appChange, error) {
 		if !runs {
 			staticMan, staticErr = u.readManifest(s)
 			if m, err := staticMan, staticErr; err == nil && m.Kind == "runtime" {
-				changed, err := h.publishRuntime(u, s, st, versions[s], m)
-				if err != nil {
+				restartBoundApps := func() {
+					for _, b := range readBindings() {
+						switch {
+						case b.Provider != "app:"+app+"/"+s || boundTo[b.App] != nil:
+						case b.App == app:
+							need(publishing.Restart, runningUnits(app)...)
+						default:
+							if bound := h.needRestart(b.App); bound != nil {
+								boundTo[b.App] = bound
+							}
+						}
+					}
+				}
+				if err := h.publishRuntime(u, s, st, versions[s], m, restartBoundApps); err != nil {
 					siteFailed(s, err)
-				} else if changed {
-					runtimesChanged = append(runtimesChanged, s)
 				}
 				withoutAddress = append(withoutAddress, s)
 				seen[s], runtimeSeen[s] = true, true
@@ -310,25 +338,36 @@ func (h *Host) writeApp(app string) (appChange, error) {
 			}
 		}
 		if kind != "cron" && fileExists(filepath.Join(config.UnitsDir, CronUnit(app, s)+".timer")) {
-			h.stopCron(app, s)
-			reload = true
+			stopCron(s)
+		}
+		restart := func() { need(publishing.Restart, UnitName(app, s)) }
+		startCurrent := func(unitChanged bool) {
+			idFile := filepath.Join(config.StateDir, app+"--"+s+".id")
+			started, _ := os.ReadFile(idFile)
+			halfRemoved := record.Unfinished[UnitName(app, s)] == publishing.Removed
+			if unitChanged || !publishing.SameVersion(string(started), versions[s]) || restartMarks[s] || halfRemoved {
+				restart()
+				os.WriteFile(idFile, []byte(versions[s]), 0o600)
+			}
 		}
 		switch kind {
 		case "cron":
-			if _, err := os.Stat(filepath.Join(config.UnitsDir, UnitName(app, s))); err == nil {
-				h.stopUnit(app, s)
+			if hasUnit(app, s) {
+				stopUnit(s)
 			}
-			changed, err := h.writeCron(u, s, man)
+			schedule := func() { need(publishing.Restart, cronTimer(app, s)) }
+			if record.Unfinished[cronTimer(app, s)] == publishing.Removed { // half removed
+				schedule()
+			}
+			changed, err := h.writeCron(u, s, man, schedule)
+			reload = reload || changed
 			if err != nil {
 				siteFailed(s, err)
 				continue
 			}
 			seen[s], cronSeen[s] = true, true
-			if changed {
-				cronChanged = append(cronChanged, s)
-			}
 			if restartMarks[s] {
-				cronRunNow = append(cronRunNow, s)
+				need(publishing.Run, cronService(app, s))
 			}
 			withoutAddress = append(withoutAddress, s)
 			h.say("%s: cron %s (%s)", app, s, man.calendar)
@@ -342,20 +381,14 @@ func (h *Host) writeApp(app string) (appChange, error) {
 			if man.TLS {
 				h.say("%s: %s: \"tls\" needs a hostname; a service has none, so it gets no certificate of its own", app, s)
 			}
-			changed, err := h.writeUnit(u, s, "", port, man.Health, man.Listen == "any", man.strict(), h.openPorts(app, s, man.Ports, publicTaken, publicMissing), tlsLines("", portHostsFor(gl, app, man)))
+			changed, err := h.writeUnit(u, s, "", port, man.Health, man.Listen == "any", man.strict(), h.openPorts(app, s, man.Ports, publicTaken, publicMissing), tlsLines("", portHostsFor(gl, app, man)), restart)
 			if err != nil {
 				siteFailed(s, err)
 				continue
 			}
 			seen[s] = true
 			reload = reload || changed
-			idFile := filepath.Join(config.StateDir, app+"--"+s+".id")
-			id := versions[s]
-			old, _ := os.ReadFile(idFile)
-			if changed || !publishing.SameVersion(string(old), id) || restartMarks[s] || envChanged {
-				restartUnits = append(restartUnits, UnitName(app, s))
-				os.WriteFile(idFile, []byte(id), 0o600)
-			}
+			startCurrent(changed)
 			withoutAddress = append(withoutAddress, s)
 			h.say("%s: service %s on port %d (no hostname)", app, s, port)
 			continue
@@ -384,19 +417,13 @@ func (h *Host) writeApp(app string) (appChange, error) {
 				siteFailed(s, err)
 				continue
 			}
-			changed, err := h.writeUnit(u, s, host, port, man.Health, man.Listen == "any", man.strict(), h.openPorts(app, s, man.Ports, publicTaken, publicMissing), tlsLines(map[bool]string{true: host}[man.TLS], portHostsFor(gl, app, man)))
+			changed, err := h.writeUnit(u, s, host, port, man.Health, man.Listen == "any", man.strict(), h.openPorts(app, s, man.Ports, publicTaken, publicMissing), tlsLines(map[bool]string{true: host}[man.TLS], portHostsFor(gl, app, man)), restart)
 			if err != nil {
 				siteFailed(s, err)
 				continue
 			}
 			reload = reload || changed
-			idFile := filepath.Join(config.StateDir, app+"--"+s+".id")
-			id := versions[s]
-			old, _ := os.ReadFile(idFile)
-			if changed || !publishing.SameVersion(string(old), id) || restartMarks[s] || envChanged {
-				restartUnits = append(restartUnits, UnitName(app, s))
-				os.WriteFile(idFile, []byte(id), 0o600)
-			}
+			startCurrent(changed)
 			// "nook-login" asks for the login switch whatever it's set to; with no dashboard address to log in at
 			// it stays token-only, so the site is never open by accident
 			siteLogin := login
@@ -407,11 +434,10 @@ func (h *Host) writeApp(app string) (appChange, error) {
 			if man.Tokens != nil {
 				tokenSpecs[s], tokenIssuer = *man.Tokens, app+"/"+s
 			}
-			published = append(published, caddyfile.Site{Host: host, Port: port, Folder: s, Version: id, GRPC: man.GRPC, TokenAuth: man.Auth != "", Open: man.Open, OwnTokens: man.OwnTokens && man.Auth != "", TokenIssuer: tokenIssuer, Login: siteLogin, Dashboard: dash.Host})
+			published = append(published, caddyfile.Site{Host: host, Port: port, Folder: s, Version: versions[s], GRPC: man.GRPC, TokenAuth: man.Auth != "", Open: man.Open, OwnTokens: man.OwnTokens && man.Auth != "", TokenIssuer: tokenIssuer, Login: siteLogin, Dashboard: dash.Host})
 		} else {
-			if _, err := os.Stat(filepath.Join(config.UnitsDir, UnitName(app, s))); err == nil {
-				h.stopUnit(app, s)
-				reload = true
+			if hasUnit(app, s) {
+				stopUnit(s)
 			}
 			root := filepath.Join(config.WWWDir, app, s)
 			// static sites read nook.json for cors and services; a bad file publishes the site without them
@@ -459,11 +485,11 @@ func (h *Host) writeApp(app string) (appChange, error) {
 	// running sites whose folder is gone
 	for _, s := range RunningSites(app) {
 		if !seen[s] || runtimeSeen[s] {
-			h.stopUnit(app, s)
-			reload = true
+			stopUnit(s)
 		}
 	}
-	if !svcKeep && recordServices(app, svc) {
+	offerChanged := !svcKeep && recordServices(app, svc)
+	if offerChanged || lastOneDied {
 		// a provider's offer changed: refresh what its consumers see
 		for _, bd := range readBindings() {
 			if pa, _ := splitAppProvider(bd.Provider); pa == app {
@@ -480,19 +506,10 @@ func (h *Host) writeApp(app string) (appChange, error) {
 		recordAsked(app, publicMissing)
 		recordTokenSpecs(app, tokenSpecs)
 	}
-	// apps bound to a runtime that changed restart onto the new files
-	for _, s := range runtimesChanged {
-		for _, b := range readBindings() {
-			if b.Provider == "app:"+app+"/"+s {
-				h.restartSites(b.App, RunningSites(b.App))
-			}
-		}
-	}
 	// cron jobs whose folder is gone
 	for _, s := range CronJobs(app) {
 		if !cronSeen[s] {
-			h.stopCron(app, s)
-			reload = true
+			stopCron(s)
 		}
 	}
 	// static copies whose site is gone or now runs
@@ -504,19 +521,18 @@ func (h *Host) writeApp(app string) (appChange, error) {
 			}
 		}
 	}
-	if reload || len(cronChanged) > 0 {
-		systemctl("daemon-reload")
+	err = notStopped
+	if err == nil {
+		err = workOnUnits(app, &record, reload, leaveAsIs, saveRecord)
 	}
-	for _, s := range cronChanged {
-		systemctl("enable", CronUnit(app, s)+".timer")
-		systemctl("restart", CronUnit(app, s)+".timer")
+	if err == nil {
+		err = h.restartBound(boundTo)
 	}
-	for _, s := range cronRunNow {
-		systemctl("start", "--no-block", CronUnit(app, s)+".service")
-	}
-	for _, unit := range restartUnits {
-		systemctl("enable", unit)
-		systemctl("restart", unit)
+	if err != nil {
+		h.say("%s: %v", app, err)
+		record.MoveAll(publishing.Event{Name: publishing.SyncEnded, Why: syncStopped})
+		saveRecord()
+		return appChange{}, err
 	}
 	for _, s := range withoutAddress {
 		wasLive := record.Sites[s].State == publishing.Live
@@ -546,6 +562,7 @@ func (h *Host) writeApp(app string) (appChange, error) {
 	os.MkdirAll(config.CaddyAppsDir, 0o755)
 	rejected := func(why string) {
 		record.MoveAll(publishing.Event{Name: publishing.ConfigRejected, Why: why})
+		record.End()
 		saveRecord()
 	}
 	if err := config.WriteAtomic(out, []byte(text), 0o644); err != nil {
@@ -563,6 +580,7 @@ func (h *Host) writeApp(app string) (appChange, error) {
 		return appChange{}, fmt.Errorf("caddy validate failed")
 	}
 	record.MoveAll(publishing.Event{Name: publishing.ConfigAccepted})
+	record.End()
 	saveRecord()
 	return appChange{config: oldErr != nil || !caddyfile.SameConfig(string(old), text), freed: hostsGone(string(old), text)}, nil
 }
@@ -586,25 +604,25 @@ func (h *Host) refuse(app, host, dashHost string, gl grants.List, others map[str
 }
 
 // importUserEnv copies the app's own secrets.env (written by its deploys) into a root-owned file,
-// reading it as the app user. Returns true when it changed.
-func (h *Host) importUserEnv(u *AppUser) bool {
+// reading it as the app user. before runs ahead of a change.
+func (h *Host) importUserEnv(u *AppUser, before func()) {
 	data, _ := u.AsApp(64<<10, "internal-read-env")
 	v := envfile.Filter(envfile.Parse(string(data)))
 	path := filepath.Join(config.EnvDir, u.Name+".user.env")
 	old, oldErr := os.ReadFile(path)
 	if v.Len() == 0 {
 		if oldErr == nil {
+			before()
 			os.Remove(path)
-			return true
 		}
-		return false
+		return
 	}
 	text := envfile.Format(v, "copied by nook-admin from "+u.Home+"/secrets.env; edit that file (or use nook-admin env), not this one")
 	if oldErr == nil && string(old) == text {
-		return false
+		return
 	}
+	before()
 	config.WriteAtomic(path, []byte(text), 0o600)
-	return true
 }
 
 // snapshot makes the root-owned copy Caddy serves. `nook internal-pack` runs as the app user and resolves
@@ -681,7 +699,7 @@ func (h *Host) snapshot(u *AppUser, site string, st *syscall.Stat_t, version str
 	return os.WriteFile(idFile, []byte(id), 0o600)
 }
 
-func (h *Host) writeUnit(u *AppUser, site, host string, port int, health string, listenAny, strict bool, public []PublicPort, tlsText string) (bool, error) {
+func (h *Host) writeUnit(u *AppUser, site, host string, port int, health string, listenAny, strict bool, public []PublicPort, tlsText string, before func()) (bool, error) {
 	app := u.Name
 	path := filepath.Join(config.UnitsDir, UnitName(app, site))
 	log := filepath.Join(config.LogDir, app, site+".log")
@@ -715,11 +733,7 @@ LimitFSIZE=2G
 WantedBy=multi-user.target
 `, app, site, desc, u.Home, port, siteHost, log, envLines(app, site),
 		withPublicPorts(sandbox(u.Home, app, bindRules(port, listenAny, h.S.PortMin, h.S.PortMax), strict), public), healthLine, runtimeEnv(app), tlsText)
-	old, _ := os.ReadFile(path)
-	if string(old) == text {
-		return false, nil
-	}
-	return true, config.WriteAtomic(path, []byte(text), 0o644)
+	return writeIfChanged(path, text, before)
 }
 
 // sandbox is the confinement every app process gets; bind says which ports it may listen on.
@@ -810,13 +824,17 @@ func envLines(app, site string) string {
 	return b.String()
 }
 
-func (h *Host) stopUnit(app, site string) {
+// stopUnit takes the port last: until then the site still counts as running, so one that was killed is done again.
+func (h *Host) stopUnit(app, site string) error {
 	unit := UnitName(app, site)
-	systemctl("disable", "--now", unit)
+	if err := systemdAnswers("disable", "--now", unit); err != nil {
+		return err
+	}
+	dropSiteEnv(app, site)
 	os.Remove(filepath.Join(config.UnitsDir, unit))
 	os.Remove(filepath.Join(config.StateDir, app+"--"+site+".id"))
 	dropPort(app, site)
-	dropSiteEnv(app, site)
+	return nil
 }
 
 func lastLines(s string, n int) string {
