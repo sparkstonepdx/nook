@@ -70,5 +70,7 @@ func dupFD(fd int) int { n, _ := syscall.Dup(fd); return n }
 
 func (d *dirFD) unlink(name string) { syscall.Unlinkat(d.fd, name) }
 
+func (d *dirFD) rename(from, to string) error { return syscall.Renameat(d.fd, from, d.fd, to) }
+
 func isDir(st *syscall.Stat_t) bool  { return st.Mode&syscall.S_IFMT == syscall.S_IFDIR }
 func isFile(st *syscall.Stat_t) bool { return st.Mode&syscall.S_IFMT == syscall.S_IFREG }
