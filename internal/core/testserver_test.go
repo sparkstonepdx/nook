@@ -58,7 +58,7 @@ func newTestServer(t *testing.T) *testServer {
 	server.set("validate-exit", "0")
 	server.script("systemctl", `echo "$*" >> `+server.dir+`/calls
 case "$*" in
-  "show caddy.service"*) echo "InvocationID=$(cat `+server.dir+`/run)"; echo ActiveState=active;;
+  "show "*caddy.service*) echo Names=caddy.service; echo "InvocationID=$(cat `+server.dir+`/run)"; echo ActiveState=active;;
   "restart caddy") echo "after-$(cat `+server.dir+`/run)" > `+server.dir+`/run;;
   "reload caddy")
     if [ -p `+server.dir+`/reloading ]; then echo > `+server.dir+`/reloading; cat `+server.dir+`/go-on; fi

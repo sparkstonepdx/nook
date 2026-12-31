@@ -1,5 +1,17 @@
 # nook
 
+## 1.73.0
+
+### Minor Changes
+
+- e1f0e61: The dashboard's app list shows sooner, above all on a phone: its files are sent compressed, the other pages load after the list, and nook asks the server about all your apps at once. The list also stays still under your finger while it updates.
+
+## 1.72.2
+
+### Patch Changes
+
+- 0ea298c: The backup password stays on screen until you say you've saved it. Before, it could disappear within a second of setting up backups.
+
 ## 1.72.1
 
 ### Patch Changes

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -233,6 +232,8 @@ type SiteInfo struct {
 	Healthy  *bool  `json:"healthy,omitempty"`  // and whether it answered just now
 	Problem  string `json:"healthError,omitempty"`
 	Strict   bool   `json:"strict,omitempty"` // its nook.json turned on the syscall filter
+
+	published publishing.Status
 }
 
 type AppInfo struct {
@@ -265,15 +266,12 @@ func (h *Host) Overview() map[string]any {
 	h.S = config.Load()
 	gl, _ := grants.Load(config.GrantsFile)
 	dashboardHost := config.LoadDashboard().Host
-	caddyRunning := UnitProps("caddy.service", "ActiveState", "InvocationID")
 	var apps []AppInfo
 	for _, a := range Apps() {
 		u, _ := LookupApp(a)
 		_, red := caddyfile.Hosts(appConfig(a))
-		serving := servedHosts(a, caddyRunning["InvocationID"])
 		record, _ := publishing.Read(a)
-		slice := UnitProps("nook-"+a+".slice", "MemoryCurrent", "MemoryMax", "CPUQuotaPerSecUSec", "TasksCurrent", "TasksMax")
-		info := AppInfo{Name: a, Memory: mb(slice["MemoryCurrent"]), MemoryMax: mb(slice["MemoryMax"]), CPU: slice["CPUQuotaPerSecUSec"], Tasks: slice["TasksCurrent"], TasksMax: slice["TasksMax"], Watcher: watcherState(a), Redirects: red, Sites: []SiteInfo{}, Grants: [][]string{}, Login: AppLogin(a), Ports: orEmpty(GrantedPorts(a)), PortsAsk: orEmpty(askedPorts(a))}
+		info := AppInfo{Name: a, Watcher: watcherState(a), Redirects: red, Sites: []SiteInfo{}, Grants: [][]string{}, Login: AppLogin(a), Ports: orEmpty(GrantedPorts(a)), PortsAsk: orEmpty(askedPorts(a))}
 		if info.Redirects == nil {
 			info.Redirects = []string{}
 		}
@@ -284,7 +282,6 @@ func (h *Host) Overview() map[string]any {
 			if st, err := sites.stat(); err == nil {
 				info.Changed = max(st.Mtim.Sec, st.Ctim.Sec)
 			}
-			others := otherCaddyFiles(a)
 			for _, s := range sites.names() {
 				if strings.HasPrefix(s, ".") {
 					continue
@@ -295,7 +292,9 @@ func (h *Host) Overview() map[string]any {
 				}
 				info.Changed = max(info.Changed, st.Mtim.Sec, st.Ctim.Sec)
 				si := SiteInfo{Name: s, Host: names.HostOf(s, h.S.BaseDomain), Kind: "static"}
-				si.Live = slices.Contains(serving, si.Host)
+				if version, err := publishing.FolderVersion(sites.fd, s); err == nil {
+					si.published = record.Of(s, version)
+				}
 				timer := filepath.Join(config.UnitsDir, CronUnit(a, s)+".timer")
 				if t, err := os.ReadFile(timer); err == nil {
 					si.Kind, si.Host = "cron", ""
@@ -304,29 +303,16 @@ func (h *Host) Overview() map[string]any {
 							si.Schedule = v
 						}
 					}
-					tp := UnitProps(CronUnit(a, s)+".timer", "NextElapseUSecRealtime", "LastTriggerUSec")
-					sp := UnitProps(CronUnit(a, s)+".service", "Result", "ActiveState")
-					si.Next, si.Last, si.Result, si.Active = tp["NextElapseUSecRealtime"], tp["LastTriggerUSec"], sp["Result"], sp["ActiveState"]
 					si.Strict = unitKey(CronUnit(a, s)+".service", "X-Nook-Sandbox") == "strict"
 				} else if run, err := sites.lstatIn(s, "run"); err == nil && isFile(run) && run.Mode&0o111 != 0 {
 					si.Running, si.Kind = true, "web"
 					if u, err := os.ReadFile(filepath.Join(config.UnitsDir, UnitName(a, s))); err == nil && !strings.Contains(string(u), "SITE_HOST=") {
-						si.Kind, si.Host, si.Live = "service", "", false
+						si.Kind, si.Host = "service", ""
 					}
-					p := UnitProps(UnitName(a, s), "ActiveState", "SubState", "MainPID", "MemoryCurrent", "NRestarts")
-					si.Active, si.Sub, si.PID, si.Memory, si.Restarts = p["ActiveState"], p["SubState"], p["MainPID"], p["MemoryCurrent"], p["NRestarts"]
 					si.Health = SiteHealthPath(a, s)
 					si.Strict = unitKey(UnitName(a, s), "X-Nook-Sandbox") == "strict"
-					if m, err := u.readManifest(s); err == nil && m.Auth == "nook-login" {
+					if manifestAsksLogin(u, sites, s) {
 						info.LoginApp = true
-					}
-				}
-				if si.Host != "" && !si.Live {
-					si.Refused = h.refuse(a, si.Host, dashboardHost, gl, others)
-					if version, err := publishing.FolderVersion(sites.fd, s); err == nil {
-						if status := record.Of(s, version); status.State.Answer() == publishing.AnswerFailed {
-							si.Failed = status.Reason()
-						}
 					}
 				}
 				if port := PortOf(a, s); port > 0 {
@@ -341,10 +327,15 @@ func (h *Host) Overview() map[string]any {
 	if apps == nil {
 		apps = []AppInfo{}
 	}
+	units := UnitsProps(append(overviewUnits(apps), "caddy.service"), overviewProps...)
+	for i := range apps {
+		apps[i].addUnits(units)
+		h.addPublished(&apps[i], units["caddy.service"]["InvocationID"], dashboardHost, gl)
+	}
 	checkHealth(apps)
 	free, _ := Run("free", "-m")
 	df, _ := Run("df", "-h", "/", "/srv")
-	caddy := caddyRunning["ActiveState"]
+	caddy := units["caddy.service"]["ActiveState"]
 	if caddy == "" {
 		caddy = "?"
 	}

@@ -1,5 +1,5 @@
 import { A } from "@solidjs/router";
-import { For, Show, createSignal, onMount } from "solid-js";
+import { For, Show, createEffect, createSignal, on, onMount } from "solid-js";
 import { api, onServer, server, setResult, type CmdResult } from "../api";
 import { appIssues, capitalized, goingLive, mainSiteOf, siteIssue, siteState, sortedSites, watcherStopped, webServerUp, type App, type Overview } from "../apps";
 import { AppNameInput, Field, PageHead, Sheet, TokenBox } from "../components";
@@ -7,21 +7,22 @@ import { loadDirectory } from "../directory";
 import { ago } from "../format";
 import { Meters, type Headroom } from "../headroom";
 import { OtherServersApps, current, sameEntity } from "../links";
-import { live } from "../live";
+import { loadOtherPages } from "../laterpages";
+import { liveRows } from "../live";
 import { NeedsYou } from "../needsyou";
 import { createServices, serviceName, waitingFor } from "../services";
 import { AppIcon } from "./Launcher";
 
-const METER_RANGE = "24h";
-
 // The home page: what needs a person first, then every app, with how full the server is beside them.
 export default function Apps() {
-  const overview = live<Overview>("overview");
-  const headroom = live<Headroom>("headroom", () => ({ range: METER_RANGE }));
+  const overview = liveRows<Overview>("overview");
+  const headroom = liveRows<Headroom>("headroom", () => ({ charts: "none" }));
   const services = createServices();
   const after = async (done?: Promise<unknown>) => { await done; overview.poke(); };
   const [creating, setCreating] = createSignal(false);
   onMount(loadDirectory);
+  const listed = () => !!overview.data();
+  createEffect(on(listed, (ready) => { if (ready) loadOtherPages(); }));
 
   const waitingOn = (app: App) => waitingFor(services.view.error ? undefined : services.view(), app.name).find((request) => !request.optional);
   const needsPerson = (app: App) => appIssues(app) > 0 || app.portsAsk.length > 0 || !!waitingOn(app);
@@ -44,7 +45,7 @@ export default function Apps() {
                 <h2>Your apps</h2>
                 <Show when={data().apps.length} fallback={<p class="empty">No apps yet. Make one with New app, or pick one from the <A class="link" href="/store">Store</A>.</p>}>
                   <ul class="app-cards">
-                    <For each={sorted()}>{(app) => <AppCard app={app} waitingOn={waitingOn(app)?.interface} usedBy={usedBy(app)} />}</For>
+                    <For each={sorted()}>{(app) => <AppCard app={app} waitingOn={waitingOn(app)?.interface} usedBy={usedBy(app)} arrivals={overview.arrivals()} />}</For>
                   </ul>
                 </Show>
               </section>
@@ -65,7 +66,7 @@ export default function Apps() {
 }
 
 // One app: the card opens its page here, the arrow opens its site.
-function AppCard(props: { app: App; waitingOn?: string; usedBy: number }) {
+function AppCard(props: { app: App; waitingOn?: string; usedBy: number; arrivals: number }) {
   const site = () => mainSiteOf(props.app);
   const broken = () => sortedSites(props.app.sites).find((candidate) => siteIssue(candidate) && !goingLive(candidate)) ?? props.app.sites.find(goingLive);
   const onlyWaiting = () => !!broken() && goingLive(broken()!) && !watcherStopped(props.app);
@@ -76,6 +77,7 @@ function AppCard(props: { app: App; waitingOn?: string; usedBy: number }) {
     return props.app.portsAsk.length ? "Wants to use ports" : "";
   };
   const detail = () => {
+    props.arrivals; // word "Changed 5 min ago" again with each update
     if (props.usedBy) return `Used by ${props.usedBy} ${props.usedBy === 1 ? "app" : "apps"}`;
     return props.app.changed ? `Changed ${ago(props.app.changed)}` : "Nothing published yet";
   };
