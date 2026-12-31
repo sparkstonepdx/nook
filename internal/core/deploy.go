@@ -146,7 +146,7 @@ func notLiveReason(app, host string) string {
 	if refused := h.refuse(app, host, config.LoadDashboard().Host, allowed, otherCaddyFiles(app)); refused != "" {
 		return refused
 	}
-	return "the server is still working on earlier changes. The files are there, and nook publishes them when it gets to them. If it doesn't, the app's deploy history on the dashboard says why"
+	return "nook is still working on earlier changes. Your files arrived and go live after those. If they don't, the app's deploy history on the dashboard says why"
 }
 
 // undeploy removes a site (normally a preview when its PR closes).

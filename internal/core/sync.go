@@ -463,14 +463,14 @@ func (h *Host) refuse(app, host, dashHost string, gl grants.List, others map[str
 	}
 	for _, r := range h.S.Reserved {
 		if host == r+"."+h.S.BaseDomain {
-			return host + " is reserved"
+			return host + " is set aside on this server, so no app can use it"
 		}
 	}
 	if !gl.Allowed(app, host) {
-		return "not allowed to use " + host + " (add a grant on the dashboard or with nook-admin grant)"
+		return "it isn't allowed to use " + host + " yet. To allow it, open Domains on the app's page"
 	}
 	if other := claimedByOther(others, host); other != "" {
-		return host + " is already used by another app"
+		return "another app already uses " + host
 	}
 	return ""
 }
