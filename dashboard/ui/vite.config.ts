@@ -1,5 +1,5 @@
 import { defineConfig, type Plugin } from "vite";
-import solid from "vite-plugin-solid";
+import solid from "@solidjs/vite-plugin";
 
 // Built files are committed to ../public so the server never has to build.
 // Dev: serve the API on a unix socket (see the README) and `npm run dev`; /api is proxied to it.

@@ -1,4 +1,5 @@
-import { For, Show, createEffect, createResource, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createSignal } from "solid-js";
+import { createResource } from "./resource";
 import { api, attempt, runCmd, say } from "./api";
 import { Confirm, ErrorAlert, Field, Sheet, StatusBadge } from "./components";
 
@@ -70,8 +71,7 @@ export function ServiceConnections(props: { services: ReturnType<typeof createSe
 
   // while a move runs, follow it; say how it ended once
   const told = new Set<string>();
-  createEffect(() => {
-    const migrations = view()?.migrations ?? [];
+  createEffect(() => view()?.migrations ?? [], (migrations) => {
     for (const migration of migrations) {
       const key = migration.app + migration.started;
       if (!migration.done || told.has(key)) continue;
@@ -81,7 +81,7 @@ export function ServiceConnections(props: { services: ReturnType<typeof createSe
     }
     if (migrations.some((migration) => !migration.done)) {
       const timer = setTimeout(refetch, FOLLOW_MOVE_MS);
-      onCleanup(() => clearTimeout(timer));
+      return () => clearTimeout(timer);
     }
   });
   const connect = (app: string, name: string, provider: string, renames: Record<string, string>) => connectApp(props.services, app, name, provider, renames);

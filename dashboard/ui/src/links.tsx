@@ -1,4 +1,5 @@
-import { For, Show, createResource, createRoot, createSignal } from "solid-js";
+import { For, Show, createRoot, createSignal } from "solid-js";
+import { createResource } from "./resource";
 import { api, runCmd, say, server, switchServer, user, type CmdResult } from "./api";
 import { ConfirmStrip, Field, Sheet, TokenBox } from "./components";
 import { ago } from "./format";
@@ -210,14 +211,14 @@ function LinkSheet(props: { open: boolean; onClose: () => void }) {
         <Show when={mine()} fallback={
           <div class="stack">
             <div class="seg" role="group" aria-label="Kind of link">
-              <button type="button" aria-pressed={kind() === "same"} classList={{ on: kind() === "same" }} onClick={() => setKind("same")}>Another server of mine</button>
-              <button type="button" aria-pressed={kind() === "managed"} classList={{ on: kind() === "managed" }} onClick={() => setKind("managed")}>Let someone manage this</button>
+              <button type="button" aria-pressed={kind() === "same" ? "true" : "false"} class={{ on: kind() === "same" }} onClick={() => setKind("same")}>Another server of mine</button>
+              <button type="button" aria-pressed={kind() === "managed" ? "true" : "false"} class={{ on: kind() === "managed" }} onClick={() => setKind("managed")}>Let someone manage this</button>
             </div>
             <Show when={kind() === "managed"} fallback={<p class="hint">Both servers act on each other, and your logins are kept the same on both.</p>}>
               <p class="hint">The server that takes the code manages this one from its own dashboard. Your logins stay yours, every request from it is listed here, backups stay where you set them, and you can unlink any time, even when it's unreachable.</p>
               <div class="seg" role="group" aria-label="What they may do">
-                <button type="button" aria-pressed={role() === "operator"} classList={{ on: role() === "operator" }} onClick={() => setRole("operator")}>Operator</button>
-                <button type="button" aria-pressed={role() === "admin"} classList={{ on: role() === "admin" }} onClick={() => setRole("admin")}>Full admin</button>
+                <button type="button" aria-pressed={role() === "operator" ? "true" : "false"} class={{ on: role() === "operator" }} onClick={() => setRole("operator")}>Operator</button>
+                <button type="button" aria-pressed={role() === "admin" ? "true" : "false"} class={{ on: role() === "admin" }} onClick={() => setRole("admin")}>Full admin</button>
               </div>
               <p class="hint">{role() === "operator" ? "Deploys, the store, settings, domains, system and nook updates, logs. Not deleting or moving apps, restores, ports, or restarting the server." : "Everything you can do here except backups' settings and moving apps off."} Never your users or apps' data.</p>
             </Show>

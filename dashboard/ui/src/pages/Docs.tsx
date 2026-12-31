@@ -1,4 +1,5 @@
-import { For, Show, createResource } from "solid-js";
+import { For, Show } from "solid-js";
+import { createResource } from "../resource";
 import { useParams } from "@solidjs/router";
 import { admin } from "../api";
 import { loadAppDocs } from "../appdocs";

@@ -1,4 +1,4 @@
-import { For, Match, Show, Switch, createSignal, onMount } from "solid-js";
+import { For, Match, Show, Switch, createSignal, onSettled } from "solid-js";
 import { directory, faviconURL, iconURL, loadDirectory, maskableURL, type DirCard } from "../directory";
 import { mainSiteOf, type App } from "../apps";
 
@@ -8,7 +8,7 @@ import { mainSiteOf, type App } from "../apps";
 const FIRST = 8;
 
 export default function Launcher() {
-  onMount(loadDirectory);
+  onSettled(() => { void loadDirectory(); });
   const [all, setAll] = createSignal(false);
   // listed sites in their order, then installable ones (a manifest), then ones with an icon, then the rest
   const sites = () => {

@@ -1,6 +1,6 @@
 import { createSignal } from "solid-js";
 
-// Installing the dashboard, and asking to: build-docs' kit install.ts (from Word Summit's), for Solid 1.
+// Installing the dashboard, and asking to: build-docs' kit install.ts (from Word Summit's).
 // setupInstall runs once at start.
 
 type InstallPrompt = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> };

@@ -1,4 +1,5 @@
-import { For, Show, createResource, createSignal } from "solid-js";
+import { For, Show, createSignal } from "solid-js";
+import { createResource } from "../resource";
 import { api, attempt, say } from "../api";
 import { listOf } from "../format";
 import { AppTokens } from "../apptokens";
@@ -13,8 +14,8 @@ function Access(props: { apps: string[]; admin: boolean; picked: string[]; onCha
   return (
     <div class="stack">
       <div class="seg" role="group" aria-label="Access">
-        <button type="button" classList={{ on: props.admin }} aria-pressed={props.admin} onClick={() => props.onChange(true, props.picked)}>Everything</button>
-        <button type="button" classList={{ on: !props.admin }} aria-pressed={!props.admin} onClick={() => props.onChange(false, props.picked)}>Only some apps</button>
+        <button type="button" class={{ on: props.admin }} aria-pressed={props.admin ? "true" : "false"} onClick={() => props.onChange(true, props.picked)}>Everything</button>
+        <button type="button" class={{ on: !props.admin }} aria-pressed={!props.admin ? "true" : "false"} onClick={() => props.onChange(false, props.picked)}>Only some apps</button>
       </div>
       <Show when={!props.admin}>
         <Show when={props.apps.length} fallback={<p class="hint">No apps yet.</p>}>

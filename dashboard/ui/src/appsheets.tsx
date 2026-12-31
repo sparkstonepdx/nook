@@ -1,5 +1,4 @@
 import { Show, createSignal, untrack } from "solid-js";
-import { A } from "@solidjs/router";
 import { runCmd } from "./api";
 import { SiteBadge, cpuPct, mb, type App, type Site } from "./apps";
 import { reloadTrends } from "./appcharts";
@@ -23,7 +22,7 @@ export function SiteSheet(props: { app: string; site?: Site; onClose: () => void
           <div class="stack">
             <p class="cmd-line"><SiteBadge site={s()} /> <span class="text-secondary">{kindTitle[s().kind]}</span></p>
             <Show when={s().host && !s().live}>
-              <Show when={s().refused} fallback={<div class="note note-warn"><span>This isn't live yet: nook is still working on earlier changes. If this doesn't clear, <A class="link" href={`/apps/${props.app}/sync-log`}>the deploy history</A> says why.</span></div>}><div class="note note-bad"><span>{props.app}: {s().refused}.</span></div></Show>
+              <Show when={s().refused} fallback={<div class="note note-warn"><span>This isn't live yet: nook is still working on earlier changes. If this doesn't clear, <a class="link" href={`/apps/${props.app}/sync-log`}>the deploy history</a> says why.</span></div>}><div class="note note-bad"><span>{props.app}: {s().refused}.</span></div></Show>
             </Show>
             <dl class="facts">
               <Show when={s().kind === "cron"}><dt>Schedule</dt><dd class="mono">{s().schedule}</dd><dt>Next</dt><dd>{s().next && s().next !== "n/a" ? s().next : "not scheduled"}</dd><dt>Last run</dt><dd>{s().last && s().last !== "n/a" ? `${s().last} (${s().result})` : "never"}</dd></Show>
@@ -56,7 +55,7 @@ export function SiteSheet(props: { app: string; site?: Site; onClose: () => void
                   <button class="btn btn-secondary" onClick={() => op("stop", `Stopped ${name()}`)}>Stop</button>
                 </Show>
               </Show>
-              <Show when={s().running || s().kind === "cron"}><A class="btn btn-secondary" href={`/apps/${props.app}/sites/${encodeURIComponent(s().name)}/logs`}>Logs</A></Show>
+              <Show when={s().running || s().kind === "cron"}><a class="btn btn-secondary" href={`/apps/${props.app}/sites/${encodeURIComponent(s().name)}/logs`}>Logs</a></Show>
             </div>
             <Confirm class="btn btn-ghost danger remove" label="Remove site" ask={`Remove ${name()}? It goes offline and its files are deleted.`} yes="Remove" onYes={() => op("remove", `Removed ${name()}`)} />
           </div>
@@ -117,7 +116,7 @@ export function AccessSheet(props: { app?: App; open: boolean; tokens?: number; 
             <span><span>Ask for a nook login</span><small>Only admins and people you've given this app can open its sites and previews. Scripts can still use its deploy token.{app().loginApp ? " This app always asks, so you can't turn it off." : ""}</small></span>
           </label>
           <Show when={props.tokens !== undefined}>
-            <ul class="list"><li><A class="row" href={`/tokens?app=${app().name}`}><span class="row-main"><span>Tokens</span><small>{props.tokens ? `${props.tokens} in use` : "For a script, a device or another project"}</small></span><span class="row-end"><span class="chev">›</span></span></A></li></ul>
+            <ul class="list"><li><a class="row" href={`/tokens?app=${app().name}`}><span class="row-main"><span>Tokens</span><small>{props.tokens ? `${props.tokens} in use` : "For a script, a device or another project"}</small></span><span class="row-end"><span class="chev">›</span></span></a></li></ul>
           </Show>
           <Show when={app().ports.length || app().portsAsk.length}>
             <ul class="list">

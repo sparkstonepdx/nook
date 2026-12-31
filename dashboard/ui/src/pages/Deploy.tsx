@@ -1,5 +1,6 @@
-import { For, Show, createResource, createSignal } from "solid-js";
-import { A, useParams } from "@solidjs/router";
+import { For, Show, createSignal } from "solid-js";
+import { createResource } from "../resource";
+import { useParams } from "@solidjs/router";
 import { api, attempt, say } from "../api";
 import { Field, PageHead, TokenBox, Confirm } from "../components";
 
@@ -66,7 +67,7 @@ export default function DeployPage() {
             });
           }}>
             <div class="field-row">
-              <Field label="Label"><input class="input" name="label" maxLength={40} placeholder="github: owner/repo" /></Field>
+              <Field label="Label"><input class="input" name="label" maxlength={40} placeholder="github: owner/repo" /></Field>
               <button class="btn">New token</button>
             </div>
           </form>

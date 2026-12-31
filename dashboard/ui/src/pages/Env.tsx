@@ -1,5 +1,6 @@
-import { For, Show, createResource, createSignal } from "solid-js";
-import { A, useParams, useSearchParams } from "@solidjs/router";
+import { For, Show, createSignal } from "solid-js";
+import { createResource } from "../resource";
+import { useParams, useSearchParams } from "@solidjs/router";
 import { api, runCmd } from "../api";
 import { Field, PageHead, Confirm } from "../components";
 

@@ -1,5 +1,6 @@
-import { A } from "@solidjs/router";
-import { For, Show, createResource, type JSX } from "solid-js";
+import { For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { createResource } from "./resource";
 import { api, runCmd } from "./api";
 import { siteIssue, watcherStopped, type App, type Site } from "./apps";
 import { listOf } from "./format";
@@ -11,7 +12,7 @@ import type { SystemStatus } from "./system";
 
 type Need = { level: "tight" | "watch"; title: string; detail?: string; action: JSX.Element };
 
-const LinkButton = (props: { href: string; children: JSX.Element }) => <A class="btn btn-secondary btn-sm" href={props.href}>{props.children}</A>;
+const LinkButton = (props: { href: string; children: JSX.Element }) => <a class="btn btn-secondary btn-sm" href={props.href}>{props.children}</a>;
 
 function siteNeed(app: App, site: Site): Need {
   const name = site.host || site.name;

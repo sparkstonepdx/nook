@@ -32,12 +32,10 @@ export default function Logs() {
     onAppend: (t) => setLog((l) => trimLines(l + t)),
   });
   const sync = live<{ log: string }>("syncLog", () => (params.site || !params.app ? undefined : { app: params.app }));
-  createEffect(() => { const d = isSite() ? site.data() : sync.data(); if (d) setLog(d.log); });
+  createEffect(() => (isSite() ? site.data() : sync.data()), (d) => { if (d) setLog(d.log); });
   const src = () => (isSite() ? site : sync);
-  const data = Object.assign(
-    () => { const d = src().data(); return d ? { host: "", status: "", ...d, log: log() } : undefined; },
-    { get error() { return src().error() ? new Error(src().error()) : undefined; } },
-  );
+  const data = () => { const d = src().data(); return d ? { host: "", status: "", ...d, log: log() } : undefined; };
+  const error = () => src().error();
   const refetch = () => src().restart();
   const [raw, setRaw] = storedSignal(RAW_KEY, false);
   const [filter, setFilter] = createSignal<Filter>("all");
@@ -60,7 +58,7 @@ export default function Logs() {
   let box!: HTMLElement;
   let stick = true;
   const onScroll = () => { stick = box.scrollHeight - box.scrollTop - box.clientHeight < 40; };
-  createEffect(() => { shown(); raw(); if (data() && stick) queueMicrotask(() => box && (box.scrollTop = box.scrollHeight)); });
+  createEffect(() => { shown(); raw(); return !!data(); }, (hasLog) => { if (hasLog && stick) queueMicrotask(() => box && (box.scrollTop = box.scrollHeight)); });
   return (
     <div class="stack">
       <PageHead title={isSite() ? "Logs" : "Deploy history"} back={{ href: `/apps/${params.app}`, label: params.app! }} detail={isSite() ? data()?.host || params.site : undefined}>
@@ -68,12 +66,12 @@ export default function Logs() {
         <span class="badge badge-success live-badge" title="New lines show as they're written">Live</span>
         <button class="btn btn-secondary btn-sm" onClick={() => refetch()}>Reload</button>
       </PageHead>
-      <Show when={data.error}><div class="note note-bad">{String(data.error!.message)}</div></Show>
+      <Show when={error()}><div class="note note-bad">{error()}</div></Show>
       <Show when={isSite() && data()?.status}><pre class="output"><Ansi text={data()!.status} /></pre></Show>
       <div class="lv-bar">
         <Show when={leveled()}>
           <div class="seg" role="group" aria-label="Show">
-            {(Object.keys(LEVELS) as Filter[]).map((f) => <button classList={{ on: filter() === f }} onClick={() => setFilter(f)}>{LEVELS[f]}</button>)}
+            {(Object.keys(LEVELS) as Filter[]).map((f) => <button class={{ on: filter() === f }} onClick={() => setFilter(f)}>{LEVELS[f]}</button>)}
           </div>
         </Show>
         <label class="lv-raw"><input type="checkbox" checked={raw()} onChange={(e) => setRaw(e.currentTarget.checked)} /> Raw</label>

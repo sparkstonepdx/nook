@@ -1,4 +1,5 @@
-import { Show, createResource, createSignal } from "solid-js";
+import { Show, createSignal } from "solid-js";
+import { createResource } from "../resource";
 import { api, runCmd } from "../api";
 import { Confirm, Field, PageHead, StatusBadge } from "../components";
 

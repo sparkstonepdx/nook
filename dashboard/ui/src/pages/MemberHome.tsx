@@ -1,4 +1,5 @@
-import { For, Show, createResource, onMount } from "solid-js";
+import { For, Show, onSettled } from "solid-js";
+import { createResource } from "../resource";
 import { AppTokens } from "../apptokens";
 import { api, memberApps, user } from "../api";
 import { appsWithDocs } from "../appdocs";
@@ -9,7 +10,7 @@ import { PasswordSection } from "./Users";
 
 // What a member sees: no dashboard, just the sites of the apps they were given, their password and log out.
 export default function MemberHome() {
-  onMount(loadDirectory);
+  onSettled(() => { void loadDirectory(); });
   const [documented] = createResource(memberApps, appsWithDocs);
   const logout = async () => { await api("/api/logout", {}).catch(() => {}); location.replace("/login"); };
   return (

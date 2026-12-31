@@ -10,6 +10,6 @@ export function writeStored(key: string, value: unknown) {
 
 // A signal kept in localStorage.
 export function storedSignal<T>(key: string, fallback: T) {
-  const [get, set] = createSignal<T>(readStored(key, fallback));
+  const [get, set] = createSignal(() => readStored(key, fallback));
   return [get, (v: T) => { set(() => v); writeStored(key, v); }] as const;
 }

@@ -1,5 +1,5 @@
-import { For, Show, createEffect, createResource, createRoot, createSignal } from "solid-js";
-import { A } from "@solidjs/router";
+import { For, Show, createEffect, createRoot, createSignal, runWithOwner } from "solid-js";
+import { createResource } from "./resource";
 import { api, attempt, runCmd, say } from "./api";
 import { newBackupSetup, nextBackupSetup, showsBackupSetup, type BackupSetupEvent } from "./backup-setup";
 import { Confirm, Field, Sheet } from "./components";
@@ -25,11 +25,11 @@ let poke: (() => void) | undefined;
 const refetchStatus = () => poke?.();
 const load = () => {
   if (poke) return;
-  createRoot(() => {
+  runWithOwner(null, () => createRoot(() => {
     const b = live<BackupStatus>("backup");
-    createEffect(() => { const d = b.data(); if (d) setStatus(d); });
+    createEffect(b.data, (d) => { if (d) setStatus(d); });
     poke = b.poke;
-  });
+  }));
 };
 export { status as backupStatus, refetchStatus };
 
@@ -151,7 +151,7 @@ export function AppBackupSheet(props: { app: string; open: boolean; onClose: () 
   return (
     <>
       <Sheet open={props.open && !restoring()} title={`${props.app}'s backups`} onClose={props.onClose}>
-        <Show when={status()?.configured} fallback={<p>Backups aren't set up on this server yet. <A class="link" href="/backups">Set them up</A></p>}>
+        <Show when={status()?.configured} fallback={<p>Backups aren't set up on this server yet. <a class="link" href="/backups">Set them up</a></p>}>
           <div class="stack">
             <label class="switch-row">
               <input type="checkbox" role="switch" checked={!skipped()} onChange={(event) => change(event.currentTarget.checked)} />

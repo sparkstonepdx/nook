@@ -1,4 +1,4 @@
-import { Show, createEffect, createRoot, createSignal } from "solid-js";
+import { Show, createEffect, createRoot, createSignal, runWithOwner } from "solid-js";
 import { api } from "./api";
 import { bytes } from "./format";
 import { live } from "./live";
@@ -22,11 +22,11 @@ export const reloadTrends = () => poke?.();
 
 export function refreshTrends() {
   if (poke) return;
-  createRoot(() => {
+  runWithOwner(null, () => createRoot(() => {
     const h = live<{ apps?: AppTrend[] }>("headroom", () => ({ range: "7d" }));
-    createEffect(() => { const d = h.data(); if (d) setTrends(d.apps ?? []); });
+    createEffect(h.data, (d) => { if (d) setTrends(d.apps ?? []); });
     poke = h.poke;
-  });
+  }));
 }
 
 const dayText = (unix: number) => new Date(unix * 1000).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
@@ -61,7 +61,7 @@ async function measureDisk(app: string) {
 }
 
 export function AppCharts(props: { app: string; onLimits: (app: string) => void }) {
-  measureDisk(props.app);
+  createEffect(() => props.app, (app) => { void measureDisk(app); });
   const t = () => trendFor(props.app);
   const memSoon = () => (t()?.daysLeft ?? -1) >= 0 && t()!.daysLeft <= 14;
   const diskSoon = () => (t()?.diskDaysLeft ?? -1) >= 0 && t()!.diskDaysLeft <= 30;
@@ -97,7 +97,7 @@ export function AppCharts(props: { app: string; onLimits: (app: string) => void 
     <Show when={t()}>
       {(a) => (
         <div class="app-charts">
-          <figure class="app-chart" classList={{ soon: memSoon() }}>
+          <figure class={["app-chart", { soon: memSoon() }]}>
             <figcaption>
               <span>Memory <small class="figures">{bytes(a().mem)}{a().ownLimit ? ` of ${bytes(a().limit)}` : ""}</small></span>
               <small class={memSoon() ? "trend-soon" : ""}>{memTrend()}<Show when={a().kills > 0}> · stopped {a().kills} {a().kills === 1 ? "time" : "times"} by its limit this week</Show></small>
@@ -105,7 +105,7 @@ export function AppCharts(props: { app: string; onLimits: (app: string) => void 
             <Show when={a().points.length > 1}><Spark points={a().points} projection={a().projection} limit={a().ownLimit ? a().limit / (1 << 20) : undefined} label={`${a().app} memory over the last week: ${memTrend()}`} /></Show>
             <Show when={memSoon() && a().ownLimit}><button class="btn btn-secondary btn-sm" onClick={() => props.onLimits(a().app)}>Change limit</button></Show>
           </figure>
-          <figure class="app-chart" classList={{ soon: cpuNear() }}>
+          <figure class={["app-chart", { soon: cpuNear() }]}>
             <figcaption>
               <span>CPU <small class="figures">{cpuNow()}%{a().cpuLimit ? ` of ${a().cpuLimit}%` : ""} now</small></span>
               <small class={cpuNear() ? "trend-soon" : ""}>{cpuTrend()}</small>
@@ -114,7 +114,7 @@ export function AppCharts(props: { app: string; onLimits: (app: string) => void 
             <Show when={cpuNear()}><button class="btn btn-secondary btn-sm" onClick={() => props.onLimits(a().app)}>Change limit</button></Show>
           </figure>
           <Show when={a().disk > 0}>
-            <figure class="app-chart" classList={{ soon: diskSoon() }}>
+            <figure class={["app-chart", { soon: diskSoon() }]}>
               <figcaption>
                 <span>Disk <small class="figures">{bytes(a().disk)} · {bytes(a().diskFree)} free on the server</small></span>
                 <small class={diskSoon() ? "trend-soon" : ""}>{diskTrend()}</small>

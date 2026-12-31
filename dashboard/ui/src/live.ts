@@ -1,5 +1,4 @@
-import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
-import { createStore, reconcile } from "solid-js/store";
+import { createEffect, createSignal, createStore, onCleanup, reconcile, type Accessor } from "solid-js";
 import { checkAccess, server as acting } from "./api";
 
 // Live values over one websocket per tab (internal/web/live.go): subscribe to a topic, get its value now and
@@ -93,7 +92,7 @@ export type Live<T> = {
 export function liveRows<T extends object>(topic: string, params?: () => Record<string, string>): Live<T> & { arrivals: Accessor<number> } {
   const [held, hold] = createStore<{ value?: object }>({});
   const [arrivals, setArrivals] = createSignal(0);
-  const source = live<T>(topic, params, { onValue: (value) => { hold("value", reconcile(value, { key: "name" })); setArrivals((count) => count + 1); } });
+  const source = live<T>(topic, params, { onValue: (value) => { hold((store) => { if (store.value) reconcile(value, "name")(store.value); else store.value = value; }); setArrivals((count) => count + 1); } });
   return { ...source, data: () => held.value as T | undefined, arrivals };
 }
 
@@ -107,19 +106,16 @@ export function live<T>(topic: string, params?: () => Record<string, string> | u
   const [error, setError] = createSignal("");
   const [gen, setGen] = createSignal(0);
   let cur: ReturnType<typeof subscribe> | undefined;
-  createEffect(() => {
-    gen();
-    const p = params ? params() : {};
-    cur?.stop();
-    cur = undefined;
+  createEffect(() => { gen(); return params ? params() : {}; }, (p) => {
     if (!p) return;
-    cur = subscribe({
+    const subscription = subscribe({
       topic, params: p, server: opts.server ?? acting,
       onData: (d) => { setError(""); setData(() => d as T); opts.onValue?.(d as T); },
       onAppend: opts.onAppend,
       onError: (e) => setError(e),
     });
+    cur = subscription;
+    return () => { subscription.stop(); cur = undefined; };
   });
-  onCleanup(() => cur?.stop());
   return { data, error, poke: () => cur?.poke(), restart: () => setGen((g) => g + 1) };
 }

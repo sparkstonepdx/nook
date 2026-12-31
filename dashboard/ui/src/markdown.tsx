@@ -1,5 +1,5 @@
-import { For, Match, Show, Switch, type JSX } from "solid-js";
-import { Dynamic } from "solid-js/web";
+import { For, Match, Show, Switch } from "solid-js";
+import { Dynamic, type JSX } from "@solidjs/web";
 import { lexer, type Token, type Tokens } from "marked";
 
 // Markdown an app wrote, on the dashboard's own origin. It's built as elements from the parsed text, never as HTML, so

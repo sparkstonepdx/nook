@@ -1,4 +1,5 @@
-import { For, Show, createResource, createSignal } from "solid-js";
+import { For, Show, createSignal } from "solid-js";
+import { createResource } from "../resource";
 import { api, runCmd, say } from "../api";
 import { PageHead } from "../components";
 import { AllowAddress, DomainGrants, type Domains } from "../domaingrants";

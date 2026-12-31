@@ -1,5 +1,7 @@
-import { For, Show, createEffect, createResource, createSignal, onMount, type JSX } from "solid-js";
-import { A, useParams } from "@solidjs/router";
+import { For, Show, createEffect, createSignal, onSettled } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { createResource } from "../resource";
+import { useParams } from "@solidjs/router";
 import { api, runCmd } from "../api";
 import { AppCharts, refreshTrends } from "../appcharts";
 import { SiteBadge, cpuPct, grantLabel, isPreview, mainSiteOf, memoryText, sortedSites, watcherStopped, type App, type Overview, type Site } from "../apps";
@@ -28,7 +30,7 @@ export default function AppPage() {
   const [sheet, setSheet] = createSignal<"" | "access" | "limits" | "backups" | "delete">("");
   const closeSheet = () => setSheet("");
   refreshTrends();
-  onMount(loadDirectory);
+  onSettled(() => { void loadDirectory(); });
 
   const mainSite = () => mainSiteOf(app());
   const remove = async () => {
@@ -100,7 +102,7 @@ function Sites(props: { app: App; onOpen: (name: string) => void }) {
     <section class="section app-sites">
       <h2>Sites</h2>
       <ul class="list">
-        <For each={sortedSites(props.app.sites)} fallback={<li class="row"><span class="empty">Nothing published yet. <A class="link" href={`/apps/${props.app.name}/deploy`}>How to publish</A></span></li>}>
+        <For each={sortedSites(props.app.sites)} fallback={<li class="row"><span class="empty">Nothing published yet. <a class="link" href={`/apps/${props.app.name}/deploy`}>How to publish</a></span></li>}>
           {(site) => (
             <li><button class="row" onClick={() => props.onOpen(site.name)}>
               <span class="row-main"><span>{site.host || site.name}</span><Show when={siteDetail(site)}><small>{siteDetail(site)}</small></Show></span>
@@ -119,11 +121,11 @@ function RecentOutput(props: { app: App }) {
   const site = () => (running().find((candidate) => !isPreview(candidate.name)) ?? running()[0])?.name;
   const [text, setText] = createSignal("");
   const log = live<{ log: string }>("siteLogs", () => (site() ? { app: props.app.name, site: site()! } : undefined), { onAppend: (added) => setText((before) => lastLines(before + added)) });
-  createEffect(() => { const read = log.data(); if (read) setText(lastLines(read.log)); });
+  createEffect(log.data, (read) => { if (read) setText(lastLines(read.log)); });
   return (
     <Show when={site()}>
       <section class="section app-output">
-        <div class="page-head"><h2>Recent output</h2><div class="page-actions"><A class="link" href={`/apps/${props.app.name}/sites/${encodeURIComponent(site()!)}/logs`}>All logs</A></div></div>
+        <div class="page-head"><h2>Recent output</h2><div class="page-actions"><a class="link" href={`/apps/${props.app.name}/sites/${encodeURIComponent(site()!)}/logs`}>All logs</a></div></div>
         <pre class="output">{text() || "Nothing yet."}</pre>
       </section>
     </Show>
