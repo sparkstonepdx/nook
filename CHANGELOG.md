@@ -1,5 +1,11 @@
 # nook
 
+## 1.76.0
+
+### Minor Changes
+
+- f1f5bcd: The bottom bar on a phone has an icon for each section.
+
 ## 1.75.0
 
 ### Minor Changes
