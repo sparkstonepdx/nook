@@ -16,7 +16,8 @@ const LinkButton = (props: { href: string; children: JSX.Element }) => <A class=
 function siteNeed(app: App, site: Site): Need {
   const name = site.host || site.name;
   if (site.host && !site.live) {
-    return { level: "tight", title: `${name} isn't working`, detail: `${app.name} can't use this address.`, action: <LinkButton href={`/apps/${app.name}`}>Find out why</LinkButton> };
+    if (site.refused) return { level: "tight", title: `${name} isn't working`, detail: `${app.name}: ${site.refused}.`, action: <LinkButton href={`/apps/${app.name}/domains`}>See domains</LinkButton> };
+    return { level: "watch", title: `${name} isn't live yet`, detail: "It goes live when nook finishes the changes before it. If it stays like this, the deploy history says why.", action: <LinkButton href={`/apps/${app.name}/sync-log`}>See history</LinkButton> };
   }
   const action = <LinkButton href={`/apps/${app.name}/sites/${encodeURIComponent(site.name)}/logs`}>See logs</LinkButton>;
   if (site.kind === "cron") return { level: "tight", title: `${name} didn't finish its last run`, detail: `It's part of ${app.name}.`, action };

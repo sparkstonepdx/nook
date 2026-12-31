@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/sparkstonepdx/nook/internal/caddyfile"
 	"github.com/sparkstonepdx/nook/internal/config"
@@ -425,7 +426,7 @@ func (h *Host) syncLocked(app string) error {
 	// a reload drops every live websocket on Caddy before 2.7 (and starts their close timer after), so only when
 	// Caddy's config really changed: a redeploy changes just the "# site" lines
 	if oldErr != nil || !caddyfile.SameConfig(string(old), text) {
-		systemctl("reload", "caddy")
+		h.reloadCaddy(app)
 		KickOwnDNS() // a new name may need its record
 	}
 	refreshNested() // a host two levels under a wildcard domain gets a wildcard for its parent
@@ -440,6 +441,20 @@ func (h *Host) syncLocked(app string) error {
 		h.say("%s: redirect https://%s", app, r)
 	}
 	return nil
+}
+
+// slowReload is when a reload is worth a line in the deploy history: every other change waits for it.
+const slowReload = 5 * time.Second
+
+func (h *Host) reloadCaddy(app string) {
+	started := time.Now()
+	out, err := Run("systemctl", "reload", "caddy")
+	took := time.Since(started)
+	if err != nil {
+		h.say("%s: the web server didn't load the change after %s: %s", app, took.Round(time.Second), lastLines(out, 3))
+	} else if took > slowReload {
+		h.say("%s: the web server took %s to load the change", app, took.Round(time.Second))
+	}
 }
 
 func (h *Host) refuse(app, host, dashHost string, gl grants.List, others map[string]string) string {

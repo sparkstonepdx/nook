@@ -23,7 +23,7 @@ export function SiteSheet(props: { app: string; site?: Site; onClose: () => void
           <div class="stack">
             <p class="cmd-line"><SiteBadge site={s()} /> <span class="text-secondary">{kindTitle[s().kind]}</span></p>
             <Show when={s().host && !s().live}>
-              <div class="note note-bad"><span>{props.app} can't use this address. Either you haven't allowed it, another app has it, or nook keeps it for itself. <A class="link" href={`/apps/${props.app}/sync-log`}>Find out which</A></span></div>
+              <Show when={s().refused} fallback={<div class="note note-warn"><span>This isn't live yet. It goes live when nook finishes the changes before it. If it stays like this, <A class="link" href={`/apps/${props.app}/sync-log`}>the deploy history</A> says why.</span></div>}><div class="note note-bad"><span>{props.app}: {s().refused}.</span></div></Show>
             </Show>
             <dl class="facts">
               <Show when={s().kind === "cron"}><dt>Schedule</dt><dd class="mono">{s().schedule}</dd><dt>Next</dt><dd>{s().next && s().next !== "n/a" ? s().next : "not scheduled"}</dd><dt>Last run</dt><dd>{s().last && s().last !== "n/a" ? `${s().last} (${s().result})` : "never"}</dd></Show>
