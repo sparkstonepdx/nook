@@ -60,6 +60,22 @@ type BackupSpec struct {
 	Skip []string `json:"skip,omitempty"`
 }
 
+func (b BackupSpec) check() error {
+	if b.Run != "" && (!hookRE.MatchString(b.Run) || strings.Contains(b.Run, "..")) {
+		return fmt.Errorf("backup.run is a script in the site folder, like ./backup.sh, not %q", b.Run)
+	}
+	for _, folder := range b.Skip {
+		if !canSkipInBackup(folder) {
+			return fmt.Errorf("backup.skip lists folders under the app's home, like data/cache, not %q", folder)
+		}
+	}
+	return nil
+}
+
+func canSkipInBackup(folder string) bool {
+	return skipPathRE.MatchString(folder) && !strings.Contains(folder, "..")
+}
+
 type BackupConfig struct {
 	Repo     string   `json:"repo"`
 	KeyID    string   `json:"keyId,omitempty"`
@@ -482,7 +498,7 @@ func (h *Host) backupApp(c BackupConfig, app string) AppBackup {
 			continue
 		}
 		for _, s := range m.Backup.Skip {
-			if skipPathRE.MatchString(s) && !strings.Contains(s, "..") {
+			if canSkipInBackup(s) {
 				excludes = append(excludes, filepath.Join(u.Home, filepath.Clean(s)))
 			}
 		}
