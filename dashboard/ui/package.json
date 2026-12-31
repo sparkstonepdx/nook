@@ -4,13 +4,15 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build"
+    "build": "vite build",
+    "test": "node --test src/*.test.ts"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^6.0.2",
     "@fontsource-variable/literata": "^6.0.3",
     "@solidjs/router": "^0.15.4",
     "@sparkstone/css": "^4.1.0",
+    "marked": "^18.4.5",
     "solid-js": "^1.9.21"
   },
   "devDependencies": {

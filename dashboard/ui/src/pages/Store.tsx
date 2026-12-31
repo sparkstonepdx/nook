@@ -2,7 +2,7 @@ import { For, Show, createEffect, createResource, createSignal, on } from "solid
 import { A, useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router";
 import { api, attempt, say, type PublicPort } from "../api";
 import { capitalized, memoryText } from "../apps";
-import { Field, PageHead, Sheet, StatusBadge, Confirm, useLeave } from "../components";
+import { AppNameInput, Field, PageHead, Sheet, StatusBadge, Confirm, useLeave } from "../components";
 import { listOf } from "../format";
 import { serviceName } from "../services";
 import { JobProgress, jobFor, jobLine, jobs, running, watchJobs } from "../storejobs";
@@ -422,7 +422,7 @@ function InstalledSheet(props: { row?: Row; onClose: () => void; onDone: () => v
                   props.onDone();
                 }}>{installingPkgs() ? "Installing…" : "Install packages"}</button>
               </Show>
-              <A class="btn btn-secondary" href={`/apps/${r().app}/env`}>Settings</A>
+              <A class="btn btn-secondary" href={`/apps/${r().app}`}>Settings</A>
             </div>
           </div>
           </Show>
@@ -497,7 +497,7 @@ function InstallSheet(props: { app: CatalogApp | null; onClose: () => void; onDo
               </Field>
             </Show>
             <div class="field-row">
-              <Field label="Name"><input class="input mono" name="app" value={defaultName(a())} pattern="[a-z][a-z0-9\-]{1,23}" required /></Field>
+              <Field label="Name"><AppNameInput class="input mono" name="app" value={defaultName(a())} /></Field>
               <Field label={hasAddress(a()) ? "Address" : "Site name"}><input class="input mono" name="site" value={defaultSite(a())} required /></Field>
             </div>
             <p class="hint">{hasAddress(a()) ? "The address can be one word, which goes under your default domain, or a whole address the app may use." : "It has no web address of its own."}</p>

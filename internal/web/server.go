@@ -40,6 +40,8 @@ type Server struct {
 
 	live *hub // the live watchers (live.go)
 
+	zipped zippedAssets // the dashboard's scripts and styles, compressed (compress.go)
+
 	userSyncOnce sync.Once
 	userSyncCh   chan struct{} // wakes RunUserSync (link.go)
 }
@@ -301,7 +303,7 @@ func (s *Server) routes() []route {
 		}
 	}
 	add("GET", "/api/overview", false, helper("overview", nil, false))
-	add("GET", "/api/headroom", false, helper("headroom", p("range"), false))
+	add("GET", "/api/headroom", false, helper("headroom", p("range", "charts"), false))
 	add("POST", "/api/apps/:app/limits", false, helper("setLimits", p("app", "memory", "cpu", "tasks"), true))
 	add("POST", "/api/apps", false, helper("createApp", p("name", "memory", "cpu", "tasks", "repo"), true))
 	add("POST", "/api/apps/:app/delete", false, helper("deleteApp", p("app", "confirm"), true))
@@ -312,6 +314,7 @@ func (s *Server) routes() []route {
 	add("GET", "/api/apps/:app/sites/:site/logs", false, helper("siteLogs", p("app", "site"), false))
 	add("GET", "/api/apps/:app/sync-log", false, helper("syncLog", p("app"), false))
 	add("GET", "/api/apps/:app/instructions", false, helper("instructions", p("app", "site"), false))
+	both("GET", "/api/apps/:app/docs", s.appDocs)
 	add("POST", "/api/apps/:app/repo", false, helper("setRepo", p("app", "repo"), false))
 	add("POST", "/api/apps/:app/login", false, helper("setLogin", p("app", "on"), true))
 	add("POST", "/api/apps/:app/ports", false, helper("setPorts", p("app", "ports", "revoke"), true))
@@ -698,6 +701,11 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 func (s *Server) serveUI(w http.ResponseWriter, r *http.Request) {
 	p := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
 	data, err := fs.ReadFile(s.UI, p)
+	if err != nil && strings.HasPrefix(p, "assets/") { // from another build: a page in place of a script would only confuse
+		w.Header().Set("Cache-Control", "no-store")
+		http.NotFound(w, r)
+		return
+	}
 	if p == "" || err != nil {
 		p = "index.html" // SPA fallback
 		data, err = fs.ReadFile(s.UI, p)
@@ -710,6 +718,13 @@ func (s *Server) serveUI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", types[path.Ext(p)])
 	if strings.HasPrefix(p, "assets/") {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		if ext := path.Ext(p); ext == ".js" || ext == ".css" {
+			w.Header().Set("Vary", "Accept-Encoding")
+			if acceptsGzip(r) {
+				w.Header().Set("Content-Encoding", "gzip")
+				data = s.zipped.of(p, data)
+			}
+		}
 	} else {
 		w.Header().Set("Cache-Control", "no-cache")
 	}

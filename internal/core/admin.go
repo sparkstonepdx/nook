@@ -200,6 +200,7 @@ type SiteInfo struct {
 	Host     string `json:"host"`
 	Running  bool   `json:"running"`
 	Live     bool   `json:"live"`
+	Refused  string `json:"refused,omitempty"` // why it may not use its address; empty when it isn't live for another reason
 	Port     string `json:"port"`
 	Active   string `json:"ActiveState,omitempty"`
 	Sub      string `json:"SubState,omitempty"`
@@ -246,6 +247,7 @@ func mb(v string) string {
 func (h *Host) Overview() map[string]any {
 	h.S = config.Load()
 	gl, _ := grants.Load(config.GrantsFile)
+	dashboardHost := config.LoadDashboard().Host
 	var apps []AppInfo
 	for _, a := range Apps() {
 		u, _ := LookupApp(a)
@@ -255,12 +257,7 @@ func (h *Host) Overview() map[string]any {
 		for _, l := range live {
 			liveSet[l] = true
 		}
-		slice := UnitProps("nook-"+a+".slice", "MemoryCurrent", "MemoryMax", "CPUQuotaPerSecUSec", "TasksCurrent", "TasksMax")
-		watcher := UnitProps("nook-sync@"+a+".path", "ActiveState")["ActiveState"]
-		if watcher == "" {
-			watcher = "?"
-		}
-		info := AppInfo{Name: a, Memory: mb(slice["MemoryCurrent"]), MemoryMax: mb(slice["MemoryMax"]), CPU: slice["CPUQuotaPerSecUSec"], Tasks: slice["TasksCurrent"], TasksMax: slice["TasksMax"], Watcher: watcher, Redirects: red, Sites: []SiteInfo{}, Grants: [][]string{}, Login: AppLogin(a), Ports: orEmpty(GrantedPorts(a)), PortsAsk: orEmpty(askedPorts(a))}
+		info := AppInfo{Name: a, Redirects: red, Sites: []SiteInfo{}, Grants: [][]string{}, Login: AppLogin(a), Ports: orEmpty(GrantedPorts(a)), PortsAsk: orEmpty(askedPorts(a))}
 		if info.Redirects == nil {
 			info.Redirects = []string{}
 		}
@@ -271,6 +268,7 @@ func (h *Host) Overview() map[string]any {
 			if st, err := sites.stat(); err == nil {
 				info.Changed = max(st.Mtim.Sec, st.Ctim.Sec)
 			}
+			others := otherCaddyFiles(a)
 			for _, s := range sites.names() {
 				if strings.HasPrefix(s, ".") {
 					continue
@@ -290,22 +288,20 @@ func (h *Host) Overview() map[string]any {
 							si.Schedule = v
 						}
 					}
-					tp := UnitProps(CronUnit(a, s)+".timer", "NextElapseUSecRealtime", "LastTriggerUSec")
-					sp := UnitProps(CronUnit(a, s)+".service", "Result", "ActiveState")
-					si.Next, si.Last, si.Result, si.Active = tp["NextElapseUSecRealtime"], tp["LastTriggerUSec"], sp["Result"], sp["ActiveState"]
 					si.Strict = unitKey(CronUnit(a, s)+".service", "X-Nook-Sandbox") == "strict"
 				} else if run, err := sites.lstatIn(s, "run"); err == nil && isFile(run) && run.Mode&0o111 != 0 {
 					si.Running, si.Kind = true, "web"
 					if u, err := os.ReadFile(filepath.Join("/etc/systemd/system", UnitName(a, s))); err == nil && !strings.Contains(string(u), "SITE_HOST=") {
 						si.Kind, si.Host, si.Live = "service", "", false
 					}
-					p := UnitProps(UnitName(a, s), "ActiveState", "SubState", "MainPID", "MemoryCurrent", "NRestarts")
-					si.Active, si.Sub, si.PID, si.Memory, si.Restarts = p["ActiveState"], p["SubState"], p["MainPID"], p["MemoryCurrent"], p["NRestarts"]
 					si.Health = SiteHealthPath(a, s)
 					si.Strict = unitKey(UnitName(a, s), "X-Nook-Sandbox") == "strict"
-					if m, err := u.readManifest(s); err == nil && m.Auth == "nook-login" {
+					if manifestAsksLogin(u, sites, s) {
 						info.LoginApp = true
 					}
+				}
+				if si.Host != "" && !si.Live {
+					si.Refused = h.refuse(a, si.Host, dashboardHost, gl, others)
 				}
 				if port := PortOf(a, s); port > 0 {
 					si.Port = strconv.Itoa(port)
@@ -319,10 +315,14 @@ func (h *Host) Overview() map[string]any {
 	if apps == nil {
 		apps = []AppInfo{}
 	}
+	units := UnitsProps(append(overviewUnits(apps), "caddy.service"), overviewProps...)
+	for i := range apps {
+		apps[i].addUnits(units)
+	}
 	checkHealth(apps)
 	free, _ := Run("free", "-m")
 	df, _ := Run("df", "-h", "/", "/srv")
-	caddy := UnitProps("caddy.service", "ActiveState")["ActiveState"]
+	caddy := units["caddy.service"]["ActiveState"]
 	if caddy == "" {
 		caddy = "?"
 	}
