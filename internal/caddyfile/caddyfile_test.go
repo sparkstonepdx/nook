@@ -47,8 +47,8 @@ func TestRenderRules(t *testing.T) {
 	text := Render("app", []Site{{Host: "a.test", Root: "/w/a", Rules: rules}, {Host: "b.test", Root: "/w/b"}}, nil, nil)
 	want := "a.test {\n\troot * /w/a\n\thandle /_redirects {\n\t\terror 404\n\t}\n" +
 		"\t@nook_r0 {\n\t\tpath_regexp nook_r0 `^/sync/?$`\n\t\tnot file\n\t}\n\thandle @nook_r0 {\n\t\trewrite * /sync.html\n\t\tfile_server {\n\t\t\tprecompressed gzip\n\t\t}\n\t}\n" +
-		"\t@nook_r1 {\n\t\tpath_regexp nook_r1 `^/blog/(?P<slug>[^/]+)/?$`\n\t\tnot file\n\t}\n\thandle @nook_r1 {\n\t\tredir /posts/{re.nook_r1.slug} 302\n\t}\n" +
-		"\t@nook_r2 {\n\t\tpath_regexp nook_r2 `^/forced/?$`\n\t}\n\thandle @nook_r2 {\n\t\tredir /x 301\n\t}\n" +
+		"\t@nook_r1 {\n\t\tpath_regexp nook_r1 `^/blog/(?P<slug>[^/]+)/?$`\n\t\tnot file\n\t}\n\thandle @nook_r1 {\n\t\tredir * /posts/{re.nook_r1.slug} 302\n\t}\n" +
+		"\t@nook_r2 {\n\t\tpath_regexp nook_r2 `^/forced/?$`\n\t}\n\thandle @nook_r2 {\n\t\tredir * /x 301\n\t}\n" +
 		"\thandle {\n\t\ttry_files {path} {path}/ /200.html\n\t\tfile_server {\n\t\t\tprecompressed gzip\n\t\t}\n\t}\n\thandle_errors {"
 	if !strings.Contains(text, want) {
 		t.Fatalf("got:\n%s", text)
