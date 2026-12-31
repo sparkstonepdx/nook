@@ -14,17 +14,17 @@ func TestUsersMerge(t *testing.T) {
 	}
 	swap := func() { a.Merge(export(b)); b.Merge(export(a)) }
 
-	a.SetPassword("adam", "correct horse battery 1", "")
-	b.SetPassword("sam", "correct horse battery 2", "")
+	addLogin(a, "adam", "correct horse battery 1", "")
+	addLogin(b, "sam", "correct horse battery 2", "")
 	swap()
-	if !a.CheckPassword("sam", "correct horse battery 2") || !b.CheckPassword("adam", "correct horse battery 1") {
+	if !passwordWorks(a, "sam", "correct horse battery 2") || !passwordWorks(b, "adam", "correct horse battery 1") {
 		t.Fatal("logins didn't cross")
 	}
 
 	// the newer change wins, either way round
-	b.SetPassword("adam", "correct horse battery 3", "")
+	changePassword(b, "adam", "correct horse battery 3")
 	swap()
-	if !a.CheckPassword("adam", "correct horse battery 3") {
+	if !passwordWorks(a, "adam", "correct horse battery 3") {
 		t.Fatal("a newer password didn't win")
 	}
 	a.SetAccess("sam", Member, []string{"web"})
@@ -45,9 +45,9 @@ func TestUsersMerge(t *testing.T) {
 		t.Fatal("an older copy brought a removed login back")
 	}
 	// inviting the name again later works, and crosses
-	a.SetPassword("sam", "correct horse battery 4", "")
+	addLogin(a, "sam", "correct horse battery 4", "")
 	swap()
-	if !b.CheckPassword("sam", "correct horse battery 4") {
+	if !passwordWorks(b, "sam", "correct horse battery 4") {
 		t.Fatal("a login made again after removal didn't cross")
 	}
 

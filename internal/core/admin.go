@@ -93,28 +93,22 @@ func (h *Host) SetDefaultDomain(d string) error {
 	if !names.Host(d) {
 		return fmt.Errorf("not a valid domain")
 	}
-	old := h.S.BaseDomain
-	if d == old {
+	if record := serverNameOf(defaultDomainName, config.Load().BaseDomain); record.State == nameSettled && record.Name == d {
 		return nil
 	}
-	unlock, err := Lock()
+	leaving, err := startDefaultDomain(d)
 	if err != nil {
 		return err
 	}
-	config.Set(config.ConfigFile, "BASE_DOMAIN", d)
-	gl, _ := grants.Load(config.GrantsFile)
-	for i, g := range gl {
-		if g.Kind == "sub" && g.Name == old {
-			gl[i].Name = d
-		}
-	}
-	config.WriteAtomic(config.GrantsFile, []byte(gl.Text()), 0o600)
-	unlock()
 	h.S = config.Load()
-	if err := h.AdminCaddy(); err != nil {
-		return err
+	if err = h.AdminCaddy(); err == nil {
+		err = h.SyncAll()
 	}
-	return h.SyncAll()
+	if err != nil {
+		h.say("Not finished: the default domain is %s now, but some apps can still be at their old addresses%s. Fix the problem below, then change the default domain to %s again.", d, under(leaving), d)
+		return finishServerName(defaultDomainName, nameEvent{name: nameFailed, to: d, why: err.Error()}, err)
+	}
+	return finishServerName(defaultDomainName, nameEvent{name: nameDone, to: d}, nil)
 }
 
 func (h *Host) SetDashboardHost(host string) error {
@@ -132,28 +126,43 @@ func (h *Host) SetDashboardHost(host string) error {
 			}
 		}
 	}
-	before := config.LoadDashboard().Host
-	config.Set(config.DashboardEnv, "DASHBOARD_HOST", host)
-	if err := h.AdminCaddy(); err != nil {
+	before, err := startDashboardHost(host)
+	if err != nil {
 		return err
 	}
-	for _, app := range refusedOver([]string{before}) { // the old address is free now
+	if err := h.AdminCaddy(); err != nil {
+		return refuseDashboardHost(before, host, err)
+	}
+	linksChanged() // linked servers reach this one at this address. Without a helper running, it tells them when it starts
+
+	for _, app := range refusedOver(serverNameOf(dashboardName, host).Leaving) { // the old address is free now
 		h.Sync(app)
 	}
-	h.syncLoginApps() // their sites send people to log in at this address
-	return nil
+	if err := h.syncLoginApps(); err != nil { // their sites send people to log in at this address
+		h.say("Not finished: the dashboard's address is changed, but some apps can still send people to the old one to log in. Fix the problem below, then save the address again.")
+		return finishServerName(dashboardName, nameEvent{name: nameFailed, to: host, why: err.Error()}, err)
+	}
+	return finishServerName(dashboardName, nameEvent{name: nameDone, to: host}, nil)
 }
 
 func (h *Host) SetIPAccess(on bool) error {
 	if !on && config.LoadDashboard().Host == "" {
 		return fmt.Errorf("set a dashboard address first, or you'd lock yourself out")
 	}
-	v := "off"
-	if on {
-		v = "on"
+	before := config.LoadDashboard().IPAccess
+	if err := saveIPAccess(on); err != nil {
+		return err
 	}
-	config.Set(config.DashboardEnv, "DASHBOARD_IP_ACCESS", v)
-	return h.AdminCaddy()
+	if err := h.AdminCaddy(); err != nil {
+		saveIPAccess(before) // what the web server still has
+		return err
+	}
+	linksChanged()
+	return nil
+}
+
+func saveIPAccess(on bool) error {
+	return config.Set(config.DashboardEnv, "DASHBOARD_IP_ACCESS", map[bool]string{true: "on", false: "off"}[on])
 }
 
 // SiteOp is restart / stop / start / remove for one site.
@@ -398,8 +407,9 @@ func (h *Host) Domains() map[string]any {
 	if apps == nil {
 		apps = []string{}
 	}
+	domain := serverNameOf(defaultDomainName, h.S.BaseDomain)
 	return map[string]any{
-		"baseDomain": h.S.BaseDomain, "ip": h.S.SSHHost, "apps": apps, "grants": gs, "dns": dns,
+		"baseDomain": h.S.BaseDomain, "baseDomainUnfinished": domain.unfinished(), "ip": h.S.SSHHost, "apps": apps, "grants": gs, "dns": dns,
 		"dashboardHost": d.Host, "ipAccess": d.IPAccess, "ipPort": d.IPPort, "cloudflare": HasCloudflareToken(),
 	}
 }

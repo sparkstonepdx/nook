@@ -26,16 +26,21 @@ func assertUntouched(t *testing.T, s *Store, file string) {
 
 func TestDamagedLoginsAreNeverWrittenOver(t *testing.T) {
 	s, _ := OpenStore(t.TempDir())
-	ada, _ := s.SetPassword("ada", testPassword, "")
+	ada, _ := addLogin(s, "ada", testPassword, "")
 	adaSession := sessionValue(s, "ada", ada.Gen)
+	adaLogin, _ := s.Session(adaSession)
 	invite := s.MakeInvite("ada")
+	whole, _ := os.ReadFile(filepath.Join(s.Dir, "users.json"))
 	damage(t, s, "users.json")
 
 	if hasUsers, err := s.HasUsers(); err == nil {
 		t.Errorf("damaged logins read as hasUsers=%v with no error", hasUsers)
 	}
-	if _, err := s.SetPassword("mo", testPassword, ""); err == nil {
+	if _, err := addLogin(s, "mo", testPassword, ""); err == nil {
 		t.Error("a login was saved over damaged logins")
+	}
+	if _, err := s.SetPassword(adaLogin, "another long password"); err == nil {
+		t.Error("a password was saved over damaged logins")
 	}
 	if _, err := s.SetAccess("ada", Member, nil); err == nil {
 		t.Error("access was saved over damaged logins")
@@ -52,10 +57,16 @@ func TestDamagedLoginsAreNeverWrittenOver(t *testing.T) {
 	if _, err := s.Export(); err == nil {
 		t.Error("damaged logins were exported as none")
 	}
-	if s.SessionUser(adaSession) != "" || s.CheckPassword("ada", testPassword) {
+	if sessionWorks(s, adaSession) || passwordWorks(s, "ada", testPassword) {
 		t.Error("someone was let in while logins couldn't be read")
 	}
 	assertUntouched(t, s, "users.json")
+	if s.InviteValid(invite) {
+		t.Error("an invite passed while its maker's login couldn't be read")
+	}
+	if err := os.WriteFile(filepath.Join(s.Dir, "users.json"), whole, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if !s.InviteValid(invite) {
 		t.Error("the invite was spent although no login could be saved")
 	}
@@ -63,7 +74,7 @@ func TestDamagedLoginsAreNeverWrittenOver(t *testing.T) {
 
 func TestDamagedUsedInvitesRefuseEveryInvite(t *testing.T) {
 	s, _ := OpenStore(t.TempDir())
-	invite := s.MakeInvite("ada")
+	invite := s.MakeInvite("")
 	damage(t, s, "used-invites.json")
 	if s.InviteValid(invite) {
 		t.Error("an invite passed while the used invites couldn't be read")
@@ -76,12 +87,12 @@ func TestDamagedUsedInvitesRefuseEveryInvite(t *testing.T) {
 
 func TestDamagedTombstonesBlockRemoval(t *testing.T) {
 	s, _ := OpenStore(t.TempDir())
-	s.SetPassword("ada", testPassword, "")
+	addLogin(s, "ada", testPassword, "")
 	damage(t, s, "removed.json")
 	if _, err := s.Remove("ada"); err == nil {
 		t.Error("a login was removed while its tombstone couldn't be saved safely")
 	}
-	if !s.CheckPassword("ada", testPassword) {
+	if !passwordWorks(s, "ada", testPassword) {
 		t.Error("the login is gone")
 	}
 	assertUntouched(t, s, "removed.json")

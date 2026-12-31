@@ -121,7 +121,7 @@ func Run(o Opts) error {
 	if !fileExists(config.ConfigFile) {
 		base := o.BaseDomain
 		if base == "" {
-			base = "sparkstonepdx.com"
+			base = config.PlaceholderDomain
 		}
 		ip := o.SSHHost
 		if ip == "" {
@@ -433,6 +433,7 @@ Description=nook root helper (the dashboard's fixed set of admin operations)
 After=network.target
 
 [Service]
+Type=exec
 ExecStart=/usr/local/sbin/nook-admin helper
 Restart=always
 RuntimeDirectory=nook
@@ -482,6 +483,7 @@ Wants=nook-helper.service
 Requires=nook-web.socket
 
 [Service]
+Type=exec
 User=nook-web
 Group=nook-web
 ExecStart=/usr/local/sbin/nook-admin web

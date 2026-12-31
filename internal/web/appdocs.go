@@ -14,7 +14,7 @@ const appDocsTimeout = time.Minute
 func (s *Server) appDocs(c *ctx) (any, error) {
 	app := c.params["app"]
 	server := c.r.Header.Get("X-Nook-Server")
-	if user := s.Store.Users()[c.me]; !user.Admin() && (server != "" || !user.CanUse(app)) {
+	if user := c.login; !user.Admin() && (server != "" || !user.CanUse(app)) {
 		return nil, fail(http.StatusForbidden, "You don't have access to that app.")
 	}
 	req := rpc.Request{Op: "appDocs", By: c.me, Params: map[string]string{"app": app}}

@@ -79,7 +79,7 @@ esac`)
 	unitsDir, storeScratch = config.UnitsDir, config.LibDir
 	for path, moved := range map[*string]string{
 		&appTokensFile: filepath.Join(server.dir, "app-tokens.json"), &appTokensUsedFile: filepath.Join(server.dir, "app-tokens-used.json"),
-		&tokenSpecsDir: config.StateDir, &certLimitsFile: filepath.Join(server.dir, "cert-limits.json"),
+		&serverNamesFile: filepath.Join(server.dir, "server-names.json"), &tokenSpecsDir: config.StateDir, &certLimitsFile: filepath.Join(server.dir, "cert-limits.json"),
 	} {
 		original := *path
 		*path = moved

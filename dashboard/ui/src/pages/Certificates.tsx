@@ -86,7 +86,7 @@ export default function CertificatesPage() {
         </ul>
         <details class="chart-table">
           <summary>What a shared certificate covers</summary>
-          <p class="hint">It's called a wildcard certificate, and it covers one level: <span class="mono">blog.example.com</span> and pull request previews (<span class="mono">blog-pr-12.example.com</span>). A site deeper down, like <span class="mono">a.b.example.com</span>, gets another (<span class="mono">*.b.example.com</span>) by itself. The domain keeps its own certificate, and so does every site until the shared one is ready. If Let's Encrypt's weekly limit is reached, new sites wait for the shared one.</p>
+          <p class="hint">It's called a wildcard certificate, and it covers one level: <span class="mono">blog.example.com</span>. A site deeper down, like the pull request preview <span class="mono">pr-12.blog.example.com</span>, gets another (<span class="mono">*.blog.example.com</span>) by itself. The domain keeps its own certificate, and so does every site until the shared one is ready. If Let's Encrypt's weekly limit is reached, new sites wait for the shared one.</p>
         </details>
         <ul class="list">
           <li class="row">

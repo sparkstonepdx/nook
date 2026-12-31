@@ -73,7 +73,7 @@ func TestLinkCodeAtIP(t *testing.T) {
 		s.Name, s.URL, s.CA = "203.0.113.9:8443", "https://203.0.113.9:8443", ca
 		return s, err
 	}
-	code, err := New(io.Discard).LinkCode(LinkSame, "")
+	code, err := New(io.Discard).LinkCode(LinkSame, "", MadeOnServer)
 	if err != nil {
 		t.Fatal(err)
 	}

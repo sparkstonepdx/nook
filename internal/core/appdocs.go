@@ -131,9 +131,10 @@ func ReadAppDocs(app string) (AppDocsView, error) {
 	if err != nil {
 		return view, err
 	}
-	sites := slices.DeleteFunc(SiteNames(app), func(site string) bool { _, _, preview := names.PreviewOf(site); return preview })
+	baseDomain := config.Load().BaseDomain
+	sites := slices.DeleteFunc(SiteNames(app), func(site string) bool { _, _, preview := names.PreviewOf(site, baseDomain); return preview })
 	slices.Sort(sites)
-	hosts := liveHosts(app, sites, config.Load().BaseDomain)
+	hosts := liveHosts(app, sites, baseDomain)
 	for _, site := range sites {
 		address := ""
 		if hosts[site] != "" {

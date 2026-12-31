@@ -20,8 +20,8 @@ func TestDevLive(t *testing.T) {
 		t.Skip()
 	}
 	st, _ := OpenStore(t.TempDir())
-	st.SetPassword("adam", "correct horse battery", "")
-	st.SetPassword("mo", "correct horse battery", "adam")
+	addLogin(st, "adam", "correct horse battery", "")
+	addLogin(st, "mo", "correct horse battery", "adam")
 	st.SetAccess("mo", Member, []string{"web"})
 	start := time.Now()
 	calls := map[string]int{}

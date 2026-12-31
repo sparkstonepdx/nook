@@ -62,6 +62,8 @@ var security = map[string]string{
 	"Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 }
 
+const inviteNoGood = "This invite doesn't work any more. It was used, it ran out, or the person who made it is no longer an admin. Ask for a new one."
+
 type httpError struct {
 	status int
 	msg    string
@@ -77,12 +79,14 @@ func saveFailed(err error) error {
 }
 
 type ctx struct {
-	w      http.ResponseWriter
-	r      *http.Request
-	me     string
-	ip     string
-	body   map[string]any
-	params map[string]string
+	w       http.ResponseWriter
+	r       *http.Request
+	me      string
+	session dashboardSession
+	login   User // me's, as it was when the request was let in
+	ip      string
+	body    map[string]any
+	params  map[string]string
 }
 
 func (c *ctx) str(k string) string {
@@ -123,23 +127,24 @@ func (s *Server) routes() []route {
 		if c.me == "" {
 			return map[string]any{"user": nil}, nil
 		}
-		u := s.Store.Users()[c.me]
-		return map[string]any{"user": c.me, "admin": u.Admin(), "apps": orEmpty(u.Apps)}, nil
+		return map[string]any{"user": c.me, "admin": c.login.Admin(), "apps": orEmpty(c.login.Apps)}, nil
 	})
 	add("POST", "/api/login", true, func(c *ctx) (any, error) {
 		user := c.str("user")
 		if err := s.throttled(c.ip); err != nil {
 			return nil, err
 		}
-		if !s.Store.CheckPassword(user, c.str("password")) {
+		u, ok := s.Store.CheckPassword(user, c.str("password"))
+		if !ok {
 			s.failed(c.ip)
 			return nil, fail(401, "Wrong username or password.")
 		}
 		s.succeeded(c.ip)
-		c.w.Header().Add("Set-Cookie", s.Store.SessionCookie(user, s.Store.Users()[user].Gen))
+		c.w.Header().Add("Set-Cookie", s.Store.SessionCookie(user, u.Gen))
 		return map[string]any{"user": user}, nil
 	})
 	add("POST", "/api/logout", true, func(c *ctx) (any, error) {
+		s.Store.endSession(c.r.Header.Get("Cookie"))
 		c.w.Header().Add("Set-Cookie", ClearCookie)
 		return map[string]any{}, nil
 	})
@@ -153,7 +158,7 @@ func (s *Server) routes() []route {
 		}
 		if !s.Store.InviteValid(c.str("token")) {
 			s.failed(c.ip)
-			return nil, fail(410, "This invite was already used or has expired.")
+			return nil, fail(410, inviteNoGood)
 		}
 		switch {
 		case !names.DashboardUser(user):
@@ -168,7 +173,7 @@ func (s *Server) routes() []route {
 		u, err := s.Store.RedeemInvite(c.str("token"), user, pw)
 		switch {
 		case errors.Is(err, ErrInviteSpent):
-			return nil, fail(410, "This invite was already used or has expired.")
+			return nil, fail(410, inviteNoGood)
 		case errors.Is(err, ErrNameTaken):
 			return nil, fail(400, "That username is taken.")
 		case err != nil:
@@ -222,11 +227,14 @@ func (s *Server) routes() []route {
 		if len(pw) < 12 || pw != c.str("password2") {
 			return nil, fail(400, "Passwords must match and be 12+ characters.")
 		}
-		u, err := s.Store.SetPassword(c.me, pw, "")
+		cookie, err := s.Store.SetPassword(c.session, pw)
+		if errors.Is(err, ErrNoLogin) || errors.Is(err, ErrSessionEnded) {
+			return nil, fail(401, "You've been logged out, so your password wasn't changed.")
+		}
 		if err != nil {
 			return nil, saveFailed(err)
 		}
-		c.w.Header().Add("Set-Cookie", s.Store.SessionCookie(c.me, u.Gen))
+		c.w.Header().Add("Set-Cookie", cookie)
 		return map[string]any{}, nil
 	})
 	// --- everything else goes to the root helper ---
@@ -365,7 +373,7 @@ func (s *Server) routes() []route {
 		if err != nil {
 			return nil, fail(502, err.Error())
 		}
-		if u := s.Store.Users()[c.me]; !u.Admin() {
+		if u := c.login; !u.Admin() {
 			// a member's launcher: the sites of their apps, without which app serves them
 			mine := []card{}
 			for _, cd := range cs {
@@ -636,7 +644,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	c.me = s.Store.SessionUser(r.Header.Get("Cookie"))
+	c.session, c.login = s.Store.Session(r.Header.Get("Cookie"))
+	c.me = c.session.user
 	for _, rt := range s.routes() {
 		if rt.method != r.Method {
 			continue
@@ -649,7 +658,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 401, map[string]string{"error": "Logged out."})
 			return
 		}
-		if !rt.open && !rt.member && !s.Store.Users()[c.me].Admin() {
+		if !rt.open && !rt.member && !c.login.Admin() {
 			writeJSON(w, 403, map[string]string{"error": "Only admins can do that."})
 			return
 		}

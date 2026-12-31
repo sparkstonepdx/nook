@@ -205,7 +205,7 @@ func (h *Host) Create(o CreateOpts) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := addTokenLocked(o.Name, "created with the app", tok); err != nil {
+	if _, err := addTokenLocked(o.Name, "created with the app", h.By, tok); err != nil {
 		return "", err
 	}
 	if o.Repo != "OWNER/REPO" {
