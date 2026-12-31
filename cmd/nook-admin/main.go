@@ -62,7 +62,8 @@ const usage = `nook-admin: run apps and static sites on this server.  (root)
   nook-admin services [list]
   nook-admin bind APP SERVICE [--provider ID] [--as NAME=NEWNAME ...]   e.g. bind blog postgres
   nook-admin unbind APP SERVICE                  (a database is kept)
-  nook-admin dns plan|set APP NAME               the records its port grant on NAME needs, through the saved Cloudflare token
+  nook-admin dns plan APP NAME                   the records its port grant on NAME needs, and what setting them would replace
+  nook-admin dns set APP NAME [--plan ID]        set them through the saved Cloudflare token (replacing any needs the plan's ID)
   nook-admin dashboard-host HOST   the dashboard's address
   nook-admin own-dns [on|off]      add records through Cloudflare for this server's names that don't point here
   nook-admin link [list|code [--manage ROLE]|join CODE [CLIENT]|remove ID|audit]  linked and managed servers (#111)
@@ -233,10 +234,13 @@ func main() {
 					fmt.Printf("         was   %s\n", o)
 				}
 			}
+			fmt.Printf("\nTo do this: nook-admin dns set %s %s --plan %s\n", args[1], args[2], plan.Version)
 		case len(args) == 3 && args[0] == "set":
-			die(h.SetDNS(args[1], args[2]))
+			die(h.SetDNS(args[1], args[2], ""))
+		case len(args) == 5 && args[0] == "set" && args[3] == "--plan":
+			die(h.SetDNS(args[1], args[2], args[4]))
 		default:
-			die(fmt.Errorf("usage: nook-admin dns plan|set APP NAME   (NAME: one of its port-domain or port-host grants)"))
+			die(fmt.Errorf("usage: nook-admin dns plan APP NAME, then nook-admin dns set APP NAME --plan ID   (NAME: one of its port-domain or port-host grants)"))
 		}
 	case "migrate":
 		needRoot()

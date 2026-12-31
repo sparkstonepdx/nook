@@ -375,3 +375,7 @@ button.link { padding: 0; border: 0; background: none; font: inherit; text-decor
 .doc :is(p, li, td, code), .doc-address { overflow-wrap: anywhere; }
 .doc .table-wrap { margin-inline: 0; }
 .doc td { min-width: 8rem; vertical-align: top; }
+
+/* the log's live badge: wide enough for either word, so the buttons beside it stay put */
+.live-badge { display: inline-flex; justify-content: center; min-inline-size: 5rem; }
+.live-badge-loading { visibility: hidden; }

@@ -8,6 +8,7 @@ import { admin, loadSession, onServer, server, user } from "./api";
 import { Nav, Notices, ReloadBanner, ResultSheet, UpdateBanner, UpdateFooter, sayIfUpdated, useUpdate } from "./components";
 import { setupInstall } from "./install";
 import { Docs, otherPage } from "./laterpages";
+import { watchSheetHistory } from "./sheet-history";
 import { watchForUpdates } from "./update";
 import Login from "./pages/Login";
 import Invite from "./pages/Invite";
@@ -102,3 +103,4 @@ render(() => (
     </Route>
   </Router>
 ), document.getElementById("root")!);
+watchSheetHistory();

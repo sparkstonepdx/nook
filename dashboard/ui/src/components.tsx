@@ -4,6 +4,8 @@ import { For, Show, createEffect, createMemo, createResource, createSignal, onCl
 import { Portal } from "solid-js/web";
 import { Ansi } from "./ansi";
 import { askLater, install, installPrompt, isAndroid, isIOS, markInstalled, shouldAskInstall } from "./install";
+import { connectionLost } from "./live";
+import { afterSheets, pushSheet } from "./sheet-history";
 import { applyUpdate, updateReady } from "./update";
 import { api, user, setUser, result, setResult, runCmd, notices, dismiss, say } from "./api";
 export { UpdateBanner, UpdateFooter, sayIfUpdated, useUpdate } from "./updates";
@@ -164,6 +166,11 @@ export function Notices() {
     <Portal>
       <ul class="notices" aria-live="polite">
         <InstallAsk />
+        <Show when={user() && connectionLost()}>
+          <li class="notice notice-warning">
+            <span class="notice-text"><strong>Lost the connection to your server</strong><small>What you see may be out of date. nook keeps trying, and this goes away once it's back.</small></span>
+          </li>
+        </Show>
         <For each={notices()}>
           {(n) => (
             <li class={`notice${n.kind ? ` notice-${n.kind}` : ""}`} onClick={() => dismiss(n.id)}>
@@ -181,13 +188,10 @@ export function Notices() {
 
 // A sheet slides up from the bottom (centred from 700px). It closes with ×, Escape, Back, or a tap on the
 // backdrop after the first 400 ms. Swipe-to-close is @sparkstone/kit's, which needs Solid 2.
-let sheetIds = 0;
-let steppedBack = Promise.resolve(); // done once a closed sheet's step back in the history is
-
 // For going to another page as a sheet closes: a page pushed while the step back is on its way would be undone by it.
 export function useLeave() {
   const navigate = useNavigate();
-  return async (to: string) => { await steppedBack; navigate(to); };
+  return (to: string) => afterSheets(() => navigate(to));
 }
 
 // The mark: an arch with an app inside. The window is a hole, so it sits on any background.
@@ -202,35 +206,20 @@ export function Logo() {
 
 export function Sheet(props: { open: boolean; title: string; onClose: () => void; wide?: boolean; footer?: JSX.Element; children: JSX.Element }) {
   let opened = 0;
-  let pushed = false;
   // Only open/closed matters: `open={!!props.app}` would otherwise rerun this (and step Back, closing the
   // sheet) every time the page refreshes its data and hands over a new object.
   const open = createMemo(() => !!props.open);
   createEffect(() => {
     if (!open()) return;
     opened = Date.now();
-    const id = ++sheetIds; // this sheet's own history entry, so another sheet's Back step never closes it
-    history.pushState({ ...history.state, sheet: id }, "");
-    pushed = true;
-    const onPop = () => { pushed = false; props.onClose(); };
+    const release = pushSheet(() => props.onClose());
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
-    window.addEventListener("popstate", onPop);
     window.addEventListener("keydown", onKey);
     document.body.style.overflow = "hidden";
     onCleanup(() => {
-      window.removeEventListener("popstate", onPop);
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = "";
-      // Step back over our own history entry, unless something navigated past it: a link in the sheet
-      // unmounts the page before the router pushes the new URL, so look once that's happened.
-      if (pushed) {
-        steppedBack = new Promise((done) => setTimeout(() => {
-          if (history.state?.sheet !== id) return done();
-          window.addEventListener("popstate", () => done(), { once: true });
-          history.back();
-        }));
-      }
-      pushed = false;
+      release();
     });
   });
   const close = () => props.onClose();

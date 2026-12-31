@@ -2,6 +2,7 @@ import { For, Show, createResource, createSignal } from "solid-js";
 import { A, useParams, useSearchParams } from "@solidjs/router";
 import { api, runCmd } from "../api";
 import { Field, PageHead, Confirm } from "../components";
+import { saveTyped } from "../save-typed";
 
 type Env = { vars: { key: string; value: string }[]; running: string[]; affected: string[]; scope: string; scopes: string[]; sites: string[] };
 
@@ -36,7 +37,13 @@ export default function EnvPage() {
   };
   const [shown, setShown] = createSignal<Set<string>>(new Set());
   const toggle = (k: string) => { const s = new Set(shown()); s.has(k) ? s.delete(k) : s.add(k); setShown(s); };
-  const apply = async (title: string, body: { set?: Record<string, string>; unset?: string[] }) => { await runCmd(title, `/api/apps/${params.app}/env`, { ...body, scope: scope() }); refetch(); };
+  const apply = async (title: string, body: { set?: Record<string, string>; unset?: string[] }) => {
+    const done = await runCmd(title, `/api/apps/${params.app}/env`, { ...body, scope: scope() });
+    refetch();
+    return done.ok;
+  };
+  const saveForm = (form: HTMLFormElement, title: string, set: Record<string, string>) =>
+    saveTyped(() => JSON.stringify([...new FormData(form)]), () => apply(title, { set }), () => form.reset());
 
   return (
     <>
@@ -85,7 +92,7 @@ export default function EnvPage() {
           const form = e.currentTarget;
           const f = new FormData(form);
           const key = String(f.get("key")), value = String(f.get("value"));
-          apply(`Set ${key}`, { set: { [key]: value } }).then(() => form.reset());
+          void saveForm(form, `Set ${key}`, { [key]: value });
         }}>
           <div class="field-row">
             <Field label="Name"><input class="input mono" name="key" required pattern="[A-Za-z_][A-Za-z0-9_]*" placeholder="VAPID_PRIVATE_KEY" autocomplete="off" /></Field>
@@ -106,7 +113,7 @@ export default function EnvPage() {
             const m = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
             if (m) set[m[1]] = m[2].trim().replace(/^"(.*)"$/, "$1").replace(/^'(.*)'$/, "$1");
           }
-          if (Object.keys(set).length) apply(`Set ${Object.keys(set).join(", ")}`, { set }).then(() => form.reset());
+          if (Object.keys(set).length) void saveForm(form, `Set ${Object.keys(set).join(", ")}`, set);
         }}>
           <Field label="Lines" hint="One NAME=value on each line, like a .env file.">
             <textarea class="textarea mono" name="lines" rows={5} placeholder={"DATABASE_URL=...\nAPI_KEY=..."} autocomplete="off" spellcheck={false} />

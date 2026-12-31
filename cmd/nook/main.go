@@ -251,9 +251,10 @@ func site(args []string) int {
 		if fi, err := os.Stat(filepath.Join(sites, args[1], "run")); err != nil || fi.Mode()&0o111 == 0 {
 			die("%s is not a running app", args[1])
 		}
-		os.WriteFile(filepath.Join(sites, ".restart-"+args[1]), nil, 0o600)
-		time.Sleep(3 * time.Second)
-		fmt.Printf("restarted %s\n", args[1])
+		if err := os.WriteFile(filepath.Join(sites, ".restart-"+args[1]), nil, 0o600); err != nil {
+			die("couldn't ask nook to restart %s: %v", args[1], err)
+		}
+		fmt.Printf("asked nook to restart %s. To see how it went: nook site logs %s\n", args[1], args[1])
 	case "list":
 		entries, _ := os.ReadDir(sites)
 		var out []string
