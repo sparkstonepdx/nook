@@ -1,5 +1,11 @@
 # nook
 
+## 1.72.2
+
+### Patch Changes
+
+- 0ea298c: The backup password stays on screen until you say you've saved it. Before, it could disappear within a second of setting up backups.
+
 ## 1.72.1
 
 ### Patch Changes
