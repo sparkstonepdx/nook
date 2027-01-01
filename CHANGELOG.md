@@ -1,5 +1,11 @@
 # nook
 
+## 1.88.0
+
+### Minor Changes
+
+- 5ff7edd: Catalogs: an app's scripts can be files in a folder beside its entry (`apps/postgres/run`), instead of text inside the JSON.
+
 ## 1.87.0
 
 ### Minor Changes
