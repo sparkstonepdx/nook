@@ -4,7 +4,7 @@ import { api, runCmd } from "./api";
 import { Confirm, StatusBadge } from "./components";
 import { ago, listOf } from "./format";
 
-type Pkg = { name: string; from: string; to: string; security: boolean; app?: string };
+type Pkg = { name: string; from: string; to: string; security: boolean; app?: string; caddyBuild?: boolean; problem?: string };
 export type SystemStatus = {
   os: string; kernel: string; packages: Pkg[]; security: number; restart: boolean; restartWhy?: string; auto: boolean;
   checkedAt?: string; updatedAt?: string; error?: string; upSince?: string; held?: string[]; stale: string[];
@@ -80,7 +80,9 @@ export function SystemUpdates() {
               <ul class="list">
                 <For each={own()}>
                   {(p) => (
-                    <li class="row"><span class="row-main"><span class="mono">{p.name}</span><small class="mono">{p.from} → {p.to}</small></span>
+                    <li class="row"><span class="row-main"><span class="mono">{p.name}</span><small class="mono">{p.from} → {p.to}</small>
+                      <Show when={p.caddyBuild}><small>The web server. Sites pause for a few seconds while it restarts.</small></Show>
+                      <Show when={p.problem}><small class="text-error">It didn't install: {p.problem}.</small></Show></span>
                       <Show when={p.security}><span class="row-end"><StatusBadge ok={false}>security</StatusBadge></span></Show></li>
                   )}
                 </For>

@@ -92,7 +92,7 @@ const adviceNeed = (advice: Advice): Need => ({ level: advice.level, title: advi
 
 function systemNeeds(system: SystemStatus): Need[] {
   const needs: Need[] = [];
-  const installsThemselves = system.auto && !system.error;
+  const installsThemselves = system.auto && !system.error && !system.packages.some((update) => update.security && update.problem);
   if (system.security && !installsThemselves) {
     needs.push({ level: "tight", title: `${system.security} security ${system.security === 1 ? "fix is" : "fixes are"} waiting for the server`, detail: system.error, action: <LinkButton href="/server">See server</LinkButton> });
   }

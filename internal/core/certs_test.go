@@ -123,13 +123,13 @@ func TestInstallCaddyBuild(t *testing.T) {
 	caddyDownload = srv.URL
 	h := New(io.Discard)
 
-	if err := h.installCaddyBuild([]string{"missing"}, "dns.providers.cloudflare"); err == nil || !strings.Contains(err.Error(), "doesn't list") {
+	if err := h.installCaddyBuild([]string{"missing"}, "dns.providers.cloudflare", ""); err == nil || !strings.Contains(err.Error(), "doesn't list") {
 		t.Fatalf("a build without the module was accepted: %v", err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "caddy")); string(b) != old {
 		t.Fatal("a refused build replaced caddy")
 	}
-	if err := h.installCaddyBuild([]string{"github.com/caddy-dns/cloudflare"}, "dns.providers.cloudflare"); err != nil {
+	if err := h.installCaddyBuild([]string{"github.com/caddy-dns/cloudflare"}, "dns.providers.cloudflare", ""); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(asked, "p=github.com%2Fcaddy-dns%2Fcloudflare") || !strings.Contains(asked, "os=linux") {
