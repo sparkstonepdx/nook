@@ -1,5 +1,11 @@
 # nook
 
+## 1.84.0
+
+### Minor Changes
+
+- b0aa920: The dashboard runs on Solid 2. When something on a page fails to load, it says so instead of leaving part of the page out.
+
 ## 1.83.1
 
 ### Patch Changes
