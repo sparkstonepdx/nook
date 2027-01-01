@@ -96,7 +96,14 @@ To work on their server, choose it from the list at the top. To set up a new ser
 
 ## Keep a home server private
 
-Your apps get real certificates, but only people on your network can reach them. Your domain's DNS has to be at Cloudflare.
+There are two ways. Choose by what you need:
+
+- **Nothing reachable from the internet.** Only people on your network can open your apps. The nook login and deploys from GitHub don't work.
+- **[With NetBird](#with-netbird).** The nook login and deploys from GitHub work. The internet can reach your login page, but not what's behind it, and you can reach your home network from anywhere.
+
+### Nothing reachable from the internet
+
+Your apps still get real certificates. Your domain's DNS has to be at Cloudflare.
 
 1. Install nook without forwarding any ports. Use the dashboard at `https://SERVER-IP:8443`, in a browser other than Safari.
 2. In your DNS, point `*.example.com` at the server's address on your network, like `192.168.1.20`.
@@ -107,4 +114,12 @@ Once the shared certificate is ready, you can open your apps at addresses like `
 
 **If an address doesn't open at home,** your router may be blocking it. Look for a setting called DNS rebinding and allow your domain there.
 
-**What doesn't work this way:** apps that use the nook login, and deploys from GitHub. Both need the dashboard to have an address.
+### With NetBird
+
+[NetBird](https://catalog.sparkstonepdx.com/apps/netbird/) is a private network between your devices. You install it from nook's Store.
+
+1. [Install nook](/getting-started/) with a **Dashboard address**. At home, forward ports 80 and 443 to it, and UDP port 3478 for NetBird.
+2. From the **Store**, install **NetBird** with your email and a password.
+3. On **Apps**, open each app you want to keep private, then **Access**, and turn on **Ask for a nook login**. Leave it off for NetBird, which has its own login.
+4. Install NetBird's app on your phone and computers. As the management URL, enter `https://netbird.example.com`.
+5. To reach a NAS or the rest of your home network from those devices, [add it as a network in NetBird](https://github.com/sparkstonepdx/nook-catalog/tree/main/packages/netbird#a-truenas-box-and-the-network-behind-it).
