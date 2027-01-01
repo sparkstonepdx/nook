@@ -9,9 +9,6 @@ import { serviceName } from "../services";
 import { shownPhase, type Phase } from "../store-phase";
 import { JobProgress, jobFor, jobLine, jobs, running, watchJobs } from "../storejobs";
 
-// Requests this page has in flight, so polling runs every second from the click, before the job file exists.
-const [busy, setBusy] = createSignal(0);
-
 type EnvField = { key: string; desc?: string; default?: string; secret?: boolean; required?: boolean };
 type Image = { path: string; sha256: string; alt?: string; width?: number; height?: number };
 type CatalogApp = { versions?: string[]; apt?: { packages: string[] }; serverPackages?: string[]; id: string; name: string; description: string; homepage?: string; repo?: string; license?: string; version: string; kind?: string; site?: string; memory?: string; needs?: string[]; provides?: Record<string, { desc?: string }>; ports?: PublicPort[]; env?: EnvField[]; icon?: Image; screenshots?: Image[]; artifacts?: Record<string, unknown>; catalog: string; catalogName: string; official?: boolean; experimental?: boolean; nook?: string; needsNewerNook?: boolean };
@@ -342,11 +339,9 @@ function AppDetail(props: { app: CatalogApp; all: CatalogApp[]; installed: boole
 async function run(path: string, body: unknown, poll: () => void, setPhase: (p: Phase) => void, setOut: (s: string) => void) {
   setPhase("running");
   setOut("");
-  setBusy((n) => n + 1);
   poll();
   let r: { ok: boolean; out: string };
   try { r = await api<{ ok: boolean; out: string }>(path, body); } catch (e) { r = { ok: false, out: (e as Error).message }; }
-  setBusy((n) => n - 1);
   poll();
   setOut(r.out);
   setPhase(r.ok ? "following" : "failed");

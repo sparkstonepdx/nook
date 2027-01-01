@@ -1,14 +1,15 @@
 import { useLocation, useNavigate } from "@solidjs/router";
 import { ServerPick } from "./links";
 import { For, Show, createEffect, createMemo, createSignal, flush, onSettled } from "solid-js";
-import { createResource } from "./resource";
 import { Portal, type JSX } from "@solidjs/web";
 import { Ansi } from "./ansi";
 import { askLater, install, installPrompt, isAndroid, isIOS, markInstalled, shouldAskInstall } from "./install";
 import { connectionLost } from "./live";
-import { afterSheets, pushSheet } from "./sheet-history";
+import { Sheet } from "./sheet";
+import { afterSheets } from "./sheet-history";
 import { applyUpdate, updateReady } from "./update";
-import { api, user, setUser, result, setResult, runCmd, notices, dismiss, say } from "./api";
+import { api, user, setUser, result, setResult, notices, dismiss, say } from "./api";
+export { Sheet } from "./sheet";
 export { UpdateBanner, UpdateFooter, sayIfUpdated, useUpdate } from "./updates";
 
 // The four sections, and the pages that belong to each.
@@ -191,8 +192,6 @@ export function Notices() {
   );
 }
 
-// A sheet slides up from the bottom (centred from 700px). It closes with ×, Escape, Back, or a tap on the
-// backdrop after the first 400 ms. Swipe-to-close is @sparkstone/kit's, which is private.
 // For going to another page as a sheet closes: a page pushed while the step back is on its way would be undone by it.
 export function useLeave() {
   const navigate = useNavigate();
@@ -210,51 +209,13 @@ export function Logo() {
   );
 }
 
-export function Sheet(props: { open: boolean; title: string; onClose: () => void; wide?: boolean; footer?: JSX.Element; children: JSX.Element }) {
-  let opened = 0;
-  // Only open/closed matters: `open={!!props.app}` would otherwise rerun this (and step Back, closing the
-  // sheet) every time the page refreshes its data and hands over a new object.
-  const open = createMemo(() => !!props.open);
-  createEffect(open, (isOpen) => {
-    if (!isOpen) return;
-    opened = Date.now();
-    const release = pushSheet(() => props.onClose());
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
-    window.addEventListener("keydown", onKey);
-    document.body.style.overflow = "hidden";
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = "";
-      release();
-    };
-  });
-  const close = () => props.onClose();
-  return (
-    <Show when={props.open}>
-      <Portal>
-        <div class="sheet-backdrop" onClick={(e) => { if (e.target === e.currentTarget && Date.now() - opened > 400) close(); }}>
-          <div class={["sheet", { "sheet-wide": props.wide }]} role="dialog" aria-modal="true" aria-label={props.title}>
-            <div class="sheet-grip" />
-            <div class="sheet-header">
-              <h2>{props.title}</h2>
-              <button class="icon-btn" aria-label="Close" onClick={close}>×</button>
-            </div>
-            <div class="sheet-body">{props.children}</div>
-            <Show when={props.footer}><div class="sheet-footer">{props.footer}</div></Show>
-          </div>
-        </div>
-      </Portal>
-    </Show>
-  );
-}
-
 // Asking before something that can't be undone, in place rather than in a browser alert: the
 // question and its two buttons take the trigger's spot (and the whole row, in a list). Cancel gets
 // focus, so a second Enter or a double tap never confirms by accident; Escape backs out too.
 export function ConfirmStrip(props: { ask: JSX.Element; yes: string; onYes: () => void; onNo: () => void }) {
   return (
     <span class="confirm" role="group" aria-label="Confirm"
-      onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); props.onNo(); } }}>
+      onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); props.onNo(); } }}>
       <span class="confirm-ask">{props.ask}</span>
       <span class="confirm-actions">
         <button type="button" class="btn btn-ghost btn-sm" ref={(el) => queueMicrotask(() => el.focus())} onClick={() => props.onNo()}>Cancel</button>

@@ -12,7 +12,7 @@
     "@fontsource-variable/literata": "^6.0.3",
     "@solidjs/router": "^2.0.1",
     "@solidjs/web": "^2.0.6",
-    "@sparkstone/css": "^4.1.0",
+    "@sparkstone/css": "^4.2.0",
     "marked": "^18.4.5",
     "solid-js": "^2.0.6"
   },

@@ -36,4 +36,21 @@
   --card-shadow: 0 1px 1px oklch(0.3 0.03 60 / 0.05), 0 2px 8px oklch(0.3 0.03 60 / 0.06);
   --card-pad: var(--space-lg);
   --card-gap: var(--space-lg);
+
+  /* Words in a colour. The library's own are for marks and lines: as text in dark mode they miss APCA's Lc 75, and so
+     does the accent on a fill in light. */
+  --accent-words: oklch(from var(--primary) 0.37 c h);
+  --bad-words: oklch(from var(--error) 0.33 c h);
+  --good-words: oklch(from var(--success) 0.36 c h);
+  --warn-words: oklch(from var(--warning) 0.38 min(c, 0.08) h);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --accent-words: oklch(from var(--primary) 0.87 min(c, 0.09) h);
+    --bad-words: oklch(from var(--error) 0.91 min(c, 0.08) h);
+    --good-words: oklch(from var(--success) 0.85 c h);
+    --warn-words: oklch(from var(--warning) 0.88 min(c, 0.12) h);
+    --link: var(--accent-words);
+  }
 }
