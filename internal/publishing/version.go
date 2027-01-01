@@ -18,7 +18,7 @@ const (
 
 // FolderVersion tells one deploy of a site from the next: the folder's inode, which changes with every swap, and
 // the inode's generation, because a filesystem gives a deleted folder's inode to the next new one. A filesystem
-// without generations gives the inode alone.
+// that doesn't give generations, as in a container, gives the folder's handle.
 func FolderVersion(dirfd int, name string) (string, error) {
 	fd, err := syscall.Openat(dirfd, name, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 	if err != nil {
@@ -31,6 +31,9 @@ func FolderVersion(dirfd int, name string) (string, error) {
 	}
 	var generation [generationBytes]byte
 	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), readGeneration, uintptr(unsafe.Pointer(&generation))); errno != 0 {
+		if handle := fileHandle(fd); handle != "" {
+			return fmt.Sprintf("%d-%s", stat.Ino, handle), nil
+		}
 		return fmt.Sprint(stat.Ino), nil
 	}
 	return fmt.Sprintf("%d-%d", stat.Ino, binary.NativeEndian.Uint32(generation[:])), nil
