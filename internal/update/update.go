@@ -47,6 +47,7 @@ type Status struct {
 	CheckedAt string `json:"checkedAt"`
 	Notified  string `json:"notified,omitempty"`
 	Error     string `json:"error,omitempty"`
+	Job       *Job   `json:"job,omitempty"` // the update that's going, or the last one; not in the saved state
 }
 
 type release struct {
@@ -81,9 +82,11 @@ func settings() (repo, token, notify string) {
 
 var client = &http.Client{Timeout: 5 * time.Minute}
 
+const largestDownload = 200 << 20
+
 func get(url, token, accept string) ([]byte, error) {
 	var b bytes.Buffer
-	if err := getTo(url, token, accept, &b, 200<<20, nil); err != nil {
+	if err := getTo(url, token, accept, &b, largestDownload, nil); err != nil {
 		return nil, err
 	}
 	return b.Bytes(), nil
@@ -226,6 +229,7 @@ func CurrentStatus() (any, error) {
 	s := readState()
 	s.Current = Version
 	s.Available = s.Latest != "" && Newer(s.Latest, Version)
+	s.Job = CurrentJob()
 	return s, nil
 }
 
@@ -325,8 +329,22 @@ func sha256For(sums []byte, name string) (string, bool) {
 	return "", false
 }
 
-// Apply downloads, verifies and installs the latest release, then restarts the dashboard services.
-func Apply(out io.Writer, force bool) error {
+// commands the update runs, vars for tests
+var (
+	setUpNewVersion = func() ([]byte, error) { return exec.Command(config.HostBin, "install", "--upgrade").CombinedOutput() }
+	restartPage     = func() ([]byte, error) {
+		return exec.Command("systemctl", "restart", "nook-web.service").CombinedOutput()
+	}
+	restartHelper = func() ([]byte, error) {
+		return exec.Command("systemctl", "--no-block", "restart", "nook-helper.service").CombinedOutput()
+	}
+)
+
+const setupErrorLines = 5
+
+// Apply downloads, verifies and installs the latest release, then restarts the dashboard services. backup, if set,
+// goes first: one that fails is said, not a reason to hold the update back.
+func Apply(out io.Writer, force bool, backup func() error) error {
 	r, token, err := latest()
 	if err != nil {
 		return err
@@ -335,6 +353,26 @@ func Apply(out io.Writer, force bool) error {
 		fmt.Fprintf(out, "already on the latest (%s)\n", Version)
 		return nil
 	}
+	running, err := startJob(Version, r.Tag, backup != nil)
+	if err != nil {
+		return err
+	}
+	if backup != nil {
+		if err := backup(); err != nil {
+			fmt.Fprintf(out, "backup before the update: %v\n", err)
+			running.change(func(job *Job) { job.BackupFailed = err.Error() })
+		}
+	}
+	if err := running.install(out, r, token); err != nil {
+		running.finish(err)
+		return err
+	}
+	return running.setUpAndRestart(out)
+}
+
+// install puts the release's programs in place of the ones here. Until it does, nothing has changed.
+func (running *runningJob) install(out io.Writer, r *release, token string) error {
+	running.begin(StepDownload)
 	want := fmt.Sprintf("nook_%s_linux_%s.tar.gz", r.Tag, runtime.GOARCH)
 	assets := map[string]string{}
 	for _, a := range r.Assets {
@@ -357,21 +395,24 @@ func Apply(out io.Writer, force bool) error {
 	if err := VerifyChecksums(sums, sig); err != nil {
 		return err
 	}
-	tgz, err := dl(want)
-	if err != nil {
+	var tgz bytes.Buffer
+	size := func(total int64) { running.change(func(job *Job) { job.Total = total }) }
+	if err := getTo(assets[want], token, "application/octet-stream", io.MultiWriter(&tgz, running), largestDownload, size); err != nil {
 		return err
 	}
+
+	running.begin(StepCheck)
 	expect, ok := sha256For(sums, want)
-	got := sha256.Sum256(tgz)
+	got := sha256.Sum256(tgz.Bytes())
 	if !ok || hex.EncodeToString(got[:]) != expect {
 		return errors.New("download doesn't match its signed checksum: refusing to install")
 	}
 	fmt.Fprintf(out, "verified %s (signature and checksum)\n", want)
-	bins, err := untar(tgz, "nook-admin", "nook")
+	bins, err := untar(tgz.Bytes(), "nook-admin", "nook")
 	if err != nil {
 		return err
 	}
-	tmp, err := os.MkdirTemp("/usr/local/sbin", ".nook-update-")
+	tmp, err := os.MkdirTemp(filepath.Dir(config.HostBin), ".nook-update-")
 	if err != nil {
 		return err
 	}
@@ -381,25 +422,40 @@ func Apply(out io.Writer, force bool) error {
 	if v, err := exec.Command(newHost, "version").Output(); err != nil || strings.TrimSpace(string(v)) != r.Tag {
 		return fmt.Errorf("the new binary doesn't run or reports the wrong version (%q)", strings.TrimSpace(string(v)))
 	}
-	if err := replace(config.HostBin, bins["nook-admin"], 0o750); err != nil {
-		return err
-	}
+
+	// nook-admin last: its version says whether an update that was cut off got this far (afterRestart)
+	running.begin(StepInstall)
 	if err := replace(config.AppBin, bins["nook"], 0o755); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "installed %s\n", r.Tag)
-	// let the new version bring units and config up to date, then restart the dashboard
-	if o, err := exec.Command(config.HostBin, "install", "--upgrade").CombinedOutput(); err != nil {
-		fmt.Fprintf(out, "post-update install step failed: %v\n%s\n", err, o)
+	if err := replace(config.HostBin, bins["nook-admin"], 0o750); err != nil {
+		return err
 	}
+	fmt.Fprintf(out, "installed %s\n", r.Tag)
 	writeState(Status{Current: r.Tag, Latest: r.Tag, URL: r.HTMLURL, CheckedAt: time.Now().UTC().Format(time.RFC3339)})
+	return nil
+}
+
+// setUpAndRestart lets the new version bring units and config up to date, then restarts the dashboard.
+func (running *runningJob) setUpAndRestart(out io.Writer) error {
+	running.begin(StepSetup)
+	if o, err := setUpNewVersion(); err != nil {
+		fmt.Fprintf(out, "post-update install step failed: %v\n%s\n", err, o)
+		running.change(func(job *Job) { job.SetupFailed = lastLines(string(o)+"\n"+err.Error(), setupErrorLines) })
+	}
 	// the web process first, and waited for, so a failure shows here; the helper last and without waiting, since
 	// it may be the process running this
-	if o, err := exec.Command("systemctl", "restart", "nook-web.service").CombinedOutput(); err != nil {
+	running.begin(StepRestart)
+	if o, err := restartPage(); err != nil {
 		fmt.Fprintf(out, "couldn't restart the dashboard page (nook-web): %v %s\n", err, strings.TrimSpace(string(o)))
 	}
-	exec.Command("systemctl", "--no-block", "restart", "nook-helper.service").Run()
 	fmt.Fprintln(out, "restarting the dashboard; running sites are not affected")
+	running.unlock() // the new helper ends the job, and takes the lock to do it
+	if o, err := restartHelper(); err != nil {
+		err = fmt.Errorf("it's installed, but nook-helper couldn't restart: %v %s", err, strings.TrimSpace(string(o)))
+		running.change(func(job *Job) { job.Done, job.Error = true, err.Error() })
+		return err
+	}
 	return nil
 }
 

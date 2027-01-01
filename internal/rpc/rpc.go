@@ -39,7 +39,7 @@ var Ops = map[string]bool{
 	"overview": true, "domains": true, "createApp": true, "deleteApp": true, "syncApp": true, "syncAll": true,
 	"reloadCaddy": true, "siteOp": true, "siteLogs": true, "siteLogsFollow": true, "linkLive": true, "syncLog": true, "envGet": true, "envApply": true,
 	"grant": true, "setDefaultDomain": true, "setDashboardHost": true, "setIPAccess": true, "notFoundGet": true, "notFoundSet": true,
-	"updateStatus": true, "updateNow": true, "updateCheck": true,
+	"updateStatus": true, "updateJob": true, "updateNow": true, "updateCheck": true,
 	"tokenApp": true, "deploy": true, "undeploy": true, "tokenList": true, "tokenCreate": true, "tokenRevoke": true,
 	"appTokens": true, "appTokenCreate": true, "appTokenRevoke": true, "appTokenCheck": true, "nameRelease": true,
 	"services": true, "bind": true, "unbind": true, "migrate": true, "migrateCallOff": true, "instructions": true, "appDocs": true, "setRepo": true, "setLogin": true, "setPorts": true, "ciEnv": true,
