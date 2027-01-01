@@ -1,5 +1,11 @@
 # nook
 
+## 1.87.0
+
+### Minor Changes
+
+- b088e75: The dashboard can have its own address on a server with no open ports: with a Cloudflare token saved for its domain, its certificate is asked for through DNS first. Apps with the nook login work there too.
+
 ## 1.86.0
 
 ### Minor Changes
