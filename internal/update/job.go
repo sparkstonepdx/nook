@@ -26,7 +26,8 @@ const (
 	StepCheck    Step = "check"    // its signature, its checksum, and that it runs
 	StepInstall  Step = "install"  // both programs swapped for the new ones
 	StepSetup    Step = "setup"    // the new version brings its units and config up to date
-	StepRestart  Step = "restart"  // the dashboard, then the helper: done once the new helper starts
+	StepRestart  Step = "restart"  // the page and the helper, until both answer
+	StepGoBack   Step = "goBack"   // only when they didn't: the old version again
 )
 
 // Job is an update of nook that's going, or the last one.
@@ -42,6 +43,8 @@ type Job struct {
 	Error        string    `json:"error,omitempty"`        // it didn't install
 	BackupFailed string    `json:"backupFailed,omitempty"` // it went on without one
 	SetupFailed  string    `json:"setupFailed,omitempty"`  // it's installed, but its units or config are the old ones
+	Problem      string    `json:"problem,omitempty"`      // why it's going back
+	WentBack     bool      `json:"wentBack,omitempty"`     // the old version is running again
 }
 
 var (
@@ -61,10 +64,9 @@ func CurrentJob() *Job {
 	if job == nil {
 		return nil
 	}
-	// while it restarts, nothing runs it: the new helper ends it
-	if !job.Done && job.Step != StepRestart && !updateRunning() {
+	if !job.Done && !updateRunning() {
 		job = savedJob() // it can have ended in between
-		if !job.Done && job.Step != StepRestart {
+		if !job.Done {
 			job.Done, job.Error = true, stoppedPartway
 		}
 	}
@@ -94,27 +96,30 @@ type afterRestart int
 const (
 	nothingToDo  afterRestart = iota
 	itsDone                   // the restart was the last step
-	setUpAgain                // the new version is in place, but it was stopped before its setup was done
+	finishIt                  // the new version is in place, but what comes after was cut off
 	didNotFinish              // the version before is still the one running
+	itWentBack                // the version before is running again
 )
 
 func (job Job) afterRestart(version string) afterRestart {
 	switch {
 	case job.Done:
 		return nothingToDo
-	case job.To != version:
-		return didNotFinish
-	case job.Step == StepRestart:
+	case job.To == version && job.Step == StepRestart:
 		return itsDone
+	case job.To == version:
+		return finishIt
+	case job.Step == StepGoBack:
+		return itWentBack
 	}
-	return setUpAgain
+	return didNotFinish
 }
 
-// Resume ends an update that the helper's own restart, or anything else, cut off. The helper calls it as it starts.
+// Resume ends an update that something cut off, like the server restarting. The helper calls it as it starts.
 func Resume(out io.Writer) {
 	running, err := lockUpdate()
 	if err != nil {
-		return // `nook-admin update` is running it
+		return // it's going: what's starting this helper may be the update itself
 	}
 	job := savedJob()
 	if job == nil {
@@ -127,14 +132,18 @@ func Resume(out io.Writer) {
 		running.unlock()
 	case itsDone:
 		running.finish(nil)
+		forgetOldVersion()
 	case didNotFinish:
 		running.finish(errors.New(stoppedPartway))
-	case setUpAgain:
-		go func() {
-			if err := running.setUpAndRestart(out); err != nil {
-				fmt.Fprintln(out, err)
-			}
-		}()
+	case itWentBack:
+		running.wentBack()
+	case finishIt:
+		if err := startFinisher(); err != nil {
+			fmt.Fprintln(out, err)
+			running.finish(fmt.Errorf("it's installed, but the last steps couldn't start: %v", err))
+			return
+		}
+		running.unlock()
 	}
 }
 
@@ -212,12 +221,23 @@ func lockUpdate() (*runningJob, error) {
 		file.Close()
 		return nil, errAlreadyUpdating
 	}
+	if finisherRunning() {
+		file.Close()
+		return nil, errAlreadyUpdating
+	}
 	return &runningJob{lock: file}, nil
 }
 
-func (r *runningJob) unlock() { r.lock.Close() }
+// unlock lets go of the lock. The finisher has none: its service is what says it's running.
+func (r *runningJob) unlock() {
+	if r.lock != nil {
+		r.lock.Close()
+	}
+}
 
-func updateRunning() bool {
+func updateRunning() bool { return updateLocked() || finisherRunning() }
+
+func updateLocked() bool {
 	file, err := os.Open(lockFile)
 	if err != nil {
 		return false

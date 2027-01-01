@@ -329,21 +329,8 @@ func sha256For(sums []byte, name string) (string, bool) {
 	return "", false
 }
 
-// commands the update runs, vars for tests
-var (
-	setUpNewVersion = func() ([]byte, error) { return exec.Command(config.HostBin, "install", "--upgrade").CombinedOutput() }
-	restartPage     = func() ([]byte, error) {
-		return exec.Command("systemctl", "restart", "nook-web.service").CombinedOutput()
-	}
-	restartHelper = func() ([]byte, error) {
-		return exec.Command("systemctl", "--no-block", "restart", "nook-helper.service").CombinedOutput()
-	}
-)
-
-const setupErrorLines = 5
-
-// Apply downloads, verifies and installs the latest release, then restarts the dashboard services. backup, if set,
-// goes first: one that fails is said, not a reason to hold the update back.
+// Apply downloads, verifies and installs the latest release, then has the version that was running restart nook on it
+// (finish.go). backup, if set, goes first: one that fails is said, not a reason to hold the update back.
 func Apply(out io.Writer, force bool, backup func() error) error {
 	r, token, err := latest()
 	if err != nil {
@@ -367,7 +354,7 @@ func Apply(out io.Writer, force bool, backup func() error) error {
 		running.finish(err)
 		return err
 	}
-	return running.setUpAndRestart(out)
+	return running.handOver(out)
 }
 
 // install puts the release's programs in place of the ones here. Until it does, nothing has changed.
@@ -425,6 +412,9 @@ func (running *runningJob) install(out io.Writer, r *release, token string) erro
 
 	// nook-admin last: its version says whether an update that was cut off got this far (afterRestart)
 	running.begin(StepInstall)
+	if err := keepOldVersion(running.job.From); err != nil {
+		return fmt.Errorf("couldn't keep the old version, so nothing changed: %v", err)
+	}
 	if err := replace(config.AppBin, bins["nook"], 0o755); err != nil {
 		return err
 	}
@@ -433,29 +423,6 @@ func (running *runningJob) install(out io.Writer, r *release, token string) erro
 	}
 	fmt.Fprintf(out, "installed %s\n", r.Tag)
 	writeState(Status{Current: r.Tag, Latest: r.Tag, URL: r.HTMLURL, CheckedAt: time.Now().UTC().Format(time.RFC3339)})
-	return nil
-}
-
-// setUpAndRestart lets the new version bring units and config up to date, then restarts the dashboard.
-func (running *runningJob) setUpAndRestart(out io.Writer) error {
-	running.begin(StepSetup)
-	if o, err := setUpNewVersion(); err != nil {
-		fmt.Fprintf(out, "post-update install step failed: %v\n%s\n", err, o)
-		running.change(func(job *Job) { job.SetupFailed = lastLines(string(o)+"\n"+err.Error(), setupErrorLines) })
-	}
-	// the web process first, and waited for, so a failure shows here; the helper last and without waiting, since
-	// it may be the process running this
-	running.begin(StepRestart)
-	if o, err := restartPage(); err != nil {
-		fmt.Fprintf(out, "couldn't restart the dashboard page (nook-web): %v %s\n", err, strings.TrimSpace(string(o)))
-	}
-	fmt.Fprintln(out, "restarting the dashboard; running sites are not affected")
-	running.unlock() // the new helper ends the job, and takes the lock to do it
-	if o, err := restartHelper(); err != nil {
-		err = fmt.Errorf("it's installed, but nook-helper couldn't restart: %v %s", err, strings.TrimSpace(string(o)))
-		running.change(func(job *Job) { job.Done, job.Error = true, err.Error() })
-		return err
-	}
 	return nil
 }
 

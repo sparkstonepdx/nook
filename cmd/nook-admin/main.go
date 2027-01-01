@@ -286,6 +286,10 @@ func main() {
 		}
 	case "update":
 		needRoot()
+		if len(args) == 1 && args[0] == "finish" { // the update's own last steps (nook-update-finish)
+			die(update.Finish(os.Stdout))
+			return
+		}
 		check, notify := false, false
 		for _, a := range args {
 			check = check || a == "--check"

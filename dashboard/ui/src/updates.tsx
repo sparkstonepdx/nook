@@ -8,10 +8,10 @@ import { connectionLost, live } from "./live";
 import { StepList, downloadLabel, percentOf, type ShownStep, type StepState } from "./steps";
 
 type UpdateStatus = { current: string; latest: string; available: boolean; url: string; notes: string; checkedAt: string; error?: string; job?: UpdateJob };
-type UpdateStep = "backup" | "download" | "check" | "install" | "setup" | "restart";
+type UpdateStep = "backup" | "download" | "check" | "install" | "setup" | "restart" | "goBack";
 type UpdateJob = {
   from: string; to: string; steps: UpdateStep[]; step: UpdateStep; bytes?: number; total?: number; started: string;
-  done?: boolean; error?: string; backupFailed?: string; setupFailed?: string;
+  done?: boolean; error?: string; backupFailed?: string; setupFailed?: string; wentBack?: boolean;
 };
 
 // Updating, in one place: the banner and the footer both open the update sheet.
@@ -40,20 +40,23 @@ async function isBackOn(version: string): Promise<boolean> {
 
 const isGoing = (job?: UpdateJob | null) => !!job && !job.done;
 
-const stepLabels: Record<UpdateStep, string> = {
+const stepLabels: Record<Exclude<UpdateStep, "goBack">, string> = {
   backup: "Backing up", download: "Downloading", check: "Checking its signature", install: "Putting it in place",
   setup: "Updating the server's settings", restart: "Restarting the dashboard",
 };
 
 function shownSteps(job: UpdateJob): ShownStep[] {
   const at = job.steps.indexOf(job.step);
+  const goesBack = job.steps.includes("goBack");
   const stateOf = (i: number): StepState => {
+    if (goesBack && job.steps[i] === "restart") return "failed";
+    if (job.wentBack && job.steps[i] === "goBack") return "done";
     if (i < at || (job.done && !job.error)) return "done";
     if (i > at) return "todo";
     return job.done ? "failed" : "now";
   };
   return job.steps.map((step, i) => {
-    const shown: ShownStep = { key: step, label: stepLabels[step], state: stateOf(i) };
+    const shown: ShownStep = { key: step, label: step === "goBack" ? `Going back to ${job.from}` : stepLabels[step], state: stateOf(i) };
     if (step === "backup" && job.backupFailed) return { ...shown, state: "failed", note: `The backup didn't work, so nook updates without it: ${job.backupFailed}` };
     if (step === "download" && shown.state === "now") return { ...shown, label: downloadLabel(job.bytes, job.total), percent: percentOf(job.bytes, job.total) };
     return shown;
@@ -63,7 +66,7 @@ function shownSteps(job: UpdateJob): ShownStep[] {
 type Phase = "ready" | "going" | "failed" | "slow";
 
 const LOOK_EVERY_MS = 1500;
-const RESTART_MAY_TAKE_MS = 120_000;
+const RESTART_MAY_TAKE_MS = 300_000; // nook gives the new version 90 seconds to answer, and the old one again if it goes back
 
 // The update that's going, live while there is one or the sheet is open.
 const [job, setJob] = createSignal<UpdateJob | null>(null);
@@ -167,7 +170,7 @@ function UpdateSheet(props: { s: () => UpdateStatus | null | undefined; mutate: 
             </Show>
           </Show>
           <Show when={phase() === "going"}><p class="hint">This page reloads when it's done. You can close this, and the update keeps going.</p></Show>
-          <Show when={phase() === "slow"}><div class="note note-warn"><span>{target()} is installed, but the dashboard hasn't come back on it after 2 minutes. Reload to check; if the footer still shows the old version, nook's daily check restarts it, or run <span class="mono">sudo systemctl restart nook-web</span>.</span></div></Show>
+          <Show when={phase() === "slow"}><div class="note note-warn"><span>{target()} is installed, but the dashboard hasn't come back on it after 5 minutes. Reload to check; if the footer still shows the old version, nook's daily check restarts it, or run <span class="mono">sudo systemctl restart nook-web</span>.</span></div></Show>
           <Show when={phase() === "failed"}><pre class="output"><Ansi text={out()} /></pre></Show>
         </div>
       )}</Show>
@@ -187,6 +190,9 @@ export function UpdateBanner(props: { s: () => UpdateStatus | null | undefined }
       {(why) => (
         <div class="note note-warn"><span>nook {props.s()!.job!.to} is installed, but updating the server's settings failed. To try again, run <span class="mono">sudo nook-admin install --upgrade</span>. What went wrong: {why()}</span></div>
       )}
+    </Show>
+    <Show when={props.s()?.available && props.s()!.job?.wentBack && props.s()!.job!.to === props.s()!.latest}>
+      <div class="note note-warn"><span>{props.s()!.job!.error}</span></div>
     </Show>
     <Show when={props.s()?.available && !isGoing(props.s()?.job)}>
       <div class="note update-banner">
