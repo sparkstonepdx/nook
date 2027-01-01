@@ -66,16 +66,21 @@ func isPreflight(r *http.Request) bool {
 		r.Header.Get("Access-Control-Request-Method") != "" && r.Header.Get("Authorization") == ""
 }
 
+// passPreflight sends a preflight on to the app, which answers it, saying which pages may call it. The app gets nothing
+// that says who is asking.
+func passPreflight(w http.ResponseWriter) {
+	for _, name := range []string{"X-Nook-App", "X-Nook-User", "X-Nook-Pass", "X-Nook-Token-For", "X-Nook-Token-Scopes"} {
+		w.Header()[name] = []string{""}
+	}
+	w.WriteHeader(204)
+}
+
 func (s *Server) serveDeployAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	ip := clientIP(r)
 	check := r.URL.Path == "/api/v1/token-check"
 	if check && isPreflight(r) {
-		// The app answers it, saying which pages may call it, and gets nothing that says who is asking.
-		for _, name := range []string{"X-Nook-App", "X-Nook-Pass", "X-Nook-Token-For", "X-Nook-Token-Scopes"} {
-			w.Header()[name] = []string{""}
-		}
-		w.WriteHeader(204)
+		passPreflight(w)
 		return
 	}
 	if check && s.checkAppToken(w, r) {
