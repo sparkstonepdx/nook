@@ -228,3 +228,27 @@ func TestNestedWildcards(t *testing.T) {
 		t.Fatalf("nested wildcard not rendered with its parent's token:\n%s", tls)
 	}
 }
+
+func TestDashboardCertificateByDNS(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	os.MkdirAll(bin, 0o755)
+	os.WriteFile(filepath.Join(bin, "caddy"), []byte("#!/bin/sh\necho v2.11.0\n"), 0o755)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	caddyVersionCache.mtime = time.Time{}
+	certs := certsConfig{Wildcards: []wildcard{{Domain: "example.com", Provider: "cloudflare", Env: "NOOK_DNS_1"}}}
+	byDNSFirst := "\ttls force_automate {\n\t\tissuer acme {\n\t\t\tdns cloudflare {env.NOOK_DNS_1}\n\t\t}\n\t\tissuer acme\n\t}\n"
+	for host, want := range map[string]string{
+		"admin.example.com":      byDNSFirst,
+		"admin.home.example.com": byDNSFirst,
+		"example.com":            byDNSFirst,
+		"admin.other.com":        "\ttls force_automate\n",
+	} {
+		if got := dashboardTLS(certs, host); got != want {
+			t.Errorf("%s:\n%s", host, got)
+		}
+	}
+	if got := dashboardTLS(certsConfig{}, "admin.example.com"); got != "\ttls force_automate\n" {
+		t.Errorf("without a token:\n%s", got)
+	}
+}

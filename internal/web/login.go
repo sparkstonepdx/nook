@@ -157,6 +157,10 @@ func (srv *Server) loginCheck(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(204)
 		return
 	}
+	if takesAppTokens := q.Get("own") == "1" || q.Get("issuer") != ""; takesAppTokens && isPreflight(r) {
+		passPreflight(w)
+		return
+	}
 	if srv.checkAppToken(w, r) {
 		return
 	}

@@ -92,7 +92,7 @@ func caddyInfo() CaddyInfo {
 // Caddy 2.10+ uses a managed wildcard for every subdomain it covers and stops getting them certificates of their
 // own, so until the wildcard is issued (a rate limit can hold it for days) those hosts would serve nothing. Hosts
 // under a wildcard that isn't issued yet keep their own certificate (`tls force_automate`), and the helper switches
-// them over once it is. The dashboard address always keeps its own, so a wildcard can't lock anyone out.
+// them over once it is. The dashboard address always keeps its own too (dashboardTLS).
 
 var caddyVersionCache struct {
 	mtime   time.Time

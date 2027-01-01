@@ -1,7 +1,8 @@
 // catalog-build turns a catalog repo's apps/*.json into the store's index.json: for each app it finds the
 // release (the latest, or a pinned tag) on GitHub, picks the asset for each architecture by pattern,
 // downloads it and pins its sha256. Icons and screenshots (images/<app>/*.png or .jpg in the repo) are
-// pinned the same way. Catalog repos (sparkstonepdx/nook-catalog, and community ones copied
+// pinned the same way. An app's scripts can be files in a folder beside its entry (apps/<app>/run) instead of text
+// under "files". Catalog repos (sparkstonepdx/nook-catalog, and community ones copied
 // from it) run it from their workflow, then sign and publish the index to their dist branch.
 //
 //	go run github.com/sparkstonepdx/nook/cmd/catalog-build@latest apps > index.json   (GITHUB_TOKEN raises the API rate limit)
@@ -103,6 +104,50 @@ func readDocs(root, file string) (string, error) {
 	return string(b), err
 }
 
+// addFiles adds the files in the folder beside an entry (apps/postgres/run beside apps/postgres.json) to its "files",
+// under their own names.
+func addFiles(a *core.CatalogApp, path string) error {
+	folder := strings.TrimSuffix(path, ".json")
+	entries, err := os.ReadDir(folder)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if a.Files == nil {
+		a.Files = map[string]string{}
+	}
+	for _, entry := range entries {
+		file := filepath.Join(folder, entry.Name())
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("%s isn't a file: only files go in an app's folder", file)
+		}
+		if _, both := a.Files[entry.Name()]; both {
+			return fmt.Errorf("%s is also in \"files\" in %s: keep one", file, path)
+		}
+		body, err := os.ReadFile(file)
+		if err != nil {
+			return err
+		}
+		a.Files[entry.Name()] = string(body)
+	}
+	return nil
+}
+
+// foldersWithoutApp is each folder in dir that no entry uses, like one left behind when its app was renamed.
+func foldersWithoutApp(dir string) []string {
+	entries, _ := os.ReadDir(dir)
+	var left []string
+	for _, entry := range entries {
+		folder := filepath.Join(dir, entry.Name())
+		if _, err := os.Stat(folder + ".json"); entry.IsDir() && err != nil {
+			left = append(left, folder)
+		}
+	}
+	return left
+}
+
 func build(path string) (core.CatalogApp, error) {
 	var s source
 	b, err := os.ReadFile(path)
@@ -115,6 +160,9 @@ func build(path string) (core.CatalogApp, error) {
 	a := s.CatalogApp
 	if a.Docs, err = readDocs(filepath.Dir(filepath.Dir(path)), s.Docs); err != nil {
 		return a, fmt.Errorf("%s: %v", path, err)
+	}
+	if err := addFiles(&a, path); err != nil {
+		return a, err
 	}
 	if a.Apt != nil { // from apt: nothing to download or pin; the newest major stands for the version
 		if a.Version == "" && len(a.Versions) > 0 {
@@ -217,6 +265,10 @@ func main() {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			failed = true
 		}
+	}
+	for _, folder := range foldersWithoutApp(os.Args[1]) {
+		fmt.Fprintf(os.Stderr, "error: %s has no %s.json beside it\n", folder, filepath.Base(folder))
+		failed = true
 	}
 	for _, f := range files {
 		a, err := build(f)

@@ -1,5 +1,23 @@
 # nook
 
+## 1.88.0
+
+### Minor Changes
+
+- 5ff7edd: Catalogs: an app's scripts can be files in a folder beside its entry (`apps/postgres/run`), instead of text inside the JSON.
+
+## 1.87.0
+
+### Minor Changes
+
+- b088e75: The dashboard can have its own address on a server with no open ports: with a Cloudflare token saved for its domain, its certificate is asked for through DNS first. Apps with the nook login work there too.
+
+## 1.86.0
+
+### Minor Changes
+
+- 0dece4c: Web pages on another site can send a token to an app behind Nook's login, when the app takes tokens of its own (`"tokens"` or `"ownTokens"`): the browser's CORS preflight now reaches the app instead of getting a 401.
+
 ## 1.85.0
 
 ### Minor Changes

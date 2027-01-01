@@ -143,3 +143,5 @@ footer p { margin: 0; }
   .toc { position: static; max-height: none; background: var(--paper); border: 1px solid var(--line); border-radius: 0.6rem; padding: 0.4rem 0.9rem; }
   .toc summary { display: block; cursor: pointer; font-weight: 650; padding: 0.4rem 0; }
 }
+
+.table + .intro { margin-top: var(--space-lg, 1.5rem); }

@@ -42,3 +42,38 @@ func TestTokenCheckPreflight(t *testing.T) {
 		t.Errorf("an OPTIONS that isn't a preflight: %d", answer.Code)
 	}
 }
+
+// The same question to a site behind nook's login reaches the app only when the app takes tokens of its own.
+func TestLoginCheckPreflight(t *testing.T) {
+	s := loginServer(t)
+	ask := func(method, takes string, preflight bool) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "/api/v1/login-check?app=files&host=files.example.com&dash=nook.example.com"+takes, nil)
+		r.Header.Set("X-Forwarded-Method", method)
+		if preflight {
+			r.Header.Set("Origin", "https://example.com")
+			r.Header.Set("Access-Control-Request-Method", "PUT")
+			r.Header.Set("Access-Control-Request-Headers", "authorization")
+		}
+		return do(s, r)
+	}
+	for _, takes := range []string{"&own=1", "&issuer=files/files", "&own=1&issuer=files/files"} {
+		answer := ask("OPTIONS", takes, true)
+		if answer.Code != 204 {
+			t.Fatalf("a preflight with %s: %d %s", takes, answer.Code, answer.Body)
+		}
+		for _, name := range []string{"X-Nook-App", "X-Nook-User", "X-Nook-Pass", "X-Nook-Token-For", "X-Nook-Token-Scopes"} {
+			if value, sent := answer.Header()[name]; !sent || value[0] != "" {
+				t.Errorf("%s should arrive empty: %v", name, value)
+			}
+		}
+		if answer := ask("PUT", takes, true); answer.Code != 401 {
+			t.Errorf("a PUT with a preflight's headers and %s: %d", takes, answer.Code)
+		}
+		if answer := ask("OPTIONS", takes, false); answer.Code != 401 {
+			t.Errorf("an OPTIONS that isn't a preflight with %s: %d", takes, answer.Code)
+		}
+	}
+	if answer := ask("OPTIONS", "", true); answer.Code != 401 {
+		t.Errorf("a preflight to a site that takes no tokens of its own: %d", answer.Code)
+	}
+}
