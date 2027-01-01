@@ -1,5 +1,11 @@
 # nook
 
+## 1.89.0
+
+### Minor Changes
+
+- 3463a2e: New versions of Caddy with a DNS plugin are listed with the system updates, and its security fixes can install by themselves. If the new Caddy doesn't work, nook puts the old one back.
+
 ## 1.88.0
 
 ### Minor Changes
