@@ -28,18 +28,18 @@ image: /assets/screens/app-desktop.png
 
   <section>
     <h2>Open to the internet, or only at home</h2>
-    <p class="intro">If your router forwards two ports, people can reach your apps from anywhere. If it doesn't, your apps still get real certificates, but some things don't work.</p>
+    <p class="intro">If your router forwards two ports, people can reach your apps from anywhere. If it doesn't, only people on your network can, and deploys from GitHub don't work.</p>
     <div class="table"><table class="stacks">
       <thead><tr><th scope="col"></th><th scope="col">Ports 80 and 443 forwarded</th><th scope="col">Nothing forwarded</th></tr></thead>
       <tbody>
         <tr><th scope="row">Reach your apps</th><td data-label="Ports forwarded">From anywhere</td><td data-label="Nothing forwarded">On your network, or through a VPN you run</td></tr>
         <tr><th scope="row">HTTPS for apps</th><td data-label="Ports forwarded">Automatic</td><td data-label="Nothing forwarded">One shared (wildcard) certificate. Your domain's DNS has to be at Cloudflare</td></tr>
-        <tr><th scope="row">The dashboard</th><td data-label="Ports forwarded">At its own address</td><td data-label="Nothing forwarded">At the server's IP, with a certificate warning</td></tr>
-        <tr><th scope="row">Apps behind the nook login</th><td data-label="Ports forwarded">Yes</td><td data-label="Nothing forwarded">No. They need the dashboard to have an address</td></tr>
+        <tr><th scope="row">The dashboard</th><td data-label="Ports forwarded">At its own address</td><td data-label="Nothing forwarded">At its own address, the same way as your apps</td></tr>
+        <tr><th scope="row">Apps behind the nook login</th><td data-label="Ports forwarded">Yes</td><td data-label="Nothing forwarded">Yes</td></tr>
         <tr><th scope="row">Deploys from GitHub</th><td data-label="Ports forwarded">Yes</td><td data-label="Nothing forwarded">No. Deploy on the server with <code>nook site deploy</code></td></tr>
       </tbody>
     </table></div>
-    <p class="intro"><strong>Want it private, with the nook login too?</strong> Forward the ports and ask for a login on each app. Then add <a href="https://catalog.sparkstonepdx.com/apps/netbird/">NetBird</a> from the store, to reach your NAS and the rest of your home network from anywhere. <a href="/how-to/#with-netbird">Set it up with NetBird</a></p>
+    <p class="intro"><strong>Want to reach it from anywhere, with nothing forwarded?</strong> Add <a href="https://catalog.sparkstonepdx.com/apps/netbird/">NetBird</a>, a private network between your devices. Your apps, the dashboard and the nook login all work over it. <a href="/how-to/#keep-a-home-server-private">Keep a home server private</a></p>
   </section>
 
   <div class="feature">

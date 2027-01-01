@@ -96,30 +96,34 @@ To work on their server, choose it from the list at the top. To set up a new ser
 
 ## Keep a home server private
 
-There are two ways. Choose by what you need:
+Nothing on your server is open to the internet. Your apps, the dashboard and the nook login all work, with real certificates, for people on your network. Add NetBird to use them from anywhere.
 
-- **Nothing reachable from the internet.** Only people on your network can open your apps. The nook login and deploys from GitHub don't work.
-- **[With NetBird](#with-netbird).** The nook login and deploys from GitHub work. The internet can reach your login page, but not what's behind it, and you can reach your home network from anywhere.
+Your domain's DNS has to be at Cloudflare.
 
-### Nothing reachable from the internet
-
-Your apps still get real certificates. Your domain's DNS has to be at Cloudflare.
+### Set up the server
 
 1. Install nook without forwarding any ports. Use the dashboard at `https://SERVER-IP:8443`, in a browser other than Safari.
 2. In your DNS, point `*.example.com` at the server's address on your network, like `192.168.1.20`.
-3. On **Server**, set the **Default domain** to `example.com`, then [share one certificate](#use-one-certificate-for-every-app).
-4. Leave **Dashboard address** empty. It needs a certificate that a private server can't get this way.
+3. On **Domains**, make `example.com` your default domain.
+4. On **Server**, open **Certificates** and share one certificate for `example.com`. The page tells you how to make the Cloudflare token it needs.
+5. On **Server**, set the **Dashboard address** to `admin.example.com`.
 
-Once the shared certificate is ready, you can open your apps at addresses like `files.example.com`.
+When the certificates are ready, open the dashboard at `https://admin.example.com` and your apps at addresses like `https://files.example.com`. For an app only some people should open, go to its **Access** and turn on **Ask for a nook login**.
 
 **If an address doesn't open at home,** your router may be blocking it. Look for a setting called DNS rebinding and allow your domain there.
 
-### With NetBird
+**Deploys from GitHub don't work this way,** because GitHub can't reach your server. Deploy on the server with `nook site deploy`.
 
-[NetBird](https://catalog.sparkstonepdx.com/apps/netbird/) is a private network between your devices. You install it from nook's Store.
+### Reach it from anywhere with NetBird
 
-1. [Install nook](/getting-started/) with a **Dashboard address**. At home, forward ports 80 and 443 to it, and UDP port 3478 for NetBird.
-2. From the **Store**, install **NetBird** with your email and a password.
-3. On **Apps**, open each app you want to keep private, then **Access**, and turn on **Ask for a nook login**. Leave it off for NetBird, which has its own login.
-4. Install NetBird's app on your phone and computers. As the management URL, enter `https://netbird.example.com`.
-5. To reach a NAS or the rest of your home network from those devices, [add it as a network in NetBird](https://github.com/sparkstonepdx/nook-catalog/tree/main/packages/netbird#a-truenas-box-and-the-network-behind-it).
+[NetBird](https://catalog.sparkstonepdx.com/apps/netbird/) is a private network between your devices. They have to be able to reach NetBird itself from anywhere, so it can't run on the server you're keeping private. Use one of these:
+
+- **Another nook server** with a public address, like a small VPS. Install NetBird from its Store.
+- **NetBird's own hosted service,** at [netbird.io](https://netbird.io).
+
+Then connect your home to it:
+
+1. Install NetBird's app on your phone and computers. If you run NetBird yourself, enter its address as the management URL.
+2. Connect a machine that stays on at home, and [add your home network to NetBird](https://github.com/sparkstonepdx/nook-catalog/tree/main/packages/netbird#a-truenas-box-and-the-network-behind-it). Include your nook server's address on your network.
+
+The same addresses then work at home and away.

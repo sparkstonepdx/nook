@@ -534,7 +534,7 @@ func nextEnv(c certsConfig) string {
 // applyCerts writes everything, checks Caddy accepts it with the new tokens, and restarts Caddy (its environment
 // changed). If the check fails, every file goes back to how it was.
 func (h *Host) applyCerts(c certsConfig, tokens map[string]string) error {
-	files := []string{certsFile, dnsEnvFile, caddyDNSDropIn, tlsCaddy, config.Caddyfile}
+	files := []string{certsFile, dnsEnvFile, caddyDNSDropIn, tlsCaddy, config.AdminCaddy, config.Caddyfile}
 	saved := map[string][]byte{}
 	for _, f := range files {
 		if b, err := os.ReadFile(f); err == nil {
@@ -564,6 +564,9 @@ func (h *Host) applyCerts(c certsConfig, tokens map[string]string) error {
 	}
 	if err == nil {
 		err = config.WriteAtomic(tlsCaddy, []byte(renderTLS(allWildcards(c))), 0o644)
+	}
+	if err == nil { // it names a token too, and Caddy refuses a token that's gone
+		err = config.WriteAtomic(config.AdminCaddy, []byte(dashboardCaddy(c)), 0o644)
 	}
 	if err == nil {
 		cf, _ := os.ReadFile(config.Caddyfile)
