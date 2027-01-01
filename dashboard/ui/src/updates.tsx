@@ -1,8 +1,6 @@
 import { ago } from "./format";
 import { Show, createSignal } from "solid-js";
-import type { JSX } from "@solidjs/web";
 import { createResource } from "./resource";
-import { applyUpdate, updateReady } from "./update";
 import { ApiError, api, say, server } from "./api";
 import { Sheet } from "./components";
 import { Ansi } from "./ansi";

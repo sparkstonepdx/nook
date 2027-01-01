@@ -42,6 +42,7 @@ p.hint { margin: var(--space-xs) 0 0; }
 .field-row { flex-wrap: wrap; }
 .field-row > .label { flex: 1 1 10rem; }
 .field-row > .label:has(.hint) { margin-bottom: 0; }
+.field-row:has(> .label .hint):not(:has(> .btn)) { align-items: flex-start; } /* hints can be different lengths */
 form.stack > .label, .sheet-body .label { margin-bottom: 0; }
 .sheet-body > form, .sheet-body > .stack { display: flex; flex-direction: column; gap: var(--space-lg); }
 
@@ -379,3 +380,19 @@ button.link { padding: 0; border: 0; background: none; font: inherit; text-decor
 /* the log's live badge: wide enough for either word, so the buttons beside it stay put */
 .live-badge { display: inline-flex; justify-content: center; min-inline-size: 4.25rem; }
 .live-badge-loading { visibility: hidden; }
+
+/* a sheet: dragged down by its header, or by its body from the top, where the browser would take the pull for itself */
+.sheet { transition: transform 240ms ease-out; }
+.sheet-dragging { transition: none; }
+.sheet-grab { display: flex; flex-direction: column; touch-action: none; user-select: none; }
+.sheet-header h2:focus { outline: none; }
+.sheet-body { touch-action: pan-y; overscroll-behavior-y: contain; }
+.sheet-body-top { touch-action: none; }
+
+/* an iPhone zooms the page in when a field's text is under 16px */
+.mono:is(input, textarea, select), .server-pick .select { font-size: max(1rem, 16px); }
+.server-pick .select { min-height: var(--tap); }
+.brand, .page-actions > .link { display: inline-flex; align-items: center; min-height: var(--tap); }
+.page-actions > .link { min-width: var(--tap); justify-content: flex-end; }
+/* an error can hold a long address */
+.note, .text-error { overflow-wrap: anywhere; }
