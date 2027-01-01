@@ -25,9 +25,10 @@ const (
 	StepDownload Step = "download" // Bytes of Total
 	StepCheck    Step = "check"    // its signature, its checksum, and that it runs
 	StepInstall  Step = "install"  // both programs swapped for the new ones
+	StepSave     Step = "save"     // a copy of everything nook keeps (saved.go)
 	StepSetup    Step = "setup"    // the new version brings its units and config up to date
 	StepRestart  Step = "restart"  // the page and the helper, until both answer
-	StepGoBack   Step = "goBack"   // only when they didn't: the old version again
+	StepGoBack   Step = "goBack"   // only when they didn't: the old version and its data again
 )
 
 // Job is an update of nook that's going, or the last one.
@@ -95,55 +96,51 @@ type afterRestart int
 
 const (
 	nothingToDo  afterRestart = iota
-	itsDone                   // the restart was the last step
 	finishIt                  // the new version is in place, but what comes after was cut off
-	didNotFinish              // the version before is still the one running
-	itWentBack                // the version before is running again
+	didNotFinish              // nothing was replaced yet
 )
 
 func (job Job) afterRestart(version string) afterRestart {
 	switch {
 	case job.Done:
 		return nothingToDo
-	case job.To == version && job.Step == StepRestart:
-		return itsDone
-	case job.To == version:
+	case job.To == version, slices.Contains([]Step{StepSave, StepSetup, StepRestart, StepGoBack}, job.Step):
 		return finishIt
-	case job.Step == StepGoBack:
-		return itWentBack
 	}
 	return didNotFinish
 }
 
-// Resume ends an update that something cut off, like the server restarting. The helper calls it as it starts.
+// Resume ends an update that something cut off. The helper calls it as it starts.
 func Resume(out io.Writer) {
 	running, err := lockUpdate()
 	if err != nil {
 		return // it's going: what's starting this helper may be the update itself
 	}
+	defer running.unlock()
 	job := savedJob()
 	if job == nil {
-		running.unlock()
 		return
 	}
 	running.job = *job
 	switch job.afterRestart(Version) {
-	case nothingToDo:
-		running.unlock()
-	case itsDone:
-		running.finish(nil)
-		forgetOldVersion()
 	case didNotFinish:
-		running.finish(errors.New(stoppedPartway))
-	case itWentBack:
-		running.wentBack()
-	case finishIt:
-		if err := startFinisher(); err != nil {
-			fmt.Fprintln(out, err)
-			running.finish(fmt.Errorf("it's installed, but the last steps couldn't start: %v", err))
-			return
+		err := errors.New(stoppedPartway)
+		if job.Step == StepInstall { // one of the two programs can be the new one
+			err = running.undoInstall(err)
 		}
-		running.unlock()
+		running.end(err)
+	case finishIt:
+		if job.Step == StepInstall {
+			running.begin(StepSave)
+		}
+		err := armFinisher()
+		if err == nil {
+			err = startFinisher()
+		}
+		if err != nil {
+			fmt.Fprintln(out, err)
+			running.end(fmt.Errorf("it's installed, but the last steps couldn't start: %v", err))
+		}
 	}
 }
 
@@ -162,7 +159,7 @@ func startJob(from, to string, withBackup bool) (*runningJob, error) {
 	if err != nil {
 		return nil, err
 	}
-	steps := []Step{StepDownload, StepCheck, StepInstall, StepSetup, StepRestart}
+	steps := []Step{StepDownload, StepCheck, StepInstall, StepSave, StepSetup, StepRestart}
 	if withBackup {
 		steps = slices.Insert(steps, 0, StepBackup)
 	}
@@ -182,13 +179,17 @@ func (r *runningJob) change(how func(*Job)) {
 func (r *runningJob) begin(step Step) { r.change(func(job *Job) { job.Step = step }) }
 
 func (r *runningJob) finish(err error) {
+	r.end(err)
+	r.unlock()
+}
+
+func (r *runningJob) end(err error) {
 	r.change(func(job *Job) {
 		job.Done = true
 		if err != nil {
 			job.Error = err.Error()
 		}
 	})
-	r.unlock()
 }
 
 // Write counts what's downloaded.

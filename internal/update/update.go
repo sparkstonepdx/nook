@@ -415,12 +415,16 @@ func (running *runningJob) install(out io.Writer, r *release, token string) erro
 	if err := keepOldVersion(running.job.From); err != nil {
 		return fmt.Errorf("couldn't keep the old version, so nothing changed: %v", err)
 	}
+	if err := armFinisher(); err != nil {
+		return running.undoInstall(err)
+	}
 	if err := replace(config.AppBin, bins["nook"], 0o755); err != nil {
-		return err
+		return running.undoInstall(err)
 	}
 	if err := replace(config.HostBin, bins["nook-admin"], 0o750); err != nil {
-		return err
+		return running.undoInstall(err)
 	}
+	syscall.Sync()
 	fmt.Fprintf(out, "installed %s\n", r.Tag)
 	writeState(Status{Current: r.Tag, Latest: r.Tag, URL: r.HTMLURL, CheckedAt: time.Now().UTC().Format(time.RFC3339)})
 	return nil

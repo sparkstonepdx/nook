@@ -8,7 +8,7 @@ import { connectionLost, live } from "./live";
 import { StepList, downloadLabel, percentOf, type ShownStep, type StepState } from "./steps";
 
 type UpdateStatus = { current: string; latest: string; available: boolean; url: string; notes: string; checkedAt: string; error?: string; job?: UpdateJob };
-type UpdateStep = "backup" | "download" | "check" | "install" | "setup" | "restart" | "goBack";
+type UpdateStep = "backup" | "download" | "check" | "install" | "save" | "setup" | "restart" | "goBack";
 type UpdateJob = {
   from: string; to: string; steps: UpdateStep[]; step: UpdateStep; bytes?: number; total?: number; started: string;
   done?: boolean; error?: string; backupFailed?: string; setupFailed?: string; wentBack?: boolean;
@@ -41,7 +41,7 @@ async function isBackOn(version: string): Promise<boolean> {
 const isGoing = (job?: UpdateJob | null) => !!job && !job.done;
 
 const stepLabels: Record<Exclude<UpdateStep, "goBack">, string> = {
-  backup: "Backing up", download: "Downloading", check: "Checking its signature", install: "Putting it in place",
+  backup: "Backing up", download: "Downloading", check: "Checking its signature", install: "Putting it in place", save: "Saving a copy of nook's data",
   setup: "Updating the server's settings", restart: "Restarting the dashboard",
 };
 

@@ -23,6 +23,7 @@ import (
 	"github.com/sparkstonepdx/nook/internal/names"
 	"github.com/sparkstonepdx/nook/internal/notfound"
 	"github.com/sparkstonepdx/nook/internal/rpc"
+	"github.com/sparkstonepdx/nook/internal/update"
 )
 
 type Server struct {
@@ -572,6 +573,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 500, map[string]string{"error": "internal error"})
 		}
 	}()
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && update.Trying() {
+		w.Header().Set("Retry-After", "30")
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": update.TryLater})
+		return
+	}
 	switch {
 	case r.URL.Path == "/api/v1/login-check":
 		s.loginCheck(w, r)

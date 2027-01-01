@@ -33,6 +33,9 @@ type fakeServer struct {
 	badSum     bool
 	broken     map[string]bool // versions that don't start
 	cutOff     bool            // the finisher starts, but something stops it before it does anything
+	data       string          // the folder nook's data is in
+	armedOn    []string        // the version in place each time the finisher was set up
+	retired    int             // times the finisher took its own service away
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
@@ -76,11 +79,26 @@ func newFakeServer(t *testing.T) *fakeServer {
 	restore(&motdFile, filepath.Join(server.dir, "motd"))
 	restore(&config.HostBin, filepath.Join(server.dir, "nook-admin"))
 	restore(&config.AppBin, filepath.Join(server.dir, "nook"))
+	restore(&savedDir, filepath.Join(server.dir, "saved"))
+	restore(&appLock, filepath.Join(server.dir, "app.lock"))
 	restore(&config.UpdateEnv, filepath.Join(server.dir, "update.env"))
 	os.WriteFile(config.UpdateEnv, []byte("UPDATE_API="+web.URL+"\n"), 0o600)
 
 	os.WriteFile(config.HostBin, []byte("#!/bin/sh\necho v1.0.0\n"), 0o755)
 	os.WriteFile(config.AppBin, []byte("old nook"), 0o755)
+
+	oldFolders, oldReload, oldVerb, oldRetire, oldArm := savedFolders, reloadUnits, unitVerb, retireFinisher, armFinisher
+	t.Cleanup(func() {
+		savedFolders, reloadUnits, unitVerb, retireFinisher, armFinisher = oldFolders, oldReload, oldVerb, oldRetire, oldArm
+	})
+	server.data = filepath.Join(server.dir, "data")
+	os.Mkdir(server.data, 0o755)
+	server.write("config", "old")
+	savedFolders = func() []savedFolder { return []savedFolder{{path: server.data}} }
+	reloadUnits = func() error { return nil }
+	unitVerb = func(string, string) error { return nil }
+	retireFinisher = func() { server.retired++ }
+	armFinisher = func() error { server.armedOn = append(server.armedOn, installed(t)); return nil }
 
 	oldSetup, oldStart, oldRunning, oldRestart, oldGaveUp := setUpVersion, startFinisher, finisherRunning, restartUnit, gaveUp
 	oldHelper, oldPage, oldWait, oldEvery := helperVersion, pageAnswers, answerWait, lookEvery
@@ -90,7 +108,14 @@ func newFakeServer(t *testing.T) *fakeServer {
 	})
 	lookEvery = time.Millisecond
 	note := func(what string) { server.ran = append(server.ran, what+" at "+string(savedJob().Step)) }
-	setUpVersion = func() ([]byte, error) { note("setup of " + installed(t)); return nil, server.setupError }
+	setUpVersion = func() ([]byte, error) {
+		note("setup of " + installed(t))
+		if installed(t) == "v1.1.0" {
+			server.write("config", "new")
+			server.write("new-file", "")
+		}
+		return nil, server.setupError
+	}
 	startFinisher = func() error {
 		if !server.cutOff {
 			Finish(io.Discard)
@@ -128,11 +153,39 @@ func installed(t *testing.T) string {
 }
 
 func (s *fakeServer) leftovers() []string {
-	left, _ := filepath.Glob(filepath.Join(s.dir, "*"+oldSuffix))
+	var left []string
+	for _, pattern := range []string{"*" + oldSuffix, "*" + finisherSuffix, "saved*"} {
+		found, _ := filepath.Glob(filepath.Join(s.dir, pattern))
+		left = append(left, found...)
+	}
 	return left
 }
 
+func (s *fakeServer) write(name, text string) {
+	os.WriteFile(filepath.Join(s.data, name), []byte(text), 0o600)
+}
+
+// config is what nook's data says, with anything the new version added.
+func (s *fakeServer) config() string {
+	text, _ := os.ReadFile(filepath.Join(s.data, "config"))
+	if _, err := os.Stat(filepath.Join(s.data, "new-file")); err == nil {
+		return string(text) + " and a new file"
+	}
+	return string(text)
+}
+
+func needsRsync(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("rsync"); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("these have to run somewhere")
+		}
+		t.Skip("rsync isn't installed")
+	}
+}
+
 func TestUpdateStepByStep(t *testing.T) {
+	needsRsync(t)
 	server := newFakeServer(t)
 	backup := func() error {
 		server.ran = append(server.ran, "backup at "+string(savedJob().Step))
@@ -154,12 +207,19 @@ func TestUpdateStepByStep(t *testing.T) {
 	if !job.Done || job.Error != "" || job.BackupFailed != "no space" || job.Total == 0 || job.Bytes != job.Total || job.Steps[0] != StepBackup {
 		t.Fatalf("%+v", job)
 	}
+	if got := server.config(); got != "new and a new file" || server.retired != 1 {
+		t.Fatalf("its data is %q, retired %d times", got, server.retired)
+	}
+	if !slices.Equal(server.armedOn, []string{"v1.0.0"}) {
+		t.Fatalf("nothing watched the new version from the start: %q", server.armedOn)
+	}
 	if installed(t) != "v1.1.0" || len(server.leftovers()) != 0 {
 		t.Fatalf("runs %s, left %q", installed(t), server.leftovers())
 	}
 }
 
 func TestUpdateGoesBack(t *testing.T) {
+	needsRsync(t)
 	for name, breakIt := range map[string]func(*fakeServer){
 		"the helper keeps stopping": func(server *fakeServer) { server.broken["v1.1.0"] = true },
 		"the page never answers": func(server *fakeServer) {
@@ -190,6 +250,9 @@ func TestUpdateGoesBack(t *testing.T) {
 			if page, _ := os.ReadFile(config.AppBin); installed(t) != "v1.0.0" || string(page) != "old nook" || len(server.leftovers()) != 0 {
 				t.Fatalf("runs %s and %q, left %q", installed(t), page, server.leftovers())
 			}
+			if got := server.config(); got != "old" {
+				t.Fatalf("its data is %q", got)
+			}
 			if status := readState(); status.Latest != "v1.1.0" || !status.Available {
 				t.Fatalf("it isn't offered again: %+v", status)
 			}
@@ -198,6 +261,7 @@ func TestUpdateGoesBack(t *testing.T) {
 }
 
 func TestNeitherVersionStarts(t *testing.T) {
+	needsRsync(t)
 	server := newFakeServer(t)
 	server.broken["v1.0.0"], server.broken["v1.1.0"] = true, true
 	Apply(io.Discard, false, nil)
@@ -215,6 +279,7 @@ func TestProgramsChangedByHand(t *testing.T) {
 }
 
 func TestUpdateThatIsRefused(t *testing.T) {
+	needsRsync(t)
 	server := newFakeServer(t)
 	server.badSum = true
 	if err := Apply(io.Discard, false, nil); err == nil {
@@ -231,6 +296,7 @@ func TestUpdateThatIsRefused(t *testing.T) {
 }
 
 func TestUpdateCutOff(t *testing.T) {
+	needsRsync(t)
 	for _, test := range []struct {
 		step    Step
 		running string // the version that starts afterwards
@@ -238,7 +304,7 @@ func TestUpdateCutOff(t *testing.T) {
 	}{
 		{StepBackup, "v1.0.0", didNotFinish}, {StepDownload, "v1.0.0", didNotFinish}, {StepCheck, "v1.0.0", didNotFinish}, {StepInstall, "v1.0.0", didNotFinish},
 		{StepInstall, "v1.1.0", finishIt}, {StepSetup, "v1.1.0", finishIt}, {StepGoBack, "v1.1.0", finishIt},
-		{StepRestart, "v1.1.0", itsDone}, {StepGoBack, "v1.0.0", itWentBack},
+		{StepSave, "v1.1.0", finishIt}, {StepRestart, "v1.1.0", finishIt}, {StepGoBack, "v1.0.0", finishIt},
 	} {
 		if got := (Job{To: "v1.1.0", Step: test.step}).afterRestart(test.running); got != test.want {
 			t.Errorf("%s, then %s starts: %d", test.step, test.running, got)
@@ -283,6 +349,7 @@ func TestUpdateCutOff(t *testing.T) {
 }
 
 func TestSetupThatFails(t *testing.T) {
+	needsRsync(t)
 	server := newFakeServer(t)
 	server.setupError = errors.New("exit status 1")
 	if err := Apply(io.Discard, false, nil); err != nil {
