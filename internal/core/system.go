@@ -5,7 +5,8 @@ package core
 // server needs a restart (a newer kernel than the running one, or a package asked for it). Updating upgrades
 // everything except the packages of store apps from apt (Postgres): those follow their app's own update policy,
 // which restarts and checks the app. With automatic security updates on, the daily check installs security fixes
-// by itself. Restarting the server is its own button.
+// by itself. Restarting the server is its own button. nook's own Caddy build is listed and updated with them, though
+// it comes from caddyserver.com (caddyupdate.go).
 
 import (
 	"bufio"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -24,12 +26,18 @@ import (
 )
 
 type SystemPackage struct {
-	Name     string `json:"name"`
-	From     string `json:"from"`
-	To       string `json:"to"`
-	Security bool   `json:"security"`
-	App      string `json:"app,omitempty"` // a store app's package: updated with that app, not here
+	Name       string `json:"name"`
+	From       string `json:"from"`
+	To         string `json:"to"`
+	Security   bool   `json:"security"`
+	App        string `json:"app,omitempty"`        // a store app's package: updated with that app, not here
+	CaddyBuild bool   `json:"caddyBuild,omitempty"` // nook's own Caddy, from caddyserver.com instead of apt
+	Problem    string `json:"problem,omitempty"`    // why this version of Caddy didn't install when it was tried
+	WentBack   bool   `json:"wentBack,omitempty"`   // it was running and didn't work, so the old one is back: not tried again by itself
 }
+
+// installsItself is whether the daily check installs it, with automatic security fixes on.
+func (p SystemPackage) installsItself() bool { return p.Security && p.App == "" && !p.WentBack }
 
 type SystemStatus struct {
 	OS            string          `json:"os"`
@@ -205,8 +213,17 @@ func (h *Host) SystemCheck(install bool) (SystemStatus, error) {
 		writeSystemStatus(s)
 		return s, errors.New(s.Error)
 	}
-	owned := storeAptPackages()
+	owned, before := storeAptPackages(), s.Packages
 	s.Packages, s.Security = parseUpgrades(out), 0
+	caddy, err := waitingCaddy(caddyInfo())
+	if err != nil {
+		s.Error = err.Error()
+		h.say("%v", err)
+	}
+	if caddy != nil {
+		rememberTry(before, caddy)
+		s.Packages = append(s.Packages, *caddy)
+	}
 	for i := range s.Packages {
 		s.Packages[i].App = owned[s.Packages[i].Name]
 		if s.Packages[i].Security && s.Packages[i].App == "" {
@@ -218,11 +235,20 @@ func (h *Host) SystemCheck(install bool) (SystemStatus, error) {
 	}
 	writeSystemStatus(s)
 	h.say("%d system updates, %d of them security fixes", countOwn(s.Packages, false), s.Security)
-	if install && s.Auto && s.Security > 0 {
+	if install && s.Auto && slices.ContainsFunc(s.Packages, SystemPackage.installsItself) {
 		h.say("installing the security fixes (automatic security updates are on)")
-		return h.SystemUpdate(true)
+		return h.installUpdates(SystemPackage.installsItself)
 	}
 	return s, nil
+}
+
+// rememberTry carries over how it went when this same version of Caddy was tried before.
+func rememberTry(before []SystemPackage, caddy *SystemPackage) {
+	for _, p := range before {
+		if p.CaddyBuild && p.To == caddy.To {
+			caddy.Problem, caddy.WentBack = p.Problem, p.WentBack
+		}
+	}
 }
 
 func countOwn(ps []SystemPackage, securityOnly bool) int {
@@ -243,34 +269,62 @@ func writeSystemStatus(s SystemStatus) {
 
 // SystemUpdate installs the waiting updates (or only the security fixes), leaving store apps' packages to them.
 func (h *Host) SystemUpdate(securityOnly bool) (SystemStatus, error) {
+	return h.installUpdates(func(p SystemPackage) bool { return p.App == "" && (!securityOnly || p.Security) })
+}
+
+func (h *Host) installUpdates(chosen func(SystemPackage) bool) (SystemStatus, error) {
 	s := ReadSystemStatus()
 	var names []string
+	caddy := false
 	for _, p := range s.Packages {
-		if p.App == "" && (!securityOnly || p.Security) {
+		if !chosen(p) {
+			continue
+		}
+		if p.CaddyBuild {
+			caddy = true
+		} else {
 			names = append(names, p.Name)
 		}
 	}
-	if len(names) == 0 {
+	if len(names) == 0 && !caddy {
 		h.say("nothing to update")
 		return s, nil
 	}
+	var failure error
+	if len(names) > 0 {
+		failure = h.installPackages(names)
+	}
+	if caddy {
+		h.say("updating Caddy, keeping its plugins")
+		failure = errors.Join(failure, h.UpgradeCaddy())
+	}
+	return h.afterUpdates(failure)
+}
+
+func (h *Host) installPackages(names []string) error {
 	h.say("updating %d packages: %s", len(names), strings.Join(names, " "))
 	env := []string{"NEEDRESTART_MODE=a", "APT_LISTCHANGES_FRONTEND=none"}
 	args := append([]string{"install", "-y", "-q", "--only-upgrade", "-o", "Dpkg::Options::=--force-confold", "-o", "Dpkg::Options::=--force-confdef"}, names...)
 	out, err := systemRun(env, "apt-get", args...)
 	h.say("%s", lastLines(out, 12))
 	if err != nil {
-		return s, fmt.Errorf("apt-get install: %v", err)
+		return fmt.Errorf("apt-get install: %v", err)
 	}
-	s.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	writeSystemStatus(s)
+	return nil
+}
+
+// afterUpdates checks again and restarts what's still on replaced libraries. failure is what went wrong installing.
+func (h *Host) afterUpdates(failure error) (SystemStatus, error) {
+	s := ReadSystemStatus()
+	if failure == nil {
+		s.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		writeSystemStatus(s)
+	}
 	// what's left (store apps' packages, anything held back) and whether a restart is now needed
 	s2, err := h.SystemCheck(false)
 	if err != nil {
-		return s2, err
+		return s2, errors.Join(failure, err)
 	}
-	s2.UpdatedAt = s.UpdatedAt
-	writeSystemStatus(s2)
 	// running programs keep the old libraries until they restart: restart the ones nook runs (not the helper,
 	// which is running this; it picks them up at the next restart or nook update)
 	for _, u := range staleLibUnits() {
@@ -283,7 +337,7 @@ func (h *Host) SystemUpdate(securityOnly bool) (SystemStatus, error) {
 	if r, why := restartNeeded(); r {
 		h.say("the server needs a restart: %s", why)
 	}
-	return ReadSystemStatus(), nil
+	return ReadSystemStatus(), failure
 }
 
 // staleLibUnits is the running units nook looks after (Caddy, nook's own, every app's) whose main process still maps
@@ -338,6 +392,11 @@ func SystemRestart() error {
 
 // NotifySystem tells the admin about security fixes waiting, through nook's update alerts.
 func NotifySystem(s SystemStatus) {
+	for _, p := range s.Packages {
+		if s.Auto && p.Security && p.Problem != "" {
+			update.Notify("A Caddy security fix didn't install", fmt.Sprintf("Caddy %s didn't install, so this server still runs %s. See why on the dashboard's Server page.\n\n%s", p.To, p.From, p.Problem))
+		}
+	}
 	if s.Security > 0 && !s.Auto {
 		update.Notify("Security updates waiting", fmt.Sprintf("%d security fixes for the server's packages. Install them from the dashboard's Server page.", s.Security))
 	}

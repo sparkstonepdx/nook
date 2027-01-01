@@ -297,9 +297,11 @@ func main() {
 			}
 			_, err := update.Check(os.Stdout, notify)
 			// the server's own packages: what's waiting, and the security fixes if they install by themselves
-			if s, serr := h.SystemCheck(true); serr != nil {
+			s, serr := h.SystemCheck(true)
+			if serr != nil {
 				fmt.Fprintln(os.Stderr, serr)
-			} else if notify {
+			}
+			if notify {
 				core.NotifySystem(s)
 			}
 			die(err)

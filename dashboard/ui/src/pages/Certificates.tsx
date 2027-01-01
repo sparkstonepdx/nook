@@ -93,7 +93,7 @@ export default function CertificatesPage() {
           <li class="row">
             <span class="row-main">
               <span>Caddy, the web server <span class="mono">{c().caddy.version || "?"}</span></span>
-              <small>{c().providers.map((p) => `${p.name} plugin: ${hasPlugin(p.id) ? "added" : "not added"}`).join(" · ")}<Show when={c().caddy.held}> · system updates leave it alone, so update it here</Show></small>
+              <small>{c().providers.map((p) => `${p.name} plugin: ${hasPlugin(p.id) ? "added" : "not added"}`).join(" · ")}<Show when={c().caddy.held}> · new versions come with the system updates, on the Server page</Show></small>
               <Show when={anyWildcard() && !c().caddy.preferWildcard}><small class="text-error">Caddy {c().caddy.version} can't share a certificate between your apps' addresses. Update it to 2.10 or later.</small></Show>
             </span>
             <span class="row-end">

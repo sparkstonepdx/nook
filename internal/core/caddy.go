@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/sparkstonepdx/nook/internal/config"
+	"github.com/sparkstonepdx/nook/internal/update"
 )
 
 func caddyEnv(tokens map[string]string) []string {
@@ -159,49 +160,53 @@ func (h *Host) AddDNSPlugin(provider string) error {
 		h.say("Caddy already has the %s plugin", p.Name)
 		return h.holdCaddy()
 	}
-	if err := h.installCaddyBuild(caddyPlugins(p.ID), p.Module); err != nil {
+	if err := h.installCaddyBuild(caddyPlugins(p.ID), p.Module, ""); err != nil {
 		return err
 	}
 	return h.holdCaddy()
 }
 
-// UpgradeCaddy gets the current Caddy with the same plugins.
+// UpgradeCaddy gets the current Caddy with the same plugins, and goes back to this one if that doesn't work.
 func (h *Host) UpgradeCaddy() error {
-	before := caddyInfo()
+	err := h.upgradeCaddy()
+	noteCaddyUpdate(err)
+	return err
+}
+
+func (h *Host) upgradeCaddy() error {
+	before, answeredBefore := caddyInfo(), caddyAnswers()
 	var want string
 	for _, p := range dnsProviders {
 		if before.Modules[p.ID] {
 			want = p.Module
 		}
 	}
-	if err := h.installCaddyBuild(caddyPlugins(""), want); err != nil {
+	if err := h.installCaddyBuild(caddyPlugins(""), want, before.Version); err != nil {
 		return err
 	}
 	cf, _ := os.ReadFile(config.Caddyfile)
 	if clean := withoutPreferWildcard(string(cf)); clean != string(cf) {
 		config.WriteAtomic(config.Caddyfile, []byte(clean), 0o644)
 	}
-	return h.restartCaddyIfValid()
+	return h.startNewCaddy(answeredBefore)
 }
 
 func (h *Host) holdCaddy() error {
 	if out, err := Run("apt-mark", "hold", "caddy"); err != nil {
 		h.say("couldn't hold the caddy package: %s", strings.TrimSpace(out))
 	} else {
-		h.say("held the caddy package: apt won't replace it. Update Caddy from the Domains page")
+		h.say("held the caddy package: apt won't replace it. nook lists newer versions with the system updates")
 	}
 	return h.restartCaddyIfValid()
 }
 
 // installCaddyBuild downloads Caddy with pkgs for this machine, checks it runs and has module, and swaps it in for
-// the caddy on PATH. The old binary is kept beside it as caddy.nook-old.
-func (h *Host) installCaddyBuild(pkgs []string, module string) error {
-	bin, err := exec.LookPath("caddy")
+// the caddy on PATH. With newerThan, a build that isn't newer changes nothing and is an error. The old binary is kept
+// beside it as caddy.nook-old.
+func (h *Host) installCaddyBuild(pkgs []string, module, newerThan string) error {
+	bin, err := caddyBinary()
 	if err != nil {
-		return fmt.Errorf("caddy isn't installed")
-	}
-	if real, err := filepath.EvalSymlinks(bin); err == nil {
-		bin = real
+		return err
 	}
 	q := url.Values{"os": {"linux"}, "arch": {runtime.GOARCH}}
 	for _, p := range pkgs {
@@ -232,6 +237,10 @@ func (h *Host) installCaddyBuild(pkgs []string, module string) error {
 	if err != nil {
 		return fmt.Errorf("the downloaded Caddy doesn't run: %v", err)
 	}
+	version := strings.Fields(string(ver) + " ?")[0]
+	if newerThan != "" && !update.Newer(version, newerThan) {
+		return fmt.Errorf("%w than %s (it sent %s); nothing changed", errNoNewerCaddy, newerThan, version)
+	}
 	if module != "" {
 		mods, _ := exec.Command(tmp.Name(), "list-modules").Output()
 		if !hasLine(mods, module) {
@@ -252,11 +261,13 @@ func (h *Host) installCaddyBuild(pkgs []string, module string) error {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("the new Caddy doesn't accept the current config; kept the old one\n%s", lastLines(string(out), 6))
 	}
-	copyFileMode(bin, bin+".nook-old")
+	if err := keepOldCaddy(bin); err != nil {
+		return fmt.Errorf("couldn't keep the old Caddy, so nothing changed: %v", err)
+	}
 	if err := os.Rename(tmp.Name(), bin); err != nil {
 		return err
 	}
-	h.say("installed Caddy %s (the previous one is kept as %s.nook-old)", strings.Fields(string(ver) + " ")[0], bin)
+	h.say("installed Caddy %s (the previous one is kept as %s.nook-old)", version, bin)
 	if streamCloseDelay() != "" { // 2.7+: rewrite the apps' blocks so live websockets outlast reloads
 		New(io.Discard).SyncAll()
 	}
@@ -265,13 +276,14 @@ func (h *Host) installCaddyBuild(pkgs []string, module string) error {
 
 var caddyHTTP = &http.Client{Timeout: 10 * time.Minute}
 
-func copyFileMode(src, dst string) {
-	b, err := os.ReadFile(src)
-	if err != nil {
-		return
+const oldCaddySuffix = ".nook-old"
+
+// keepOldCaddy gives the binary a second name, so it keeps its port permission too when the new one takes its place.
+func keepOldCaddy(bin string) error {
+	if err := os.Remove(bin + oldCaddySuffix); err != nil && !os.IsNotExist(err) {
+		return err
 	}
-	st, _ := os.Stat(src)
-	os.WriteFile(dst, b, st.Mode().Perm())
+	return os.Link(bin, bin+oldCaddySuffix)
 }
 
 func (h *Host) restartCaddyIfValid() error {
