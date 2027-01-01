@@ -1,5 +1,11 @@
 # nook
 
+## 1.86.0
+
+### Minor Changes
+
+- 0dece4c: Web pages on another site can send a token to an app behind Nook's login, when the app takes tokens of its own (`"tokens"` or `"ownTokens"`): the browser's CORS preflight now reaches the app instead of getting a 401.
+
 ## 1.85.0
 
 ### Minor Changes
