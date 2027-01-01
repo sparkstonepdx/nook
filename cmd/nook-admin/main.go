@@ -4,6 +4,8 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -22,6 +24,7 @@ import (
 	"github.com/sparkstonepdx/nook/internal/config"
 	"github.com/sparkstonepdx/nook/internal/core"
 	"github.com/sparkstonepdx/nook/internal/install"
+	"github.com/sparkstonepdx/nook/internal/rpc"
 	"github.com/sparkstonepdx/nook/internal/update"
 	"github.com/sparkstonepdx/nook/internal/web"
 )
@@ -62,11 +65,16 @@ const usage = `nook-admin: run apps and static sites on this server.  (root)
   nook-admin services [list]
   nook-admin bind APP SERVICE [--provider ID] [--as NAME=NEWNAME ...]   e.g. bind blog postgres
   nook-admin unbind APP SERVICE                  (a database is kept)
-  nook-admin dns plan|set APP NAME               the records its port grant on NAME needs, through the saved Cloudflare token
+  nook-admin dns plan APP NAME                   the records its port grant on NAME needs, and what setting them would replace
+  nook-admin dns set APP NAME [--plan ID]        set them through the saved Cloudflare token (replacing any needs the plan's ID)
   nook-admin dashboard-host HOST   the dashboard's address
   nook-admin own-dns [on|off]      add records through Cloudflare for this server's names that don't point here
   nook-admin link [list|code [--manage ROLE]|join CODE [CLIENT]|remove ID|audit]  linked and managed servers (#111)
   nook-admin migrate APP SERVICE TO              move it to another provider with its data (postgres-17)
+  nook-admin migrate call-off APP                stop that, and start the app on the data it had
+  nook-admin move-app [list|call-off APP]        apps moving to a linked server (start a move on the app's page)
+  nook-admin move-app start APP [--not-running-there] | remove APP --runs-there
+                                                 finish such a move by hand on this server, if the other can't
   nook-admin firewall                            reload the rules that keep apps off each other's ports
   nook-admin version
 
@@ -234,17 +242,31 @@ func main() {
 					fmt.Printf("         was   %s\n", o)
 				}
 			}
+			fmt.Printf("\nTo do this: nook-admin dns set %s %s --plan %s\n", args[1], args[2], plan.Version)
 		case len(args) == 3 && args[0] == "set":
-			die(h.SetDNS(args[1], args[2]))
+			die(h.SetDNS(args[1], args[2], ""))
+		case len(args) == 5 && args[0] == "set" && args[3] == "--plan":
+			die(h.SetDNS(args[1], args[2], args[4]))
 		default:
-			die(fmt.Errorf("usage: nook-admin dns plan|set APP NAME   (NAME: one of its port-domain or port-host grants)"))
+			die(fmt.Errorf("usage: nook-admin dns plan APP NAME, then nook-admin dns set APP NAME --plan ID   (NAME: one of its port-domain or port-host grants)"))
 		}
 	case "migrate":
 		needRoot()
-		if len(args) != 3 {
-			die(fmt.Errorf("usage: nook-admin migrate APP SERVICE TO  (like: nook-admin migrate shop postgres postgres-17)"))
+		if len(args) == 2 && args[0] == "call-off" {
+			askHelper("migrateCallOff", map[string]string{"app": args[1]})
+			return
 		}
-		die(h.Migrate(args[0], args[1], args[2]))
+		if len(args) != 3 {
+			die(fmt.Errorf("usage: nook-admin migrate APP SERVICE TO  (like: nook-admin migrate shop postgres postgres-17)  | migrate call-off APP"))
+		}
+		askHelper("migrate", map[string]string{"app": args[0], "interface": args[1], "provider": args[2]})
+		fmt.Printf("nook is moving %s's data. It goes on if you stop this command; to call it off, run nook-admin migrate call-off %s\n", args[0], args[0])
+		out, err := core.AwaitMigrate(args[0])
+		fmt.Print(out)
+		die(err)
+	case "move-app":
+		needRoot()
+		moveAppCmd(args)
 	case "invite":
 		needRoot()
 		store, err := web.OpenStore(config.WebStateDir)
@@ -294,9 +316,11 @@ func main() {
 		case len(args) == 2 && args[0] == "from":
 			die(h.MoveFrom(args[1]))
 		case len(args) == 1 && args[0] == "resume":
-			die(h.MoveResume())
+			die(h.MoveResume(false))
+		case len(args) == 2 && args[0] == "resume" && args[1] == "--other-server-is-off":
+			die(h.MoveResume(true))
 		default:
-			die(fmt.Errorf("usage: nook-admin move code | move from CODE | move resume"))
+			die(fmt.Errorf("usage: nook-admin move code | move from CODE | move resume [--other-server-is-off]"))
 		}
 	case "own-dns":
 		needRoot()
@@ -385,6 +409,50 @@ func main() {
 	default:
 		fmt.Print(usage)
 		os.Exit(2)
+	}
+}
+
+// askHelper has the running helper do it: a move goes on there when this command ends.
+func askHelper(op string, params map[string]string) *rpc.Response {
+	resp, err := rpc.Call(config.HelperSocket, rpc.Request{Op: op, By: core.MadeOnServer, Params: params}, 10*time.Minute)
+	die(err)
+	if resp.Error != "" {
+		die(errors.New(resp.Error))
+	}
+	return resp
+}
+
+func moveAppCmd(args []string) {
+	byHand := func(sure bool) {
+		resp := askHelper("appMoveByHand", map[string]string{"app": args[1], "do": args[0], "sure": strconv.FormatBool(sure)})
+		fmt.Println(strings.TrimSpace(resp.Out))
+		if !resp.OK {
+			os.Exit(1)
+		}
+	}
+	switch {
+	case len(args) == 0 || len(args) == 1 && args[0] == "list":
+		for _, job := range core.AppMoveJobs() {
+			fmt.Printf("%s  from %s to %s  %s  %s\n", job.App, job.FromName, job.ToName, job.State, cmp.Or(job.Problem, job.Kept, job.Why))
+		}
+	case len(args) == 2 && args[0] == "call-off":
+		for _, job := range core.AppMoveJobs() {
+			if job.App == args[1] && !job.State.Ended() {
+				askHelper("appMoveCallOff", map[string]string{"id": job.ID})
+				return
+			}
+		}
+		die(fmt.Errorf("this server isn't moving %s. If the move was started on another server's dashboard, call it off there", args[1]))
+	case len(args) == 2 && args[0] == "start":
+		byHand(false)
+	case len(args) == 3 && args[0] == "start" && args[2] == "--not-running-there":
+		byHand(true)
+	case len(args) == 2 && args[0] == "remove":
+		byHand(false)
+	case len(args) == 3 && args[0] == "remove" && args[2] == "--runs-there":
+		byHand(true)
+	default:
+		die(fmt.Errorf("usage: nook-admin move-app [list] | call-off APP | start APP [--not-running-there] | remove APP --runs-there"))
 	}
 }
 

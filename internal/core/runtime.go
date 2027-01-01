@@ -101,12 +101,11 @@ func runtimeEnv(app string) string {
 	return " PATH=" + strings.Join(append(bins, systemPath), ":") + " NOOK_RUNTIME_BIN=" + bins[0]
 }
 
-// publishRuntime copies a runtime site root-owned to where apps run it from. Returns true when it changed.
-func (h *Host) publishRuntime(u *AppUser, site string, st *syscall.Stat_t, m Manifest) (bool, error) {
+// publishRuntime copies a runtime site root-owned to where apps run it from. changed runs before nook notes that it did.
+func (h *Host) publishRuntime(u *AppUser, site string, st *syscall.Stat_t, version string, m Manifest, changed func()) error {
 	app := u.Name
 	dst := runtimeDir(app, site)
 	idFile := filepath.Join(config.StateDir, app+"--"+site+".runtime")
-	id := fmt.Sprintf("%d:%d", st.Ino, st.Mtim.Sec)
 	var links []string
 	for _, spec := range m.Provides {
 		for name, target := range spec.Links {
@@ -114,10 +113,11 @@ func (h *Host) publishRuntime(u *AppUser, site string, st *syscall.Stat_t, m Man
 		}
 	}
 	sort.Strings(links)
-	id += " " + strings.Join(links, ",")
-	if old, err := os.ReadFile(idFile); err == nil && string(old) == id {
+	details := fmt.Sprintf(":%d %s", st.Mtim.Sec, strings.Join(links, ","))
+	id := version + details
+	if old, err := os.ReadFile(idFile); err == nil && sameCopy(string(old), version, details) {
 		if _, err := os.Stat(dst); err == nil {
-			return false, nil
+			return nil
 		}
 	}
 	os.MkdirAll(filepath.Join(config.RuntimeDir, app), 0o755)
@@ -127,7 +127,7 @@ func (h *Host) publishRuntime(u *AppUser, site string, st *syscall.Stat_t, m Man
 		"internal-pack", filepath.Join(u.Home, "sites", site), strconv.FormatInt(h.S.SiteMaxBytes, 10))
 	if err != nil {
 		os.RemoveAll(tmp)
-		return false, fmt.Errorf("couldn't copy the runtime (%v); kept the previous copy", err)
+		return fmt.Errorf("couldn't copy the runtime (%v); kept the previous copy", err)
 	}
 	os.Remove(filepath.Join(tmp, "nook.json"))
 	for _, spec := range m.Provides {
@@ -138,7 +138,7 @@ func (h *Host) publishRuntime(u *AppUser, site string, st *syscall.Stat_t, m Man
 			os.Remove(l) // a link replaces a file of the same name
 			if err := os.Symlink(target, l); err != nil {
 				os.RemoveAll(tmp)
-				return false, err
+				return err
 			}
 			if _, err := os.Stat(target); err != nil {
 				h.say("%s: %s: %s points at %s, which isn't installed", app, site, name, target)
@@ -148,10 +148,11 @@ func (h *Host) publishRuntime(u *AppUser, site string, st *syscall.Stat_t, m Man
 	os.RemoveAll(dst + ".old")
 	os.Rename(dst, dst+".old")
 	if err := os.Rename(tmp, dst); err != nil {
-		return false, err
+		return err
 	}
 	os.RemoveAll(dst + ".old")
-	return true, os.WriteFile(idFile, []byte(id), 0o600)
+	changed()
+	return os.WriteFile(idFile, []byte(id), 0o600)
 }
 
 // dropRuntimes removes app's published runtimes whose site is gone or is no longer a runtime.

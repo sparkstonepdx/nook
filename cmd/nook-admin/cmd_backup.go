@@ -72,6 +72,8 @@ func backupCmd(h *core.Host, args []string) {
 		}
 	case "run":
 		die(h.BackupRun(cmp.Or(flag("--reason"), "by hand")))
+	case "thaw": // the guard freeze.go starts
+		die(core.ThawWhenFreezingEnds())
 	case "snapshots":
 		app := ""
 		if len(args) > 0 && !strings.HasPrefix(args[0], "--") {

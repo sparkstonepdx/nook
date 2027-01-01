@@ -45,12 +45,23 @@ func ServeHelper() error {
 	os.MkdirAll(dir, 0o750)
 	os.Chown(dir, 0, webGID)
 	os.Chmod(dir, 0o750)
+	inHelper = true // before anything that asks for work only the helper does
+	if WatchSites() {
+		go retirePathUnits()
+	}
+	if _, err := FollowUpdates(log.Writer()); err != nil {
+		log.Printf("couldn't follow the Store's updates: %v", err)
+	}
+	// after those two, which go on with the apps these start; before anyone can ask for a new move
+	(&Host{S: config.Load(), Out: log.Writer()}).recoverMove()
+	recoverAppMoves()
+	recoverMigrations()
+	go recoverFrozen()
 	os.Remove(config.HelperSocket)
 	ln, err := net.Listen("unix", config.HelperSocket)
 	if err != nil {
 		return err
 	}
-	inHelper = true
 	go func() {
 		if err := RestartStale(log.Writer(), false); err != nil {
 			log.Print(err)
@@ -92,9 +103,12 @@ func peerUID(c *net.UnixConn) (int, error) {
 	return int(cred.Uid), nil
 }
 
+// helperTimeLimit is how long most ops have to answer (a var for tests).
+var helperTimeLimit = 10 * time.Minute
+
 func handleHelper(c *net.UnixConn, webUID int) {
 	defer c.Close()
-	c.SetDeadline(time.Now().Add(10 * time.Minute))
+	c.SetDeadline(time.Now().Add(helperTimeLimit))
 	uid, err := peerUID(c)
 	if err != nil || (uid != 0 && uid != webUID) {
 		json.NewEncoder(c).Encode(rpc.Response{Error: "not allowed", Status: 403})
@@ -122,6 +136,9 @@ func handleHelper(c *net.UnixConn, webUID int) {
 	if req.Op == "deploy" {
 		json.NewEncoder(c).Encode(DispatchDeploy(req, file))
 		return
+	}
+	if rpc.NoTimeLimit[req.Op] {
+		c.SetDeadline(time.Time{})
 	}
 	if rpc.Streams[req.Op] {
 		c.SetDeadline(time.Time{}) // until the dashboard hangs up
@@ -197,7 +214,7 @@ func Dispatch(req *rpc.Request) rpc.Response {
 	case "deleteApp":
 		return command("nook-admin delete "+p["app"], func(h *Host) error { return h.Delete(p["app"], p["confirm"]) })
 	case "syncApp":
-		return command("nook-admin sync "+p["app"], func(h *Host) error { return h.Sync(p["app"]) })
+		return command("nook-admin sync "+p["app"], func(h *Host) error { return h.CheckNow(p["app"]) })
 	case "syncAll":
 		return command("nook-admin sync --all", func(h *Host) error { return h.SyncAll() })
 	case "reloadCaddy":
@@ -246,7 +263,7 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		if !names.Host(p["domain"]) || !names.App(p["app"]) {
 			return data(nil, fmt.Errorf("not an app and domain: %q %q", p["app"], p["domain"]))
 		}
-		return command("nook-admin dns set "+p["app"]+" "+p["domain"], func(h *Host) error { return h.SetDNS(p["app"], p["domain"]) })
+		return command("nook-admin dns set "+p["app"]+" "+p["domain"], func(h *Host) error { return h.SetDNS(p["app"], p["domain"], p["shown"]) })
 	case "grant":
 		g := grants.Grant{App: p["app"], Kind: p["kind"], Name: p["name"], Ports: p["ports"]}
 		verb := "add"
@@ -364,18 +381,10 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		pw, err := New(&out).SetBackup(BackupSetup{Repo: p["repo"], KeyID: p["key"], Secret: req.Set["secret"], Time: p["time"], Keep: p["keep"], Password: req.Set["password"]})
 		return data(BackupSetupDone{Password: pw, Out: out.String()}, err)
 	case "backupRun":
-		if !LoadBackupConfig().Configured() {
-			return data(nil, errors.New("backups aren't set up yet"))
-		}
-		if backupLocked() {
-			return data(nil, errors.New("a backup is already running"))
-		}
 		// it runs on after this answers; the dashboard follows it in the status
-		go func() {
-			if err := New(io.Discard).BackupRun("by hand"); err != nil {
-				log.Printf("backup: %v", err)
-			}
-		}()
+		if err := startBackup("by hand"); err != nil {
+			return data(nil, err)
+		}
 		return data(Started{Started: true}, nil)
 	case "backupSnapshots":
 		s, err := BackupSnapshots(p["app"], p["from"])
@@ -457,29 +466,27 @@ func Dispatch(req *rpc.Request) rpc.Response {
 			return rpc.Response{Error: err.Error(), Status: st}
 		}
 		return rpc.Response{OK: true, Data: out}
-	case "appMoveOut":
-		var out bytes.Buffer
-		b, err := New(&out).AppMoveOut(p["app"])
-		return data(AppMovedOut{Bundle: b, Out: out.String()}, err)
-	case "appMoveIn":
-		var b AppBundle
-		if err := json.Unmarshal([]byte(req.Set["bundle"]), &b); err != nil {
-			return data(nil, errors.New("bad bundle"))
+	case "appMoveOut", "appMoveIn": // how older versions moved an app
+		return data(nil, errors.New("this server moves apps in a newer way. Update nook on the server whose dashboard you're using, then try again"))
+	case "appMoveStep":
+		ask := AppMoveAsk{App: p["app"], ID: p["id"], Step: p["step"], Other: p["other"], Repo: p["repo"], By: req.By}
+		if body := req.Set["bundle"]; body != "" {
+			if err := json.Unmarshal([]byte(body), &ask.Bundle); err != nil {
+				return data(nil, errors.New("bad bundle"))
+			}
 		}
-		var out bytes.Buffer
-		h := New(&out)
-		h.By = req.By
-		tok, err := h.AppMoveIn(b)
-		if err != nil && tok == "" {
-			return data(nil, fmt.Errorf("%v\n%s", err, out.String()))
-		}
-		r := AppMovedIn{Token: tok, Out: out.String()}
-		if err != nil {
-			r.Warning = err.Error()
-		}
-		return data(r, nil)
-	case "appMoveBack":
-		return command("nook-admin move-app back "+p["app"], func(h *Host) error { return h.AppMoveBack(p["app"]) })
+		return data(newMoveHost().AppMoveStep(ask), nil)
+	case "appMoveStart":
+		job, err := StartAppMove(p["app"], p["from"], p["to"], req.By)
+		return data(job, err)
+	case "appMoves":
+		return data(AppMoveJobList{Jobs: AppMoveJobs()}, nil)
+	case "appMoveCallOff":
+		return data(struct{}{}, CallOffAppMove(p["id"]))
+	case "appMovePutAway":
+		return data(struct{}{}, PutAwayAppMove(p["id"]))
+	case "appMoveByHand":
+		return command("nook-admin move-app "+p["do"]+" "+p["app"], func(h *Host) error { return h.AppMoveByHand(p["app"], p["do"], p["sure"] == "true") })
 	case "serverScan":
 		port, _ := strconv.Atoi(p["port"])
 		keys, err := ScanHostKeys(SetupTarget{Host: p["host"], Port: port, User: p["user"]})
@@ -504,7 +511,8 @@ func Dispatch(req *rpc.Request) rpc.Response {
 		}
 		return command("nook-admin store install "+p["id"]+from+" --app "+p["app"]+" --site "+p["site"], func(h *Host) error {
 			h.By = req.By
-			return h.StoreInstall(InstallOpts{Catalog: p["catalog"], ID: p["id"], App: p["app"], Site: p["site"], Policy: p["policy"], Version: p["version"], Env: req.Set})
+			_, err := h.StoreInstall(InstallOpts{Catalog: p["catalog"], ID: p["id"], App: p["app"], Site: p["site"], Policy: p["policy"], Version: p["version"], Env: req.Set})
+			return err
 		})
 	case "catalogAdd":
 		s, err := AddCatalog(p["source"])
@@ -537,6 +545,8 @@ func Dispatch(req *rpc.Request) rpc.Response {
 			return data(nil, err)
 		}
 		return data(Started{Started: true}, nil)
+	case "migrateCallOff":
+		return data(struct{}{}, CallOffMigrate(p["app"]))
 	case "unbind":
 		return command("nook-admin unbind "+p["app"]+" "+p["interface"], func(h *Host) error { return h.Unbind(p["app"], p["interface"]) })
 	case "tokenApp":
@@ -548,6 +558,8 @@ func Dispatch(req *rpc.Request) rpc.Response {
 			return rpc.Response{Error: err.Error(), Status: 403, Out: out.String()}
 		}
 		return data(v, nil)
+	case "moveResume":
+		return command("nook-admin move resume", func(h *Host) error { return h.MoveResume(p["otherServerIsOff"] == "true") })
 	case "ciEnv":
 		return ciEnv(req)
 	case "undeploy":

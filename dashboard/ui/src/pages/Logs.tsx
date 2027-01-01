@@ -2,8 +2,8 @@ import { storedSignal } from "../storage";
 import { Show, createEffect, createMemo, createSignal } from "solid-js";
 import { useParams } from "@solidjs/router";
 import { say } from "../api";
-import { live } from "../live";
-import { PageHead } from "../components";
+import { live, type Freshness } from "../live";
+import { PageHead, StatusBadge } from "../components";
 import { Ansi } from "../ansi";
 import { LogView, parseLine, plain } from "../logview";
 
@@ -63,7 +63,7 @@ export default function Logs() {
     <div class="stack">
       <PageHead title={isSite() ? "Logs" : "Deploy history"} back={{ href: `/apps/${params.app}`, label: params.app! }} detail={isSite() ? data()?.host || params.site : undefined}>
         <button class="btn btn-secondary btn-sm" disabled={!data()} onClick={copy}>Copy</button>
-        <span class="badge badge-success live-badge" title="New lines show as they're written">Live</span>
+        <LiveBadge freshness={src().freshness()} />
         <button class="btn btn-secondary btn-sm" onClick={() => refetch()}>Reload</button>
       </PageHead>
       <Show when={error()}><div class="note note-bad">{error()}</div></Show>
@@ -85,5 +85,15 @@ export default function Logs() {
         </Show>
       </Show>
     </div>
+  );
+}
+
+function LiveBadge(props: { freshness: Freshness }) {
+  return (
+    <span class={["live-badge", { "live-badge-loading": props.freshness === "loading" }]}>
+      <Show when={props.freshness === "stale"} fallback={<StatusBadge ok title="New lines show as they're written">Live</StatusBadge>}>
+        <StatusBadge warn title="New lines show again once nook can read them">Not live</StatusBadge>
+      </Show>
+    </span>
   );
 }

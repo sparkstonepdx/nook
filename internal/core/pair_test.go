@@ -89,3 +89,87 @@ func TestMoveFrom(t *testing.T) {
 		t.Fatal("moved onto a server that has apps")
 	}
 }
+
+// oldServer answers a move's steps, and moveRestore asks to start as the real one does.
+func oldServer(t *testing.T, answer func(step string, w http.ResponseWriter)) (steps *[]string, code string) {
+	t.Helper()
+	fakeRestic(t)
+	steps = &[]string{}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		step := strings.TrimPrefix(r.URL.Path, "/api/v1/pair/")
+		*steps = append(*steps, step)
+		answer(step, w)
+	}))
+	oldClient, oldBase, oldApps, oldRestore := pairClient, pairBase, moveApps, moveRestore
+	pairClient = srv.Client()
+	pairBase = func(string) string { return srv.URL }
+	moveApps = func() []string { return nil }
+	moveRestore = func(h *Host, r ServerRestore) error { return r.BeforeStart() }
+	t.Cleanup(func() {
+		srv.Close()
+		pairClient, pairBase, moveApps, moveRestore = oldClient, oldBase, oldApps, oldRestore
+	})
+	return steps, "nookpair_admin.example.com/" + strings.Repeat("s", 43)
+}
+
+func sayHello(w http.ResponseWriter, asksFirst bool) {
+	json.NewEncoder(w).Encode(PairHello{ServerID: "old-1", Repo: "s3:https://r2.example/b/nook", KeyID: "K", Secret: "S", Password: "pw", AsksFirst: asksFirst})
+}
+
+func TestNewServerAsksBeforeItStarts(t *testing.T) {
+	mayStart := true
+	steps, code := oldServer(t, func(step string, w http.ResponseWriter) {
+		switch {
+		case step == "hello":
+			sayHello(w, true)
+		case step == "start" && !mayStart:
+			w.WriteHeader(http.StatusForbidden)
+			json.NewEncoder(w).Encode(map[string]string{"error": errCalledOff.Error()})
+		default:
+			json.NewEncoder(w).Encode(PairAnswer{ServerID: "old-1"})
+		}
+	})
+	h := New(&strings.Builder{})
+	if err := h.MoveFrom(code); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(*steps, ","); got != "hello,prepare,start" {
+		t.Errorf("steps: %s", got)
+	}
+	mayStart = false
+	if err := h.MoveFrom(code); err == nil || !strings.Contains(err.Error(), "called off") || !strings.Contains(err.Error(), "Nothing has started here") {
+		t.Errorf("started without a yes: %v", err)
+	}
+}
+
+// G8: the answer to a long last backup got lost, and the message didn't say how to get the apps back.
+func TestConnectionBreaksDuringTheLastBackup(t *testing.T) {
+	_, code := oldServer(t, func(step string, w http.ResponseWriter) {
+		if step == "hello" {
+			sayHello(w, false)
+			return
+		}
+		w.WriteHeader(http.StatusBadGateway)
+		json.NewEncoder(w).Encode(map[string]string{"error": "EOF"})
+	})
+	moveRestore = func(*Host, ServerRestore) error { t.Error("restored without an answer"); return nil }
+	err := New(&strings.Builder{}).MoveFrom(code)
+	if err == nil {
+		t.Fatal("went on without an answer")
+	}
+	for _, want := range []string{"nook-admin move resume there", "same nook-admin move from command", "Nothing has started here"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("doesn't say %q: %v", want, err)
+		}
+	}
+}
+
+func TestMoveOntoAServerThatMovedAway(t *testing.T) {
+	steps, code := oldServer(t, func(_ string, w http.ResponseWriter) { sayHello(w, true) })
+	if err := saveMoveState(moveMoved); err != nil {
+		t.Fatal(err)
+	}
+	if err := New(&strings.Builder{}).MoveFrom(code); err == nil || len(*steps) > 0 {
+		t.Errorf("asked the other server before refusing: %v %v", err, *steps)
+	}
+}

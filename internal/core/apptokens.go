@@ -319,6 +319,9 @@ func releaseName(name string) error {
 
 // checkNameFree refuses an app name that's reserved. Call it holding nook's lock.
 func checkNameFree(app string) error {
+	if err := notMoving(app); err != nil {
+		return err
+	}
 	store, err := readAppTokens()
 	if err != nil {
 		return err

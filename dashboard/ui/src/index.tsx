@@ -9,6 +9,7 @@ import { Nav, Notices, ReloadBanner, ResultSheet, UpdateBanner, UpdateFooter, sa
 import { setupInstall } from "./install";
 import { keepConnected } from "./live";
 import { Docs, otherPage } from "./laterpages";
+import { watchSheetHistory } from "./sheet-history";
 import { watchForUpdates } from "./update";
 import Login from "./pages/Login";
 import Invite from "./pages/Invite";
@@ -122,3 +123,4 @@ const Dashboard = createRouter({
 });
 
 render(() => <Dashboard>{(props) => <Shell>{props.children}</Shell>}</Dashboard>, document.getElementById("root")!);
+watchSheetHistory();

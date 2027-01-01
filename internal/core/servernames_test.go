@@ -38,6 +38,7 @@ func newNamedServer(t *testing.T) *namedServer {
 		&lockFile: config.LockFile, &serverNamesFile: filepath.Join(config.LibDir, "server-names.json"), &tokenSpecsDir: config.StateDir,
 		&certsFile: filepath.Join(root, "certs.json"), &tlsCaddy: filepath.Join(root, "tls.caddy"), &linkDir: filepath.Join(root, "link"),
 		&linksFile: filepath.Join(root, "links.json"), &appTokensFile: filepath.Join(root, "app-tokens.json"),
+		&moveFile: filepath.Join(root, "move.json"),
 	} {
 		original := *path
 		*path = moved
@@ -256,5 +257,67 @@ func TestGrantsAreOnlyMovedFromTheDomainsBeingLeft(t *testing.T) {
 	slices.Sort(got)
 	if strings.Join(got, ",") != "host old.example,sub client.example,sub new.example" {
 		t.Error(got)
+	}
+}
+
+// Open previews are at the new default domain after a change, with their settings.
+func TestPreviewsMoveToTheNewDefaultDomain(t *testing.T) {
+	server := newNamedServer(t)
+	sites := filepath.Join(config.AppsDir, "notes", "sites")
+	for _, site := range []string{"blog", "pr-1.blog.old.example", "blog-pr-2", "pr-3.client.com", "client.com", "whole.old.example", "pr-4.whole.old.example"} {
+		os.MkdirAll(filepath.Join(sites, site), 0o755)
+		os.WriteFile(filepath.Join(sites, site, "index.html"), []byte(site), 0o644)
+	}
+	for _, kind := range []string{"deploy", "site"} {
+		path := Scope{kind, "pr-1.blog.old.example"}.path("notes")
+		os.MkdirAll(filepath.Dir(path), 0o700)
+		os.WriteFile(path, []byte("KEY="+kind+"\n"), 0o600)
+	}
+	server.takes(false) // the first try fails after they've moved
+	if err := New(&bytes.Buffer{}).SetDefaultDomain("new.example"); err == nil {
+		t.Fatal("a change that failed was reported as done")
+	}
+	server.takes(true)
+	if err := New(&bytes.Buffer{}).SetDefaultDomain("new.example"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"blog", "blog-pr-2", "client.com", "pr-1.blog.new.example", "pr-3.client.com", "pr-4.whole.old.example", "whole.old.example"}
+	if got := SiteNames("notes"); !slices.Equal(got, want) {
+		t.Fatalf("sites: %q\nwant   %q", got, want)
+	}
+	if content, _ := os.ReadFile(filepath.Join(sites, "pr-1.blog.new.example", "index.html")); string(content) != "pr-1.blog.old.example" {
+		t.Errorf("the preview's files: %q", content)
+	}
+	for _, kind := range []string{"deploy", "site"} {
+		if vars, _ := EnvList("notes", Scope{kind, "pr-1.blog.new.example"}); vars == nil || !slices.Contains(vars.Keys(), "KEY") {
+			t.Errorf("its %s settings stayed behind", kind)
+		}
+	}
+	// and closing its pull request finds it
+	if name, err := DeployTarget("blog", "1"); err != nil || name != "pr-1.blog.new.example" {
+		t.Errorf("%s %v", name, err)
+	}
+}
+
+// Cut short after the domain was saved, and then deployed again at the new address: the newer copy stays.
+func TestPreviewDeployedAgainBeforeItMoved(t *testing.T) {
+	newNamedServer(t)
+	sites := filepath.Join(config.AppsDir, "notes", "sites")
+	for _, site := range []string{"pr-1.blog.old.example", "pr-1.blog.new.example"} {
+		os.MkdirAll(filepath.Join(sites, site), 0o755)
+		os.WriteFile(filepath.Join(sites, site, "index.html"), []byte(site), 0o644)
+	}
+	before := config.AppBin
+	config.AppBin = filepath.Join(t.TempDir(), "nook")
+	t.Cleanup(func() { config.AppBin = before })
+	os.WriteFile(config.AppBin, []byte("#!/bin/sh\ntest \"$1 $2\" = \"site rm\" && rm -r sites/\"$3\"\n"), 0o755)
+	moveServerName(defaultDomainName, nameEvent{name: nameAsked, to: "new.example", current: "old.example"})
+	config.Set(config.ConfigFile, "BASE_DOMAIN", "new.example")
+	resumeServerNames(New(&bytes.Buffer{}))
+	if got := SiteNames("notes"); !slices.Equal(got, []string{"pr-1.blog.new.example"}) {
+		t.Fatalf("sites: %q", got)
+	}
+	if content, _ := os.ReadFile(filepath.Join(sites, "pr-1.blog.new.example", "index.html")); string(content) != "pr-1.blog.new.example" {
+		t.Errorf("the older copy won: %q", content)
 	}
 }

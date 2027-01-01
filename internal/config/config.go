@@ -25,7 +25,15 @@ var (
 	LogDir       = "/var/log/nook"
 	LibDir       = "/var/lib/nook" // nook-admin's own data: www, store, catalogs, stats, update state
 	WWWDir       = LibDir + "/www"
-	RuntimeDir   = LibDir + "/runtimes" // root-owned copies of runtime sites (#42), readable by every app
+	PublishDir   = LibDir + "/publishing"        // how far each app's sites are on their way to being live
+	CaddyLoaded  = LibDir + "/caddy-loaded.json" // which config Caddy has loaded, as opposed to what's on disk
+	UnwatchedDir = "/run/nook-unwatched"         // apps whose sites/ nook doesn't publish for now; cleared by a reboot
+	SyncAskedDir = LibDir + "/sync-asked"        // apps to sync as soon as they may be: a file for each
+	PausedDir    = "/run/nook-paused"            // apps paused while a backup or a restore works on their files
+	HeldDir      = "/etc/nook/held"              // a file for each app that has to stay stopped, through a restart too
+	LastHold     = "/run/nook-last-hold"         // changes each time an app is paused, woken or stopped to move
+	RuntimeDir   = LibDir + "/runtimes"          // root-owned copies of runtime sites (#42), readable by every app
+	CaddyDir     = "/etc/caddy"
 	CaddyAppsDir = "/etc/caddy/nook"
 	AdminCaddy   = "/etc/caddy/nook-dashboard.caddy"
 	Caddyfile    = "/etc/caddy/Caddyfile"
@@ -34,6 +42,7 @@ var (
 	WebSocket    = "/run/nook-web.sock" // dashboard; from nook-web.socket, mode 0660 nook-web:caddy
 	LockFile     = "/run/nook-sync.lock"
 	AppsDir      = "/srv/nook"
+	UnitsDir     = "/etc/systemd/system"
 	AppBin       = "/usr/local/bin/nook"
 	HostBin      = "/usr/local/sbin/nook-admin"
 	WebUser      = "nook-web"

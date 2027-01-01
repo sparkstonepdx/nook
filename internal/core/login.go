@@ -23,6 +23,9 @@ func AppLogin(app string) bool {
 
 // SetLogin turns app's login switch on or off and republishes its sites.
 func (h *Host) SetLogin(app string, on bool) error {
+	if err := notMoving(app); err != nil {
+		return err
+	}
 	if _, err := LookupApp(app); err != nil {
 		return err
 	}

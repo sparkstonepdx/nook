@@ -297,6 +297,9 @@ func (h *Host) SetupServer(t SetupTarget, fingerprint string, login SetupLogin, 
 		return errors.New("give the server's root password or a private key that logs in")
 	}
 	if move {
+		if err := canMoveAway(); err != nil {
+			return err
+		}
 		if !LoadBackupConfig().Configured() {
 			return errors.New("set up backups first (Backups page): moving goes through them")
 		}
@@ -461,8 +464,11 @@ func (h *Host) runSetup(j *SetupJob, login SetupLogin) (err error) {
 	}
 	key := sshAuth{key: filepath.Join(sshDir, "id_ed25519")}
 	defer func() {
-		// 7. kept, for your own server set up all right; otherwise out again, whatever happened
-		j.step(SetupFinish)
+		// 7. kept, for your own server set up all right; otherwise out again, whatever happened. A failed setup's step
+		// stays the one that failed.
+		if err == nil {
+			j.step(SetupFinish)
+		}
 		if err == nil && j.SSH.KeepKey {
 			if kerr := keepHost(t, kh); kerr != nil {
 				j.line("kept this server's key there, but couldn't note where: " + kerr.Error())

@@ -90,3 +90,21 @@ func TestExtractDotSlashAndExecBit(t *testing.T) {
 		t.Fatalf("run missing or not executable: %v", serr)
 	}
 }
+
+func TestPackKeepsARunFileRunnable(t *testing.T) {
+	src, dst := t.TempDir(), filepath.Join(t.TempDir(), "out")
+	os.WriteFile(filepath.Join(src, "run"), []byte("#!/bin/sh\n"), 0o755)
+	os.WriteFile(filepath.Join(src, "page.html"), nil, 0o644)
+	var packed bytes.Buffer
+	if err := Pack(src, &packed, 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	if err := Extract(&packed, dst, 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	for name, runnable := range map[string]bool{"run": true, "page.html": false} {
+		if info, err := os.Stat(filepath.Join(dst, name)); err != nil || (info.Mode()&0o100 != 0) != runnable {
+			t.Errorf("%s: %v %v", name, info, err)
+		}
+	}
+}

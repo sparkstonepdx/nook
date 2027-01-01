@@ -3,7 +3,7 @@ package core
 // Store jobs: what an install or update is doing right now, for the dashboard's progress. Each one is a file in
 // /var/lib/nook/store-jobs/APP.json, written as it goes, so updates the daily check starts on its own show up
 // too. A finished job is shown for 10 minutes; one not touched for 10 minutes without finishing died with its
-// process and reads as failed.
+// process, reads as failed, and is shown for 10 minutes like any other.
 
 import (
 	"encoding/json"
@@ -17,13 +17,14 @@ import (
 	"github.com/sparkstonepdx/nook/internal/config"
 )
 
-// The steps, in order. A failed update that rolls back adds "rollback".
+// The steps, in order: "live" comes after "deploy". A failed update that rolls back adds "rollback".
 const (
 	StepDownload = "download" // Bytes of Total
 	StepCheck    = "check"    // the catalog's sha256
 	StepUnpack   = "unpack"   // the binary out of the download, into a site package
 	StepDeploy   = "deploy"
 	StepHealth   = "health"
+	StepLive     = "live" // in place, and waiting to be live
 	StepRollback = "rollback"
 )
 
@@ -40,9 +41,14 @@ type StoreJob struct {
 	Updated time.Time `json:"updated"`
 	Done    bool      `json:"done,omitempty"`
 	Error   string    `json:"error,omitempty"`
+	Warning string    `json:"warning,omitempty"` // an install that's done, but doesn't work yet
+	Waiting bool      `json:"waiting,omitempty"` // for nook to finish earlier changes
 }
 
-const jobKeep = 10 * time.Minute
+const (
+	jobKeep      = 10 * time.Minute // how long an ended job is shown
+	jobDeadAfter = 10 * time.Minute // how long a running one can go without a write
+)
 
 // jobsDir is a var for tests.
 var jobsDir = func() string { return filepath.Join(config.LibDir, "store-jobs") }
@@ -73,7 +79,42 @@ func (j *job) save(force bool) {
 	j.j.Updated = now.UTC()
 	os.MkdirAll(jobsDir(), 0o755)
 	b, _ := json.Marshal(j.j)
-	config.WriteAtomic(filepath.Join(jobsDir(), j.j.App+".json"), b, 0o644)
+	config.WriteAtomic(jobPath(j.j.App), b, 0o644)
+}
+
+func jobPath(app string) string { return filepath.Join(jobsDir(), app+".json") }
+
+func readJob(app string) (StoreJob, bool) {
+	var saved StoreJob
+	content, err := os.ReadFile(jobPath(app))
+	return saved, err == nil && json.Unmarshal(content, &saved) == nil
+}
+
+// updateSteps is the step the dashboard shows for each state of an unfinished update.
+var updateSteps = map[updateState]string{
+	updatePlacing: StepDeploy, updateSwapping: StepDeploy, updateWaiting: StepLive, updateChecking: StepHealth,
+	updatePlacingBack: StepRollback, updateSwappingBack: StepRollback, updateWaitingBack: StepRollback,
+}
+
+// pendingJob is the job of an unfinished update. The record says where it is, however long ago the job was written.
+func pendingJob(rec Installed) StoreJob {
+	saved, ok := readJob(rec.App)
+	if !ok {
+		saved = StoreJob{App: rec.App, Action: "update", Name: rec.ID, From: rec.Version}
+		if rec.Update.Install {
+			saved.Action, saved.From = "install", ""
+		}
+	}
+	saved.To, saved.Step, saved.Done, saved.Error = rec.Update.To, updateSteps[rec.Update.State], false, ""
+	saved.Waiting = rec.Update.State == updateWaiting || rec.Update.State == updateWaitingBack
+	return saved
+}
+
+// finishJob writes how an unfinished update ended.
+func finishJob(rec Installed, outcome updateOutcome) {
+	finished := pendingJob(rec)
+	finished.Done, finished.Waiting, finished.Error, finished.Warning = true, false, outcome.problem, outcome.warning
+	(&job{j: finished}).save(true)
 }
 
 func (j *job) step(s string) {
@@ -120,12 +161,20 @@ func (j *job) finish(err error) {
 	j.save(true)
 }
 
-// StoreJobs is every job running now or finished in the last 10 minutes, oldest first.
+// StoreJobs is every job running now or ended in the last 10 minutes, oldest first.
+// An unfinished update is running however long ago its job was written.
 func StoreJobs() []StoreJob {
 	out := []StoreJob{}
+	pending := map[string]bool{}
+	for app, rec := range readInstalled() {
+		if rec.Update != nil {
+			pending[app] = true
+			out = append(out, pendingJob(rec))
+		}
+	}
 	es, _ := os.ReadDir(jobsDir())
 	for _, e := range es {
-		if !strings.HasSuffix(e.Name(), ".json") {
+		if !strings.HasSuffix(e.Name(), ".json") || pending[strings.TrimSuffix(e.Name(), ".json")] {
 			continue
 		}
 		p := filepath.Join(jobsDir(), e.Name())
@@ -134,11 +183,12 @@ func StoreJobs() []StoreJob {
 		if err != nil || json.Unmarshal(b, &j) != nil {
 			continue
 		}
-		if time.Since(j.Updated) > jobKeep {
-			if j.Done {
-				os.Remove(p)
-				continue
-			}
+		quiet := time.Since(j.Updated)
+		if j.Done && quiet > jobKeep || quiet > jobDeadAfter+jobKeep {
+			os.Remove(p)
+			continue
+		}
+		if !j.Done && quiet > jobDeadAfter {
 			j.Done, j.Error = true, "stopped without finishing (nook restarted?)"
 		}
 		out = append(out, j)

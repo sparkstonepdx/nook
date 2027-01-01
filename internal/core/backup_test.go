@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -20,9 +21,10 @@ import (
 
 // fakeRestic stands in for restic: it logs each call (args, then the repo and password it was given) and
 // answers backup with a summary line and snapshots with one snapshot.
-func fakeRestic(t *testing.T) (log string) {
+func fakeRestic(t *testing.T) (log string) { return fakeResticAt(t, t.TempDir()) }
+
+func fakeResticAt(t *testing.T, dir string) (log string) {
 	t.Helper()
-	dir := t.TempDir()
 	log = filepath.Join(dir, "calls")
 	script := `#!/bin/sh
 echo "$* | repo=$RESTIC_REPOSITORY pw=$RESTIC_PASSWORD key=$AWS_ACCESS_KEY_ID" >> ` + log + `
@@ -36,6 +38,7 @@ exit 0
 `
 	bin := filepath.Join(dir, "restic")
 	os.WriteFile(bin, []byte(script), 0o755)
+	useMoveFiles(t, dir)
 	old := []any{resticBin, backupEnv, backupJSON, serverIDFile, backupDir, backupUnitDir}
 	resticBin, backupEnv, backupJSON, serverIDFile, backupDir, backupUnitDir =
 		bin, filepath.Join(dir, "backup.env"), filepath.Join(dir, "backup.json"), filepath.Join(dir, "server-id"), filepath.Join(dir, "state"), dir
@@ -226,5 +229,35 @@ func TestCatalogBackup(t *testing.T) {
 		if entry.check() == nil {
 			t.Errorf("%+v was accepted", bad)
 		}
+	}
+}
+
+func TestStartBackupSaysWhenItCantStart(t *testing.T) {
+	fakeRestic(t)
+	os.WriteFile(backupEnv, []byte("BACKUP_REPO=s3:https://r2.example/b/nook\nRESTIC_PASSWORD=pw\n"), 0o600)
+	resticBin = filepath.Join(t.TempDir(), "missing")
+	oldGet, oldNotify := resticGet, backupNotify
+	t.Cleanup(func() { resticGet, backupNotify = oldGet, oldNotify })
+	resticGet = func(string) ([]byte, error) { return nil, errors.New("no route to host") }
+	backupNotify = func(string, string) {}
+
+	if err := startBackup("by hand"); err == nil || !strings.Contains(err.Error(), "no route to host") {
+		t.Fatalf("it said it started: %v", err)
+	}
+	if status := GetBackupStatus(); status.Running || status.OK || !strings.Contains(status.Error, "no route to host") {
+		t.Fatalf("the Backups page wouldn't say why: %+v", status)
+	}
+}
+
+func TestBackupBegunIsRunning(t *testing.T) {
+	fakeRestic(t)
+	os.WriteFile(backupEnv, []byte("BACKUP_REPO=s3:https://r2.example/b/nook\nRESTIC_PASSWORD=pw\n"), 0o600)
+	oldNotify := backupNotify
+	t.Cleanup(func() { backupNotify = oldNotify })
+	backupNotify = func(string, string) {}
+	begun := false
+	New(io.Discard).backupRun("by hand", func() { begun = GetBackupStatus().Running })
+	if !begun {
+		t.Fatal("it said it began, but the status didn't say it was running")
 	}
 }

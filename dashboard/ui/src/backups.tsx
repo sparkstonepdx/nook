@@ -13,6 +13,7 @@ export type BackupStatus = {
   configured: boolean; repo?: string; serverId: string; time: string; keep: string; skip: string[];
   running: boolean; started?: number; finished?: number; reason?: string; ok: boolean; error?: string;
   server?: AppBackup; apps: AppBackup[]; checked?: number; checkError?: string; lastOk?: number;
+  appsHeld?: boolean; // a move keeps this server's apps stopped, and its backups with them
 };
 type Snapshot = { id: string; short_id: string; time: string; hostname: string; tags: string[] };
 
@@ -42,6 +43,7 @@ export function serverBackupText() {
   if (!known) return "Checking…";
   if (!known.configured) return "Not set up yet. Without them, your data is only on this server";
   if (known.running) return "Backing up now";
+  if (known.appsHeld) return "Off while your apps are stopped here";
   if (!known.finished) return `The first one runs at ${known.time}`;
   return known.ok ? `Last one ${when(known.finished)}` : `The last one failed, ${when(known.finished)}`;
 }
@@ -60,24 +62,30 @@ export function Backups() {
 function BackupState(props: { s: BackupStatus }) {
   const s = () => props.s;
   const added = () => s().apps.reduce((n, a) => n + a.added, s().server?.added ?? 0);
+  let starting = false;
   const run = async () => {
+    if (starting) return;
+    starting = true;
     await attempt("Couldn't start a backup", async () => { await api("/api/backup/run", {}); say("Backup started", { kind: "success" }); });
+    starting = false;
     refetchStatus();
   };
   return (
     <div class="stack">
-      <Show when={s().running} fallback={
+      <Show when={s().running || s().appsHeld} fallback={
         <Show when={s().finished} fallback={<p>The first backup runs at {s().time}. You can also run one now.</p>}>
           <Show when={s().ok} fallback={<div class="note note-bad"><span>The last backup failed ({when(s().finished!)}): {s().error}</span></div>}>
             <p>Last backup {when(s().finished!)}: {s().apps.length} {s().apps.length === 1 ? "app" : "apps"} and nook's own settings, {bytes(added())} new. The next one is at {s().time}.</p>
           </Show>
         </Show>
       }>
-        <p class="note">Backing up… {s().apps.length} {s().apps.length === 1 ? "app" : "apps"} done so far.</p>
+        <Show when={s().running} fallback={<p class="note"><span>Backups are off while your apps are stopped here for a move, so they can't replace the other server's. They start again when you start your apps here, from <a class="link" href="/">Apps</a>.</span></p>}>
+          <p class="note">Backing up… {s().apps.length} {s().apps.length === 1 ? "app" : "apps"} done so far.</p>
+        </Show>
       </Show>
       <Show when={s().checkError}><div class="note note-bad"><span>The weekly check found a problem: {s().checkError}</span></div></Show>
       <p class="hint">To <span class="mono">{s().repo}</span>, encrypted. Kept: {s().keep.split(",").map((n, i) => `${n} ${["daily", "weekly", "monthly"][i]}`).join(", ")}. This server is <span class="mono">{s().serverId}</span>.<Show when={s().skip.length}> Left out: {s().skip.join(", ")}.</Show></p>
-      <div class="actions-row"><button class="btn btn-secondary btn-sm" disabled={s().running} onClick={run}>Back up now</button></div>
+      <div class="actions-row"><button class="btn btn-secondary btn-sm" disabled={s().running || s().appsHeld} onClick={run}>Back up now</button></div>
     </div>
   );
 }

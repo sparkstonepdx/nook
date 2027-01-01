@@ -40,7 +40,9 @@ var topics = map[string]topic{
 	"headroom":  {op: "headroom", params: []string{"range", "charts"}, every: 30 * time.Second},
 	"backup":    {op: "backupStatus", every: time.Second},
 	"storeJobs": {op: "storeJobs", every: time.Second},
+	"appMoves":  {op: "appMoves", every: time.Second},
 	"setup":     {op: "serverSetupStatus", every: time.Second},
+	"services":  {op: "services", every: 2 * time.Second},
 	"syncLog":   {op: "syncLog", params: []string{"app"}, every: 2 * time.Second},
 	"siteLogs":  {op: "siteLogs", params: []string{"app", "site"}, follow: true},
 }

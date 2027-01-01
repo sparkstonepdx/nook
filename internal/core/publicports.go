@@ -125,6 +125,9 @@ func ParsePorts(s string) ([]PublicPort, error) {
 
 // GrantPorts adds ports to app's grant (or with revoke, takes them away) and republishes the app.
 func (h *Host) GrantPorts(app string, ports []PublicPort, revoke bool) error {
+	if err := notMoving(app); err != nil {
+		return err
+	}
 	if _, err := LookupApp(app); err != nil {
 		return err
 	}

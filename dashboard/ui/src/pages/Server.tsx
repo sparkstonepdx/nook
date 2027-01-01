@@ -34,7 +34,7 @@ export default function Server() {
   const afterDomains = async (done?: Promise<unknown>) => { await done; refetchDomains(); };
   const [open, setOpen] = createSignal<"" | "defaultDomain" | "dashboardAddress">("");
   const services = createServices();
-  const connections = () => (services.view.error ? undefined : services.view()?.bindings.length);
+  const connections = () => services.view()?.bindings.length;
   const enoughHistory = () => (view()?.series[0]?.points.length ?? 0) > 1;
 
   return (

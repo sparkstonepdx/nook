@@ -178,3 +178,39 @@ func TestLinkCAAndUpdate(t *testing.T) {
 		t.Fatalf("%d %+v", resp.StatusCode, saw)
 	}
 }
+
+// A move is asked of this dashboard's own helper, whichever server the app is on, and it answers when the move has begun.
+func TestMoveAppAsksThisServer(t *testing.T) {
+	store, _ := OpenStore(t.TempDir())
+	addLogin(store, "adam", "correct horse battery", "")
+	var asked []*rpc.Request
+	s := &Server{Store: store, Socket: fakeHelper(t, func(req *rpc.Request) rpc.Response {
+		asked = append(asked, req)
+		if req.Params["id"] == "gone" {
+			return rpc.Response{Error: "there's no such move", Status: 400}
+		}
+		return rpc.Response{OK: true, Data: raw(map[string]string{"id": "one"})}
+	})}
+	post := func(path, body string) int {
+		r := httptest.NewRequest("POST", path, strings.NewReader(body))
+		r.Header.Set("Cookie", session(s, "adam"))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Origin", "https://"+r.Host)
+		r.Header.Set("X-Nook-Server", "beta")
+		return do(s, r).Code
+	}
+	if code := post("/api/apps/blog/move", `{"to": "gamma"}`); code != http.StatusOK {
+		t.Fatal(code)
+	}
+	if req := asked[0]; req.Op != "appMoveStart" || req.By != "adam" || req.Params["app"] != "blog" || req.Params["from"] != "beta" || req.Params["to"] != "gamma" {
+		t.Errorf("asked %+v", req)
+	}
+	for path, op := range map[string]string{"/api/moves/one/call-off": "appMoveCallOff", "/api/moves/one/put-away": "appMovePutAway"} {
+		if code := post(path, "{}"); code != http.StatusOK || asked[len(asked)-1].Op != op || asked[len(asked)-1].Params["id"] != "one" {
+			t.Errorf("%s: %d %+v", path, code, asked[len(asked)-1])
+		}
+	}
+	if code := post("/api/moves/gone/call-off", "{}"); code != http.StatusBadRequest {
+		t.Errorf("a move that isn't there: %d", code)
+	}
+}

@@ -137,12 +137,12 @@ func TestLinkSignCheck(t *testing.T) {
 
 func TestLinkAllowed(t *testing.T) {
 	same := Link{Kind: LinkSame}
-	for _, op := range []string{"overview", "storeInstall", "envApply", "appMoveIn"} {
+	for _, op := range []string{"overview", "storeInstall", "envApply", "appMoveStep", "appMoveByHand"} {
 		if err := LinkAllowed(same, op); err != nil {
 			t.Errorf("%s: %v", op, err)
 		}
 	}
-	for _, op := range []string{"linkRemove", "linkSend", "pairStep", "deploy", "serverSetup", "nope"} {
+	for _, op := range []string{"linkRemove", "linkSend", "pairStep", "deploy", "serverSetup", "appMoveStart", "appMoves", "appMoveCallOff", "appMovePutAway", "nope"} {
 		if LinkAllowed(same, op) == nil {
 			t.Errorf("%s was allowed", op)
 		}
@@ -203,7 +203,7 @@ func TestManagedPolicy(t *testing.T) {
 			t.Errorf("admin %s: %v", o, err)
 		}
 	}
-	for _, o := range []string{"backupSetup", "appMoveOut", "linkRemove", "deploy"} {
+	for _, o := range []string{"backupSetup", "appMoveOut", "appMoveStep", "appMoveByHand", "appMoves", "linkRemove", "deploy"} {
 		if LinkAllowed(admin, o) == nil {
 			t.Errorf("admin was allowed %s", o)
 		}

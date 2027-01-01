@@ -1,7 +1,9 @@
-import { For, Show, createEffect, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
 import { createResource } from "./resource";
 import { api, attempt, runCmd, say } from "./api";
-import { Confirm, ErrorAlert, Field, Sheet, StatusBadge } from "./components";
+import { Confirm, ConfirmStrip, ErrorAlert, Field, Sheet, StatusBadge } from "./components";
+import { live } from "./live";
+import { nextServices, type ServicesEvent, type ServicesState } from "./services-view";
 
 // What apps get from each other: who needs something, who is connected to what, and connecting them. For every app on
 // Services, or for one on its own page.
@@ -10,7 +12,7 @@ type Iface = { name: string; desc: string; env: string[] };
 type Provider = { id: string; interface: string; desc: string; version?: string; ready: boolean; note?: string };
 type Move = { id: string; version?: string };
 export type Binding = { app: string; interface: string; provider: string; as?: Record<string, string>; env: string[]; ready: boolean; moves?: Move[] };
-type Migration = { app: string; interface: string; from: string; to: string; started: string; done?: boolean; error?: string; out?: string };
+type Migration = { app: string; interface: string; from: string; to: string; started: string; state?: "copying" | "switching" | "settling" | "undoing" | "starting" | "ended"; problem?: string; done?: boolean; error?: string; out?: string };
 type Request = { app: string; interface: string; wants?: string; sites: string[]; optional?: boolean };
 export type ServicesView = { apps: string[]; interfaces: Iface[]; providers: Provider[]; bindings: Binding[]; requests: Request[]; migrations: Migration[] };
 
@@ -26,8 +28,6 @@ const parseRenames = (text: string) => {
   return out;
 };
 
-const FOLLOW_MOVE_MS = 2000;
-
 // The services nook knows by name, as people say them. Any other keeps the name its provider gave it.
 const plainNames: Record<string, string> = { postgres: "a database", email: "a way to send email", alerts: "a place to send alerts", notify: "a way to send notifications", analytics: "visitor counts", s3: "file storage" };
 export const serviceName = (name: string) => plainNames[name] ?? name;
@@ -41,8 +41,23 @@ export const waitingFor = (view: ServicesView | undefined, app?: string) =>
   (view?.requests ?? []).filter((request) => (!app || request.app === app) && (!request.optional || providersOf(view, request.interface).some((provider) => provider.ready)));
 
 export function createServices() {
-  const [view, { refetch }] = createResource(readServices);
-  return { view, refetch };
+  const [state, setState] = createSignal<ServicesState<ServicesView>>({ name: "loading" });
+  const move = (event: ServicesEvent<ServicesView>) => setState((now) => nextServices(now, event));
+  const [answer, { refetch: readAgain }] = createResource(readServices);
+  createEffect(() => ({ reading: answer.loading, problem: answer.error?.message, view: answer() }), ({ reading, problem, view }) => {
+    if (reading) return;
+    if (problem) move({ name: "read failed", problem });
+    else if (view) move({ name: "read", view });
+  });
+
+  const following = createMemo(() => state().name === "following");
+  const followed = live<ServicesView>("services", () => (following() ? {} : undefined), { onValue: (view) => move({ name: "live value", view }) });
+  createEffect(followed.error, (error) => { if (error) move({ name: "live failed", problem: `Can't see how the move is going right now. nook keeps trying, and you can reload the page to look again. (${error})` }); });
+
+  const view = () => { const now = state(); return "view" in now ? now.view : undefined; };
+  const problem = () => { const now = state(); return "problem" in now ? now.problem : ""; };
+  const refetch = () => (untrack(following) ? followed.poke() : void readAgain());
+  return { view, problem, refetch };
 }
 
 async function connectApp(services: ReturnType<typeof createServices>, app: string, name: string, provider: string, renames: Record<string, string> = {}) {
@@ -52,7 +67,7 @@ async function connectApp(services: ReturnType<typeof createServices>, app: stri
 
 // A row for each service an app is asking for. dots: beside rows that start with a status dot.
 export function WaitingRequests(props: { services: ReturnType<typeof createServices>; app?: string; dots?: boolean }) {
-  const view = () => (props.services.view.error ? undefined : props.services.view());
+  const view = () => props.services.view();
   return (
     <For each={waitingFor(view(), props.app)}>
       {(request) => <RequestRow request={request} dot={props.dots} providers={providersOf(view(), request.interface).filter((provider) => provider.ready)}
@@ -61,16 +76,17 @@ export function WaitingRequests(props: { services: ReturnType<typeof createServi
   );
 }
 
+// the moves whose end was said already, so coming back to the page doesn't say it again
+const told = new Set<string>();
+
 export function ServiceConnections(props: { services: ReturnType<typeof createServices>; app?: string; connecting: boolean; onConnecting: (open: boolean) => void }) {
-  const view = () => (props.services.view.error ? undefined : props.services.view());
+  const view = () => props.services.view();
   const refetch = () => props.services.refetch();
   const [moving, setMoving] = createSignal<Binding | null>(null);
   const bindings = () => (view()?.bindings ?? []).filter((binding) => !props.app || binding.app === props.app);
   const migrationOf = (binding: Binding) => (view()?.migrations ?? []).find((migration) => migration.app === binding.app && migration.interface === binding.interface);
   const isMoving = (binding: Binding) => !!migrationOf(binding) && !migrationOf(binding)!.done;
 
-  // while a move runs, follow it; say how it ended once
-  const told = new Set<string>();
   createEffect(() => view()?.migrations ?? [], (migrations) => {
     for (const migration of migrations) {
       const key = migration.app + migration.started;
@@ -78,10 +94,6 @@ export function ServiceConnections(props: { services: ReturnType<typeof createSe
       told.add(key);
       if (migration.error) say(`Couldn't move ${migration.app}`, { kind: "error", detail: migration.error });
       else say(`${migration.app} now uses ${providerName(migration.to)}`, { kind: "success" });
-    }
-    if (migrations.some((migration) => !migration.done)) {
-      const timer = setTimeout(refetch, FOLLOW_MOVE_MS);
-      return () => clearTimeout(timer);
     }
   });
   const connect = (app: string, name: string, provider: string, renames: Record<string, string>) => connectApp(props.services, app, name, provider, renames);
@@ -94,9 +106,22 @@ export function ServiceConnections(props: { services: ReturnType<typeof createSe
     if (await attempt(`Couldn't move ${binding.app}`, () => api("/api/services/migrate", { app: binding.app, interface: binding.interface, provider: to }))) refetch();
   };
 
+  const [askingCallOff, setAskingCallOff] = createSignal(""); // out here, since the rows are made again with each answer
+  const callOff = async (binding: Binding) => {
+    await attempt(`Couldn't do that for ${binding.app}`, () => api("/api/services/migrate/call-off", { app: binding.app }));
+    refetch();
+  };
+  const moveText = (migration: Migration) => {
+    const to = providerName(migration.to);
+    if (migration.problem) return `Moving to ${to} stopped part way, and ${migration.app} is stopped. ${migration.problem}`;
+    if (migration.state === "undoing") return `Not moving to ${to} after all. ${migration.app} starts again on the data it had.`;
+    if (migration.state === "settling" || migration.state === "starting") return `Starting ${migration.app} again.`;
+    return `Moving to ${to}. ${migration.app} is stopped while its data is copied.`;
+  };
+
   return (
     <>
-      <ErrorAlert error={props.services.view.error && String(props.services.view.error.message)} />
+      <ErrorAlert error={props.services.problem()} />
       <Show when={waitingFor(view(), props.app).length}>
         <section class="section">
           <h2>Needs you</h2>
@@ -115,11 +140,17 @@ export function ServiceConnections(props: { services: ReturnType<typeof createSe
                 <span class="row-main">
                   <span><Show when={!props.app}>{binding.app} <span class="text-secondary">uses</span> </Show>{providerName(binding.provider)}</span>
                   <small>Gives it {serviceName(binding.interface)}<Show when={binding.env.length}>, through <span class="mono">{binding.env.join(" ")}</span></Show></small>
-                  <Show when={isMoving(binding)}><small>Moving to {providerName(migrationOf(binding)!.to)}. {binding.app} is stopped while its data is copied.</small></Show>
+                  <Show when={isMoving(binding)}><small class={{ "text-error": !!migrationOf(binding)!.problem }}>{moveText(migrationOf(binding)!)}</small></Show>
                   <Show when={migrationOf(binding)?.error}><small class="text-error">Couldn't move to {providerName(migrationOf(binding)!.to)}: {migrationOf(binding)!.error}</small></Show>
                 </span>
                 <span class="row-end">
                   <Show when={!binding.ready}><StatusBadge ok={false}>not running</StatusBadge></Show>
+                  <Show when={isMoving(binding) && migrationOf(binding)!.problem}><button class="btn btn-sm btn-secondary" onClick={() => callOff(binding)}>Try again</button></Show>
+                  <Show when={migrationOf(binding)?.state === "copying" && !migrationOf(binding)!.problem}>
+                    <Show when={askingCallOff() === binding.app} fallback={<button class="btn btn-ghost btn-sm" onClick={() => setAskingCallOff(binding.app)}>Call it off</button>}>
+                      <ConfirmStrip yes="Call it off" onNo={() => setAskingCallOff("")} onYes={() => { setAskingCallOff(""); callOff(binding); }} ask={`Stop copying, and start ${binding.app} on the data it had?`} />
+                    </Show>
+                  </Show>
                   <Show when={!isMoving(binding)}>
                     <Show when={binding.moves?.length}><button class="btn btn-sm btn-secondary" onClick={() => setMoving(binding)}>Move</button></Show>
                     <Confirm label="Disconnect" yes="Disconnect" onYes={() => disconnect(binding)}

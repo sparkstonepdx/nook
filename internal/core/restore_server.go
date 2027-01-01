@@ -30,6 +30,8 @@ type ServerRestore struct {
 	Snapshot string // its server snapshot; empty for the latest
 	NewID    bool   // keep this server's own id instead of taking over the old one's
 	Force    bool   // restore onto a server that already has apps (theirs are set aside, never mixed)
+	// BeforeStart, in a move, asks the old server whether the apps may start here. Nothing starts without its yes.
+	BeforeStart func() error
 }
 
 // restoreRoot prefixes every path written, for tests. "" on a server.
@@ -64,10 +66,12 @@ var restoreAddUser = func(app string, uid, gid int) (int, int, error) {
 // restoreFinish starts it all: units, the sites/ watchers, the firewall, Caddy and the dashboard.
 var restoreFinish = func(h *Host, apps []string) error {
 	systemctl("daemon-reload")
+	if err := restartUpdatesAfterRestore(); err != nil {
+		h.say("the Store's unfinished updates: %v", err)
+	}
 	for _, a := range apps {
-		if err := systemctl("enable", "--now", "nook-sync@"+a+".path"); err != nil {
-			h.say("%s: couldn't start its sites/ watcher", a)
-		}
+		watchAgain(a)
+		askForSync(a) // a restart since the restore clears the marks, and then nothing else says the app is on again
 	}
 	if err := Firewall(); err != nil {
 		h.say("firewall: %v", err)
@@ -96,10 +100,30 @@ var restoreFinish = func(h *Host, apps []string) error {
 // server paths put back over the fresh install's, and who owns them here (uids differ between servers)
 var restoreOwners = map[string]string{config.WebStateDir: config.WebUser, "/var/lib/caddy/.local/share/caddy": "caddy"}
 
+// errPartlyRestored: the apps named after it aren't back, and the others run here.
+var errPartlyRestored = errors.New("couldn't restore")
+
 func (h *Host) RestoreServer(r ServerRestore) error {
 	c := LoadBackupConfig()
 	if !c.Configured() {
 		return errors.New("connect to the backups first: nook-admin backup setup --existing (the same repository and password)")
+	}
+	lock, err := lockBackups()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if r.BeforeStart == nil {
+		if err := AppsHeld(); err != nil {
+			return err
+		}
+	} else {
+		if err := ensureMoveGate(); err != nil {
+			return err
+		}
+		if err := moveBy(arrivalBegan, moveWork{}); err != nil {
+			return err
+		}
 	}
 	if apps := Apps(); len(apps) > 0 && !r.Force {
 		return fmt.Errorf("this server already has apps (%s): restore onto a fresh install, or pass --force", strings.Join(apps, ", "))
@@ -163,9 +187,14 @@ func (h *Host) RestoreServer(r ServerRestore) error {
 		return err
 	}
 
+	// where the old server was in a move, and its code, are its own
+	for _, own := range []string{moveFile, pairFile} {
+		os.Remove(filepath.Join(stage, "etc/nook", filepath.Base(own)))
+	}
+
 	// this server's own: its address, and its id unless it takes over the old one's
 	keep := config.Read(restoreRoot + config.ConfigFile)
-	ownID := c.ServerID
+	ownNames := serverNames{server: serverID(), backups: c.ServerID}
 	aside := restoreRoot + "/etc/nook.before-restore-" + time.Now().Format("20060102-150405")
 	if out, err := Run("cp", "-a", restoreRoot+"/etc/nook", aside); err != nil {
 		return fmt.Errorf("setting this server's settings aside: %s", out)
@@ -180,6 +209,11 @@ func (h *Host) RestoreServer(r ServerRestore) error {
 	for _, u := range units {
 		paths = append(paths, strings.TrimPrefix(u, stage))
 	}
+	unlockStore, err := lockInstalled() // the helper leaves updates alone until their apps are marked as unwatched
+	if err != nil {
+		return err
+	}
+	defer unlockStore()
 	for _, p := range slices.Compact(paths) {
 		src := filepath.Join(stage, p)
 		fi, err := os.Lstat(src)
@@ -203,12 +237,25 @@ func (h *Host) RestoreServer(r ServerRestore) error {
 		config.Set(restoreRoot+config.ConfigFile, "SSH_HOST", v)
 	}
 	if r.NewID {
-		config.WriteAtomic(restoreRoot+"/etc/nook/server-id", []byte(ownID+"\n"), 0o644)
-		h.say("this server keeps its own id, %s", ownID)
+		if err := ownNames.write(); err != nil {
+			return err
+		}
+		h.say("this server keeps its own id, %s", ownNames.server)
 	} else {
-		config.WriteAtomic(restoreRoot+"/etc/nook/server-id", []byte(from+"\n"), 0o644)
+		if err := oldServerNames(stage, from).write(); err != nil {
+			return err
+		}
 		h.say("this server takes over %s's id, so its backups carry on the same history", from)
 	}
+
+	if restoreRoot == "" {
+		for app, rec := range readInstalled() {
+			if rec.Update != nil {
+				stopWatching(app)
+			}
+		}
+	}
+	unlockStore()
 
 	// the apps: their users first (files come back with their old uid), then each folder
 	var users map[string]map[string]int
@@ -224,12 +271,20 @@ func (h *Host) RestoreServer(r ServerRestore) error {
 	sort.Strings(apps)
 	var restored, failed []string
 	for _, app := range apps {
-		if err := h.restoreServerApp(c, from, app, users[app]["uid"], users[app]["gid"]); err != nil {
+		if err := h.restoreServerApp(c, from, app, latestSnapshot, users[app]["uid"], users[app]["gid"]); err != nil {
 			h.say("%s: %v", app, err)
 			failed = append(failed, app)
 			continue
 		}
 		restored = append(restored, app)
+	}
+	if r.BeforeStart != nil {
+		if err := r.BeforeStart(); err != nil {
+			return err
+		}
+		if err := moveBy(arrivalAllowed, moveWork{}); err != nil {
+			return err
+		}
 	}
 	h.say("starting everything")
 	if err := restoreFinish(h, restored); err != nil {
@@ -237,12 +292,39 @@ func (h *Host) RestoreServer(r ServerRestore) error {
 	}
 	h.say("restored %d apps. Point DNS for your domains at this server's address; Caddy reuses the certificates it had.", len(restored))
 	if len(failed) > 0 {
-		return fmt.Errorf("couldn't restore %s", strings.Join(failed, ", "))
+		return fmt.Errorf("%w %s", errPartlyRestored, strings.Join(failed, ", "))
 	}
 	return nil
 }
 
-func (h *Host) restoreServerApp(c BackupConfig, from, app string, uid, gid int) error {
+// serverNames are a server's id, and the name its backups are kept under: the same, unless it took one of its own.
+type serverNames struct{ server, backups string }
+
+// oldServerNames are the names of the server whose snapshots are kept under from, restored in stage.
+func oldServerNames(stage, from string) serverNames {
+	b, _ := os.ReadFile(filepath.Join(stage, "etc/nook", filepath.Base(backupIDFile)))
+	if strings.TrimSpace(string(b)) != from {
+		return serverNames{server: from, backups: from}
+	}
+	id, _ := os.ReadFile(filepath.Join(stage, "etc/nook", filepath.Base(serverIDFile)))
+	return serverNames{server: strings.TrimSpace(string(id)), backups: from}
+}
+
+func (n serverNames) write() error {
+	backupsPath := filepath.Join(restoreRoot+"/etc/nook", filepath.Base(backupIDFile))
+	if n.backups == n.server {
+		if err := os.Remove(backupsPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	} else if err := config.WriteAtomic(backupsPath, []byte(n.backups+"\n"), 0o644); err != nil {
+		return err
+	}
+	return config.WriteAtomic(filepath.Join(restoreRoot+"/etc/nook", "server-id"), []byte(n.server+"\n"), 0o644)
+}
+
+const latestSnapshot = "latest"
+
+func (h *Host) restoreServerApp(c BackupConfig, from, app, snapshot string, uid, gid int) error {
 	home := filepath.Join(config.AppsDir, app)
 	dst := restoreRoot + home
 	if _, err := os.Lstat(dst); err == nil {
@@ -258,7 +340,7 @@ func (h *Host) restoreServerApp(c BackupConfig, from, app string, uid, gid int) 
 	}
 	defer os.RemoveAll(stage)
 	h.say("%s: restoring its folder", app)
-	if _, err := restic(c, "restore", "latest", "--host", from, "--tag", "nook,app:"+app, "--target", stage, "--include", home); err != nil {
+	if _, err := restic(c, "restore", snapshot, "--host", from, "--tag", "nook,app:"+app, "--target", stage, "--include", home); err != nil {
 		return err
 	}
 	got := filepath.Join(stage, home)
@@ -289,5 +371,6 @@ func (h *Host) restoreServerApp(c BackupConfig, from, app string, uid, gid int) 
 		}
 	}
 	os.MkdirAll(filepath.Dir(dst), 0o755)
+	stopWatching(app) // until its settings are back too, and whoever restores it starts it
 	return os.Rename(got, dst)
 }

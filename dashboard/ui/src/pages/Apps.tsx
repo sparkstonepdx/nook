@@ -1,7 +1,8 @@
 import { For, Show, createEffect, createSignal, onSettled } from "solid-js";
 import { api, onServer, server, setResult, type CmdResult } from "../api";
-import { appIssues, capitalized, goingLive, mainSiteOf, siteIssue, siteState, sortedSites, watcherStopped, webServerUp, type App, type Overview } from "../apps";
+import { appIssues, capitalized, goingLive, isMoving, mainSiteOf, siteIssue, siteState, sortedSites, watcherStopped, webServerUp, type App, type Overview } from "../apps";
 import { AppNameInput, Field, PageHead, Sheet, TokenBox } from "../components";
+import { createAppMoves } from "../appmoves";
 import { loadDirectory } from "../directory";
 import { ago } from "../format";
 import { Meters, type Headroom } from "../headroom";
@@ -17,16 +18,17 @@ export default function Apps() {
   const overview = liveRows<Overview>("overview");
   const headroom = liveRows<Headroom>("headroom", () => ({ charts: "none" }));
   const services = createServices();
+  const moves = createAppMoves();
   const after = async (done?: Promise<unknown>) => { await done; overview.poke(); };
   const [creating, setCreating] = createSignal(false);
   onSettled(() => { void loadDirectory(); });
   const listed = () => !!overview.data();
   createEffect(listed, (ready) => { if (ready) loadOtherPages(); });
 
-  const waitingOn = (app: App) => waitingFor(services.view.error ? undefined : services.view(), app.name).find((request) => !request.optional);
+  const waitingOn = (app: App) => waitingFor(services.view(), app.name).find((request) => !request.optional);
   const needsPerson = (app: App) => appIssues(app) > 0 || app.portsAsk.length > 0 || !!waitingOn(app);
   const sorted = () => [...(overview.data()?.apps ?? [])].sort((a, b) => Number(needsPerson(b)) - Number(needsPerson(a)) || b.changed - a.changed || a.name.localeCompare(b.name));
-  const usedBy = (app: App) => new Set((services.view.error ? [] : services.view()?.bindings ?? []).filter((binding) => binding.provider === `app:${app.name}`).map((binding) => binding.app)).size;
+  const usedBy = (app: App) => new Set((services.view()?.bindings ?? []).filter((binding) => binding.provider === `app:${app.name}`).map((binding) => binding.app)).size;
 
   return (
     <>
@@ -39,7 +41,7 @@ export default function Apps() {
         {(data) => (
           <div class="home">
             <div class="home-main">
-              <NeedsYou apps={data().apps} webServerRunning={webServerUp(data().system.caddy)} headroom={headroom.data()} services={services} after={after} />
+              <NeedsYou apps={data().apps} move={data().move} webServerRunning={webServerUp(data().system.caddy)} headroom={headroom.data()} services={services} moves={moves} after={after} />
               <section class="section">
                 <h2>Your apps</h2>
                 <Show when={data().apps.length} fallback={<p class="empty">No apps yet. Make one with New app, or pick one from the <a class="link" href="/store">Store</a>.</p>}>
@@ -67,7 +69,7 @@ export default function Apps() {
 // One app: the card opens its page here, the arrow opens its site.
 function AppCard(props: { app: App; waitingOn?: string; usedBy: number; arrivals: number }) {
   const site = () => mainSiteOf(props.app);
-  const broken = () => sortedSites(props.app.sites).find((candidate) => siteIssue(candidate) && !goingLive(candidate)) ?? props.app.sites.find(goingLive);
+  const broken = () => isMoving(props.app) ? undefined : sortedSites(props.app.sites).find((candidate) => siteIssue(candidate) && !goingLive(candidate)) ?? props.app.sites.find(goingLive);
   const onlyWaiting = () => !!broken() && goingLive(broken()!) && !watcherStopped(props.app);
   const problem = () => {
     if (broken()) return capitalized(siteState(broken()!).text);
@@ -77,6 +79,8 @@ function AppCard(props: { app: App; waitingOn?: string; usedBy: number; arrivals
   };
   const detail = () => {
     props.arrivals; // word "Changed 5 min ago" again with each update
+    if (props.app.moving) return ["moved", "removing"].includes(props.app.moving.state) ? "Moved to another server" : "Moving";
+    if (props.app.dataTo) return "Stopped while its data moves";
     if (props.usedBy) return `Used by ${props.usedBy} ${props.usedBy === 1 ? "app" : "apps"}`;
     return props.app.changed ? `Changed ${ago(props.app.changed)}` : "Nothing published yet";
   };

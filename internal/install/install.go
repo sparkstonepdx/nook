@@ -115,7 +115,7 @@ func Run(o Opts) error {
 		os.MkdirAll(d, 0o700)
 		os.Chmod(d, 0o700)
 	}
-	for _, d := range []string{config.SSHKeysDir, config.CaddyAppsDir, config.AppsDir, config.LogDir, config.WWWDir, config.LibDir} {
+	for _, d := range []string{config.SSHKeysDir, config.CaddyAppsDir, config.AppsDir, config.LogDir, config.WWWDir, config.LibDir, config.PublishDir} {
 		os.MkdirAll(d, 0o755)
 	}
 	if !fileExists(config.ConfigFile) {
@@ -195,7 +195,7 @@ SITE_MAX_BYTES=1073741824
 	st.say("services")
 	units := map[string]string{
 		"nook-helper.service": helperUnit, "nook-web.socket": webSocketUnit, "nook-firewall.service": firewallUnit, "nook-web.service": webUnit,
-		"nook-sync@.path": syncPath, "nook-sync@.service": syncService,
+		"nook-sync@.service":        syncService,
 		"nook-update-check.service": updateService, "nook-update-check.timer": updateTimer,
 		"nook-logrotate.service": logrotateService, "nook-logrotate.timer": logrotateTimer,
 		"nook-firewall-watch.service": firewallWatchService, "nook-firewall-watch.timer": firewallWatchTimer,
@@ -286,9 +286,6 @@ SITE_MAX_BYTES=1073741824
 		if !o.Upgrade && !strings.HasPrefix(u, "nook-web.") || strings.HasSuffix(u, ".timer") {
 			exec.Command("systemctl", "restart", u).Run()
 		}
-	}
-	for _, a := range core.Apps() {
-		exec.Command("systemctl", "enable", "--now", "nook-sync@"+a+".path").Run()
 	}
 	h := core.New(o.Out)
 	h.EnsureMemoryHigh() // apps made before nook set a soft memory line
@@ -522,19 +519,11 @@ MemoryMax=96M
 WantedBy=multi-user.target
 `
 
-const syncPath = `[Unit]
-Description=Watch /srv/nook/%i/sites for deploys
-
-[Path]
-PathModified=/srv/nook/%i/sites
-Unit=nook-sync@%i.service
-
-[Install]
-WantedBy=multi-user.target
-`
-
+// The helper starts one of these for every change to an app's sites/ (core.WatchSites). It never starts two for the
+// same app at once, so the limit systemd puts on starts in a row would only stop a burst of deploys.
 const syncService = `[Unit]
 Description=Sync app %i
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot

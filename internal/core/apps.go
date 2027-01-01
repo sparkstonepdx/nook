@@ -9,9 +9,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sparkstonepdx/nook/internal/caddyfile"
 	"github.com/sparkstonepdx/nook/internal/config"
 	"github.com/sparkstonepdx/nook/internal/grants"
 	"github.com/sparkstonepdx/nook/internal/names"
+	"github.com/sparkstonepdx/nook/internal/publishing"
 	"github.com/sparkstonepdx/nook/internal/token"
 )
 
@@ -63,7 +65,7 @@ func sliceText(app, memory, cpu, tasks string) string {
 // EnsureMemoryHigh gives every app made before MemoryHigh its soft line (run by install and update).
 func (h *Host) EnsureMemoryHigh() {
 	for _, a := range Apps() {
-		b, err := os.ReadFile(filepath.Join("/etc/systemd/system", "nook-"+a+".slice"))
+		b, err := os.ReadFile(filepath.Join(config.UnitsDir, "nook-"+a+".slice"))
 		if err == nil && !strings.Contains(string(b), "MemoryHigh=") {
 			if err := h.SetLimits(a, "", "", ""); err != nil {
 				h.say("%s: %v", a, err)
@@ -81,6 +83,9 @@ func normCPU(s string) string {
 }
 
 func (h *Host) SetLimits(app, memory, cpu, tasks string) error {
+	if err := notMoving(app); err != nil {
+		return err
+	}
 	if _, err := LookupApp(app); err != nil {
 		return err
 	}
@@ -93,7 +98,7 @@ func (h *Host) SetLimits(app, memory, cpu, tasks string) error {
 		return err
 	}
 	defer unlock()
-	path := filepath.Join("/etc/systemd/system", "nook-"+app+".slice")
+	path := filepath.Join(config.UnitsDir, "nook-"+app+".slice")
 	cur := map[string]string{"MemoryMax": h.S.MemoryMax, "CPUQuota": h.S.CPUQuota, "TasksMax": h.S.TasksMax}
 	if b, err := os.ReadFile(path); err == nil {
 		for _, l := range strings.Split(string(b), "\n") {
@@ -190,11 +195,8 @@ func (h *Host) Create(o CreateOpts) (string, error) {
 		os.Chmod(p, 0o700)
 	}
 
-	config.WriteAtomic(filepath.Join("/etc/systemd/system", "nook-"+o.Name+".slice"), []byte(sliceText(o.Name, o.Memory, o.CPU, o.Tasks)), 0o644)
+	config.WriteAtomic(filepath.Join(config.UnitsDir, "nook-"+o.Name+".slice"), []byte(sliceText(o.Name, o.Memory, o.CPU, o.Tasks)), 0o644)
 	systemctl("daemon-reload")
-	if err := systemctl("enable", "--now", "nook-sync@"+o.Name+".path"); err != nil {
-		h.say("warning: could not start the sites/ watcher")
-	}
 
 	gl, _ := grants.Load(config.GrantsFile)
 	g := grants.Grant{App: o.Name, Kind: "sub", Name: h.S.BaseDomain}
@@ -256,11 +258,36 @@ func (h *Host) Delete(app, confirm string) error {
 		return err
 	}
 	defer unlock()
-	systemctl("disable", "--now", "nook-sync@"+app+".path")
+	if err := notInAnyMove(app); err != nil {
+		return err
+	}
+	if err := providesToAMove(app); err != nil {
+		return err
+	}
+	return h.deleteLocked(app)
+}
+
+// deleteApp is Delete for a copy that a move leaves behind.
+func (h *Host) deleteApp(app string) error {
+	unlock, err := Lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return h.deleteLocked(app)
+}
+
+func (h *Host) deleteLocked(app string) error {
+	stopWatching(app)
+	defer watchAgain(app) // a new app with this name is watched
+	h.noticeCaddyRestart()
 	for _, s := range RunningSites(app) {
 		h.stopUnit(app, s)
 	}
-	os.Remove(filepath.Join("/etc/systemd/system", "nook-"+app+".slice"))
+	for _, job := range CronJobs(app) {
+		h.stopCron(app, job)
+	}
+	os.Remove(filepath.Join(config.UnitsDir, "nook-"+app+".slice"))
 	systemctl("daemon-reload")
 	Run("pkill", "-KILL", "-u", "nook-"+app)
 	gl, _ := grants.Load(config.GrantsFile)
@@ -277,6 +304,8 @@ func (h *Host) Delete(app, confirm string) error {
 	}
 	h.dropAppBindings(app)
 	storeForget(app)
+	freed, _ := caddyfile.Hosts(appConfig(app))
+	publishing.Forget(app)
 	for _, p := range []string{
 		filepath.Join(config.CaddyAppsDir, app+".caddy"), filepath.Join(config.EnvDir, app+".env"), filepath.Join(config.EnvDir, app+".user.env"),
 		filepath.Join(config.SSHKeysDir, "nook-"+app),
@@ -294,7 +323,7 @@ func (h *Host) Delete(app, confirm string) error {
 			os.Remove(s)
 		}
 	}
-	systemctl("reload", "caddy")
+	h.publish(refusedOver(freed)) // whoever wanted one of its addresses gets it
 	if _, err := LookupApp(app); err == nil {
 		if out, err := Run("userdel", "nook-"+app); err != nil {
 			h.say("userdel: %s", strings.TrimSpace(out))
@@ -307,6 +336,9 @@ func (h *Host) Delete(app, confirm string) error {
 
 // Grant adds or removes a grant, then re-syncs the app.
 func (h *Host) Grant(add bool, g grants.Grant) error {
+	if err := notMoving(g.App); err != nil {
+		return err
+	}
 	g.Name = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(g.Name)), "*.")
 	if g.IsPorts() && add {
 		ports, err := checkPortGrant(g.App, g.Ports)
@@ -357,7 +389,7 @@ func (h *Host) Grant(add bool, g grants.Grant) error {
 func appLeftovers(app string) bool {
 	for _, p := range []string{
 		filepath.Join(config.AppsDir, app), filepath.Join(config.WWWDir, app), filepath.Join(config.RuntimeDir, app), filepath.Join(config.CaddyAppsDir, app+".caddy"),
-		filepath.Join(config.EnvDir, app+".env"), filepath.Join(config.EnvDir, app), filepath.Join("/etc/systemd/system", "nook-"+app+".slice"),
+		filepath.Join(config.EnvDir, app+".env"), filepath.Join(config.EnvDir, app), filepath.Join(config.UnitsDir, "nook-"+app+".slice"),
 	} {
 		if _, err := os.Lstat(p); err == nil {
 			return true

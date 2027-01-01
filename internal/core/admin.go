@@ -13,10 +13,17 @@ import (
 	"github.com/sparkstonepdx/nook/internal/config"
 	"github.com/sparkstonepdx/nook/internal/grants"
 	"github.com/sparkstonepdx/nook/internal/names"
+	"github.com/sparkstonepdx/nook/internal/publishing"
 )
 
 // AdminCaddy writes /etc/caddy/nook-dashboard.caddy: the dashboard at its address and (unless turned off) the IP.
 func (h *Host) AdminCaddy() error {
+	unlock, err := Lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	h.noticeCaddyRestart()
 	h.S = config.Load()
 	d := config.LoadDashboard()
 	var b strings.Builder
@@ -43,9 +50,7 @@ func (h *Host) AdminCaddy() error {
 		}
 		return fmt.Errorf("Caddy config failed to validate; kept the previous one\n%s", lastLines(out, 5))
 	}
-	if string(old) != b.String() {
-		systemctl("reload", "caddy")
-	}
+	h.loadCaddy() // says so when it doesn't work
 	if d.IPAccess {
 		h.say("dashboard: https://%s:%s (self-signed certificate)", h.S.SSHHost, d.IPPort)
 	}
@@ -70,7 +75,13 @@ func (h *Host) ReloadCaddy() error {
 	if out, err := caddyValidate(); err != nil {
 		return fmt.Errorf("Caddy config doesn't validate:\n%s", lastLines(out, 8))
 	}
-	if err := systemctl("reload", "caddy"); err != nil {
+	unlock, err := Lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	h.noticeCaddyRestart()
+	if err := h.makeCaddyLoad(reloadCaddy); err != nil {
 		return err
 	}
 	h.say("reloaded Caddy")
@@ -90,7 +101,10 @@ func (h *Host) SetDefaultDomain(d string) error {
 		return err
 	}
 	h.S = config.Load()
-	if err = h.AdminCaddy(); err == nil {
+	if err = h.movePreviews(leaving, d); err == nil {
+		err = h.AdminCaddy()
+	}
+	if err == nil {
 		err = h.SyncAll()
 	}
 	if err != nil {
@@ -124,6 +138,9 @@ func (h *Host) SetDashboardHost(host string) error {
 	}
 	linksChanged() // linked servers reach this one at this address. Without a helper running, it tells them when it starts
 
+	for _, app := range refusedOver(serverNameOf(dashboardName, host).Leaving) { // the old address is free now
+		h.Sync(app)
+	}
 	if err := h.syncLoginApps(); err != nil { // their sites send people to log in at this address
 		h.say("Not finished: the dashboard's address is changed, but some apps can still send people to the old one to log in. Fix the problem below, then save the address again.")
 		return finishServerName(dashboardName, nameEvent{name: nameFailed, to: host, why: err.Error()}, err)
@@ -153,6 +170,9 @@ func saveIPAccess(on bool) error {
 
 // SiteOp is restart / stop / start / remove for one site.
 func (h *Host) SiteOp(app, site, op string) error {
+	if err := notInAnyMove(app); err != nil {
+		return err
+	}
 	u, err := LookupApp(app)
 	if err != nil {
 		return err
@@ -160,8 +180,13 @@ func (h *Host) SiteOp(app, site, op string) error {
 	if !names.Site(site) {
 		return fmt.Errorf("invalid site name")
 	}
+	if op == "restart" || op == "start" {
+		if err := AppsHeld(); err != nil {
+			return err
+		}
+	}
 	unit := UnitName(app, site)
-	if fileExists(filepath.Join("/etc/systemd/system", CronUnit(app, site)+".timer")) {
+	if fileExists(filepath.Join(config.UnitsDir, CronUnit(app, site)+".timer")) {
 		if op != "restart" && op != "remove" {
 			return fmt.Errorf("%s is a cron job: use run now (restart) or remove", site)
 		}
@@ -209,6 +234,7 @@ type SiteInfo struct {
 	Running  bool   `json:"running"`
 	Live     bool   `json:"live"`
 	Refused  string `json:"refused,omitempty"` // why it may not use its address; empty when it isn't live for another reason
+	Failed   string `json:"failed,omitempty"`  // why nook couldn't publish it; empty when it's only waiting
 	Port     string `json:"port"`
 	Active   string `json:"ActiveState,omitempty"`
 	Sub      string `json:"SubState,omitempty"`
@@ -225,6 +251,8 @@ type SiteInfo struct {
 	Checking bool   `json:"checking,omitempty"` // it hasn't answered yet
 	Problem  string `json:"healthError,omitempty"`
 	Strict   bool   `json:"strict,omitempty"` // its nook.json turned on the syscall filter
+
+	published publishing.Status
 }
 
 type AppInfo struct {
@@ -243,6 +271,15 @@ type AppInfo struct {
 	Changed   int64        `json:"changed"`  // unix time a site of it last changed (a deploy swaps a site's folder in)
 	Ports     []PublicPort `json:"ports"`    // public ports granted to it
 	PortsAsk  []PublicPort `json:"portsAsk"` // public ports its sites ask for and don't have
+	Moving    *AppMoving   `json:"moving,omitempty"`
+	DataTo    string       `json:"dataTo,omitempty"` // the provider its data is moving to, while the app is stopped for that
+}
+
+// AppMoving is this server's side of an app's move that isn't over.
+type AppMoving struct {
+	State   appMoveState `json:"state"`
+	Other   string       `json:"other"`
+	Problem string       `json:"problem,omitempty"`
 }
 
 func mb(v string) string {
@@ -260,13 +297,15 @@ func (h *Host) Overview() map[string]any {
 	var apps []AppInfo
 	for _, a := range Apps() {
 		u, _ := LookupApp(a)
-		text, _ := os.ReadFile(filepath.Join(config.CaddyAppsDir, a+".caddy"))
-		live, red := caddyfile.Hosts(string(text))
-		liveSet := map[string]bool{}
-		for _, l := range live {
-			liveSet[l] = true
+		_, red := caddyfile.Hosts(appConfig(a))
+		record, _ := publishing.Read(a)
+		info := AppInfo{Name: a, Watcher: watcherState(a), Redirects: red, Sites: []SiteInfo{}, Grants: [][]string{}, Login: AppLogin(a), Ports: orEmpty(GrantedPorts(a)), PortsAsk: orEmpty(askedPorts(a))}
+		if move := readAppMove(a); move.State.active() {
+			info.Moving = &AppMoving{State: move.State, Other: move.Other, Problem: move.Problem}
 		}
-		info := AppInfo{Name: a, Redirects: red, Sites: []SiteInfo{}, Grants: [][]string{}, Login: AppLogin(a), Ports: orEmpty(GrantedPorts(a)), PortsAsk: orEmpty(askedPorts(a))}
+		if move, ok := readMigration(a); ok && move.State.holds() {
+			info.DataTo = move.To
+		}
 		if info.Redirects == nil {
 			info.Redirects = []string{}
 		}
@@ -277,7 +316,6 @@ func (h *Host) Overview() map[string]any {
 			if st, err := sites.stat(); err == nil {
 				info.Changed = max(st.Mtim.Sec, st.Ctim.Sec)
 			}
-			others := otherCaddyFiles(a)
 			for _, s := range sites.names() {
 				if strings.HasPrefix(s, ".") {
 					continue
@@ -288,8 +326,10 @@ func (h *Host) Overview() map[string]any {
 				}
 				info.Changed = max(info.Changed, st.Mtim.Sec, st.Ctim.Sec)
 				si := SiteInfo{Name: s, Host: names.HostOf(s, h.S.BaseDomain), Kind: "static"}
-				si.Live = liveSet[si.Host]
-				timer := filepath.Join("/etc/systemd/system", CronUnit(a, s)+".timer")
+				if version, err := publishing.FolderVersion(sites.fd, s); err == nil {
+					si.published = record.Of(s, version)
+				}
+				timer := filepath.Join(config.UnitsDir, CronUnit(a, s)+".timer")
 				if t, err := os.ReadFile(timer); err == nil {
 					si.Kind, si.Host = "cron", ""
 					for _, l := range strings.Split(string(t), "\n") {
@@ -300,17 +340,14 @@ func (h *Host) Overview() map[string]any {
 					si.Strict = unitKey(CronUnit(a, s)+".service", "X-Nook-Sandbox") == "strict"
 				} else if run, err := sites.lstatIn(s, "run"); err == nil && isFile(run) && run.Mode&0o111 != 0 {
 					si.Running, si.Kind = true, "web"
-					if u, err := os.ReadFile(filepath.Join("/etc/systemd/system", UnitName(a, s))); err == nil && !strings.Contains(string(u), "SITE_HOST=") {
-						si.Kind, si.Host, si.Live = "service", "", false
+					if u, err := os.ReadFile(filepath.Join(config.UnitsDir, UnitName(a, s))); err == nil && !strings.Contains(string(u), "SITE_HOST=") {
+						si.Kind, si.Host = "service", ""
 					}
 					si.Health = SiteHealthPath(a, s)
 					si.Strict = unitKey(UnitName(a, s), "X-Nook-Sandbox") == "strict"
 					if manifestAsksLogin(u, sites, s) {
 						info.LoginApp = true
 					}
-				}
-				if si.Host != "" && !si.Live {
-					si.Refused = h.refuse(a, si.Host, dashboardHost, gl, others)
 				}
 				if port := PortOf(a, s); port > 0 {
 					si.Port = strconv.Itoa(port)
@@ -327,6 +364,7 @@ func (h *Host) Overview() map[string]any {
 	units := UnitsProps(append(overviewUnits(apps), "caddy.service"), overviewProps...)
 	for i := range apps {
 		apps[i].addUnits(units)
+		h.addPublished(&apps[i], units["caddy.service"]["InvocationID"], dashboardHost, gl)
 	}
 	siteHealth.fill(apps, quickAnswer)
 	free, _ := Run("free", "-m")
@@ -338,6 +376,7 @@ func (h *Host) Overview() map[string]any {
 	return map[string]any{
 		"baseDomain": h.S.BaseDomain,
 		"apps":       apps,
+		"move":       readMoveState(),
 		"system":     map[string]string{"free": free, "df": df, "caddy": caddy},
 		"defaults":   map[string]string{"memory": h.S.MemoryMax, "cpu": h.S.CPUQuota, "tasks": h.S.TasksMax},
 	}

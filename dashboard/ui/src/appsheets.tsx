@@ -1,6 +1,6 @@
 import { Show, createSignal, untrack } from "solid-js";
 import { runCmd } from "./api";
-import { SiteBadge, cpuPct, mb, type App, type Site } from "./apps";
+import { SiteBadge, capitalized, cpuPct, mb, type App, type Site } from "./apps";
 import { reloadTrends } from "./appcharts";
 import { Confirm, Field, Sheet } from "./components";
 import { directory, setListed } from "./directory";
@@ -22,7 +22,7 @@ export function SiteSheet(props: { app: string; site?: Site; onClose: () => void
           <div class="stack">
             <p class="cmd-line"><SiteBadge site={s()} /> <span class="text-secondary">{kindTitle[s().kind]}</span></p>
             <Show when={s().host && !s().live}>
-              <Show when={s().refused} fallback={<div class="note note-warn"><span>This isn't live yet: nook is still working on earlier changes. If this doesn't clear, <a class="link" href={`/apps/${props.app}/sync-log`}>the deploy history</a> says why.</span></div>}><div class="note note-bad"><span>{props.app}: {s().refused}.</span></div></Show>
+              <Show when={s().refused} fallback={<Show when={s().failed} fallback={<div class="note note-warn"><span>This isn't live yet: nook is publishing it now, or finishing earlier changes first. If this doesn't clear, <a class="link" href={`/apps/${props.app}/sync-log`}>the deploy history</a> says why.</span></div>}><div class="note note-bad"><span>This didn't go live. {capitalized(s().failed!)}.</span></div></Show>}><div class="note note-bad"><span>{props.app}: {s().refused}.</span></div></Show>
             </Show>
             <dl class="facts">
               <Show when={s().kind === "cron"}><dt>Schedule</dt><dd class="mono">{s().schedule}</dd><dt>Next</dt><dd>{s().next && s().next !== "n/a" ? s().next : "not scheduled"}</dd><dt>Last run</dt><dd>{s().last && s().last !== "n/a" ? `${s().last} (${s().result})` : "never"}</dd></Show>

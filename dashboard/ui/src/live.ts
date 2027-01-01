@@ -1,47 +1,59 @@
 import { createEffect, createSignal, createStore, onCleanup, reconcile, type Accessor } from "solid-js";
 import { checkAccess, server as acting } from "./api";
+import { isLost, nextConnection, retryWait, type ConnectionEvent, type ConnectionState } from "./live-connection";
 
 // Live values over one websocket per tab (internal/web/live.go): subscribe to a topic, get its value now and
 // again whenever it changes, until the subscribing component goes. The socket reconnects on its own (1 s, then
 // doubling to 15 s) and subscribes again; a subscription the server ended (an error) is tried again in 3 s.
 
 type Msg = { t: string; id: string; data?: unknown; text?: string; error?: string; closed?: boolean };
-type Sub = { topic: string; params: Record<string, string>; server: string; onData: (d: any) => void; onAppend?: (t: string) => void; onError: (e: string) => void };
+type Sub = { topic: string; params: Record<string, string>; server: string; onData: (d: any) => void; onAppend?: (t: string) => void; onError: (e: string) => void; onDrop: () => void };
 
 const subs = new Map<string, Sub>();
-let sock: WebSocket | null = null;
-let ready = false;
-let backoff = 1000;
+let sock: WebSocket | undefined;
+let waitTimer: ReturnType<typeof setTimeout> | undefined;
 let nextId = 1;
-let dropped = false;
+let connection: ConnectionState = { name: "idle" }; // not a signal: what's sent next depends on it at once
+const [lost, setLost] = createSignal(false, { ownedWrite: true }); // a page subscribes as it's made
+/** The connection dropped and couldn't be had back yet, so what's on screen may be old. */
+export const connectionLost = lost;
 let pagesOpen = 0; // pages that need a login
 const reconnected: (() => void)[] = [];
 /** fn runs each time the socket comes back after dropping: nook-web restarted (an update, say). */
 export const onReconnect = (fn: () => void) => { reconnected.push(fn); };
 
-const send = (m: object) => { if (sock && ready) sock.send(JSON.stringify(m)); };
+const send = (m: object) => { if (connection.name === "open") sock!.send(JSON.stringify(m)); };
 const subMsg = (id: string, s: Sub) => ({ t: "sub", id, topic: s.topic, params: s.params, server: s.server || undefined });
+
+function moveConnection(event: ConnectionEvent) {
+  const before = connection;
+  const now = nextConnection(before, event);
+  if (now === before) return;
+  connection = now;
+  setLost(isLost(now));
+  clearTimeout(waitTimer);
+  if (now.name === "connecting") connect();
+  if (now.name === "waiting") waitTimer = setTimeout(() => moveConnection({ name: "wait over", wanted: wanted() }), retryWait(now.failedTries));
+  if (now.name === "open") {
+    for (const [id, s] of subs) send(subMsg(id, s));
+    if (before.name === "connecting" && before.again) for (const fn of reconnected) fn();
+  }
+  if (before.name === "open") for (const s of subs.values()) s.onDrop();
+}
 
 const wanted = () => subs.size > 0 || pagesOpen > 0;
 
 /** Keep the socket for as long as the calling component is there: the server ends it when this login ends. */
 export function keepConnected() {
   pagesOpen++;
-  connect();
+  moveConnection({ name: "subscribed" });
   onCleanup(() => { pagesOpen--; });
 }
 
 function connect() {
-  if (sock || !wanted()) return;
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/ws`);
   sock = ws;
-  ws.onopen = () => {
-    ready = true;
-    backoff = 1000;
-    for (const [id, s] of subs) send(subMsg(id, s));
-    if (dropped) for (const fn of reconnected) fn();
-    dropped = false;
-  };
+  ws.onopen = () => moveConnection({ name: "opened" });
   ws.onmessage = (e) => {
     let m: Msg;
     try { m = JSON.parse(e.data); } catch { return; }
@@ -55,11 +67,7 @@ function connect() {
     }
   };
   ws.onclose = () => {
-    if (ready) dropped = true;
-    sock = null;
-    ready = false;
-    if (wanted()) setTimeout(connect, backoff);
-    backoff = Math.min(backoff * 2, 15_000);
+    moveConnection({ name: "closed", wanted: wanted() });
     checkAccess();
   };
 }
@@ -67,17 +75,21 @@ function connect() {
 function subscribe(s: Sub) {
   const id = String(nextId++);
   subs.set(id, s);
-  if (ready) send(subMsg(id, s));
-  else connect();
+  if (connection.name === "open") send(subMsg(id, s));
+  else moveConnection({ name: "subscribed" });
   return {
     stop: () => { subs.delete(id); send({ t: "unsub", id }); },
     poke: () => send({ t: "poke", id }),
   };
 }
 
+export type Freshness = "loading" | "live" | "stale";
+
 export type Live<T> = {
   data: Accessor<T | undefined>;
   error: Accessor<string>;
+  /** Whether what's here is kept up to date: not while the connection is down, or the server can't give it. */
+  freshness: Accessor<Freshness>;
   /** Read it again now (after a change made from this tab). */
   poke: () => void;
   /** Subscribe again: a fresh snapshot (a log's status). */
@@ -104,18 +116,20 @@ export function liveRows<T extends object>(topic: string, params?: () => Record<
 export function live<T>(topic: string, params?: () => Record<string, string> | undefined, opts: { server?: string; onAppend?: (t: string) => void; onValue?: (value: T) => void } = {}): Live<T> {
   const [data, setData] = createSignal<T>();
   const [error, setError] = createSignal("");
+  const [freshness, setFreshness] = createSignal<Freshness>("loading");
   const [gen, setGen] = createSignal(0);
   let cur: ReturnType<typeof subscribe> | undefined;
   createEffect(() => { gen(); return params ? params() : {}; }, (p) => {
     if (!p) return;
     const subscription = subscribe({
       topic, params: p, server: opts.server ?? acting,
-      onData: (d) => { setError(""); setData(() => d as T); opts.onValue?.(d as T); },
+      onData: (d) => { setError(""); setFreshness("live"); setData(() => d as T); opts.onValue?.(d as T); },
       onAppend: opts.onAppend,
-      onError: (e) => setError(e),
+      onError: (e) => { setError(e); setFreshness("stale"); },
+      onDrop: () => setFreshness("stale"),
     });
     cur = subscription;
     return () => { subscription.stop(); cur = undefined; };
   });
-  return { data, error, poke: () => cur?.poke(), restart: () => setGen((g) => g + 1) };
+  return { data, error, freshness, poke: () => cur?.poke(), restart: () => setGen((g) => g + 1) };
 }

@@ -6,11 +6,11 @@ import { capitalized, memoryText } from "../apps";
 import { AppNameInput, Field, PageHead, Sheet, StatusBadge, Confirm, useLeave } from "../components";
 import { listOf } from "../format";
 import { serviceName } from "../services";
+import { shownPhase, type Phase } from "../store-phase";
 import { JobProgress, jobFor, jobLine, jobs, running, watchJobs } from "../storejobs";
 
 // Requests this page has in flight, so polling runs every second from the click, before the job file exists.
 const [busy, setBusy] = createSignal(0);
-type Phase = "form" | "running" | "done" | "failed";
 
 type EnvField = { key: string; desc?: string; default?: string; secret?: boolean; required?: boolean };
 type Image = { path: string; sha256: string; alt?: string; width?: number; height?: number };
@@ -337,7 +337,8 @@ function AppDetail(props: { app: CatalogApp; all: CatalogApp[]; installed: boole
   );
 }
 
-// run starts a store request with its progress in the sheet; the request's own output shows if it fails.
+// run starts a store request with its progress in the sheet; the request's own output shows if it fails. Once nook
+// has it in hand, the job says how it ends.
 async function run(path: string, body: unknown, poll: () => void, setPhase: (p: Phase) => void, setOut: (s: string) => void) {
   setPhase("running");
   setOut("");
@@ -348,12 +349,13 @@ async function run(path: string, body: unknown, poll: () => void, setPhase: (p: 
   setBusy((n) => n - 1);
   poll();
   setOut(r.out);
-  setPhase(r.ok ? "done" : "failed");
+  setPhase(r.ok ? "following" : "failed");
   return r.ok;
 }
 
 function InstalledSheet(props: { row?: Row; onClose: () => void; onDone: () => void; poll: () => void }) {
-  const [phase, setPhaseNow] = createSignal<Phase>("form");
+  const [requested, setPhaseNow] = createSignal<Phase>("form");
+  const [before, setBefore] = createSignal<string>();
   const [out, setOutNow] = createSignal("");
   const [target, setTarget] = createSignal("");
   const [installingPkgs, setInstallingPkgs] = createSignal(false);
@@ -362,6 +364,7 @@ function InstalledSheet(props: { row?: Row; onClose: () => void; onDone: () => v
   // an update the daily check started, or one started before the sheet was closed, shows here too, and stays
   // shown once it finishes until the sheet closes
   const job = () => props.row && jobFor(props.row.app);
+  const phase = () => shownPhase(requested(), job(), before());
   const [watching, setWatching] = createSignal(false);
   createEffect(() => running(job()), (isRunning) => { if (isRunning) setWatching(true); });
   const close = () => { session++; setPhaseNow("form"); setWatching(false); props.onClose(); };
@@ -375,9 +378,9 @@ function InstalledSheet(props: { row?: Row; onClose: () => void; onDone: () => v
           <Show when={!showing()} fallback={
             <div class="stack">
               <p class="update-versions"><span class="mono">{job()?.from ?? r().version}</span> <span aria-hidden="true">→</span> <strong class="mono">{job()?.to ?? target()}</strong></p>
-              <JobProgress job={job()?.to === (target() || job()?.to) ? job() : undefined} />
+              <JobProgress job={requested() !== "form" && job()?.started === before() ? undefined : job()} />
               <Show when={ended()}><p class="note">{r().app} is now on {job()?.to ?? target()}.</p></Show>
-              <Show when={phase() === "failed" && out()}><pre class="output">{out()}</pre></Show>
+              <Show when={requested() === "failed" && out()}><pre class="output">{out()}</pre></Show>
               <Show when={running(job()) || phase() === "running"}><p class="hint">You can close this. It keeps going, and the Store shows how far it is.</p></Show>
             </div>
           }>
@@ -396,7 +399,7 @@ function InstalledSheet(props: { row?: Row; onClose: () => void; onDone: () => v
               <div class="note note-warn"><span>{r().name} needs some Debian packages that aren't on this server.</span></div>
             </Show>
             <Show when={r().available && r().needsNook}><NeedsNook name={`${r().name} ${r().latest}`} version={r().needsNook!} /></Show>
-            <Show when={r().lastError}><div class="note note-bad">The last update didn't work, so nook went back to {r().version}. What went wrong: {r().lastError}</div></Show>
+            <Show when={r().lastError}><div class="note note-bad">The last update went wrong. {r().lastError}</div></Show>
             <Field label="Updates" hint={policyHint[r().policy]}>
               <select class="select" onChange={async (e) => {
                 const p = e.currentTarget.value;
@@ -408,7 +411,7 @@ function InstalledSheet(props: { row?: Row; onClose: () => void; onDone: () => v
             </Field>
             <div class="actions-grid">
               <Show when={r().available && !r().needsNook}>
-                <button class="btn" onClick={async () => { const a = r().app; setTarget(r().latest); await run(`/api/store/${a}/update`, {}, props.poll, guard(setPhaseNow), guard(setOutNow)); props.onDone(); }}>Update to {r().latest}</button>
+                <button class="btn" onClick={async () => { const a = r().app; setTarget(r().latest); setBefore(jobFor(a)?.started); await run(`/api/store/${a}/update`, {}, props.poll, guard(setPhaseNow), guard(setOutNow)); props.onDone(); }}>Update to {r().latest}</button>
               </Show>
               <Show when={r().serverPackages?.some((p) => !p.installed)}>
                 <button class="btn" disabled={installingPkgs()} onClick={async () => {
@@ -433,7 +436,8 @@ function InstalledSheet(props: { row?: Row; onClose: () => void; onDone: () => v
 }
 
 function InstallSheet(props: { app: CatalogApp | null; onClose: () => void; onDone: () => void; taken: Set<string>; used: Set<string>; poll: () => void }) {
-  const [phase, setPhaseNow] = createSignal<Phase>("form");
+  const [requested, setPhaseNow] = createSignal<Phase>("form");
+  const [before, setBefore] = createSignal<string>();
   const [out, setOutNow] = createSignal("");
   const [name, setName] = createSignal("");
   let session = 0;
@@ -442,7 +446,8 @@ function InstallSheet(props: { app: CatalogApp | null; onClose: () => void; onDo
   const close = () => { session++; const ok = phase() === "done"; setPhaseNow("form"); props.onClose(); if (ok) props.onDone(); };
   const [major, setMajor] = createSignal("");
   const pick = () => major() || (props.app?.versions ?? []).slice(-1)[0] || "";
-  const job = () => { const j = jobFor(name()); return j && j.action === "install" && (j.to === props.app?.version || j.to === pick()) ? j : undefined; };
+  const job = () => { const j = jobFor(name()); return j && j.action === "install" && j.started !== before() ? j : undefined; };
+  const phase = () => shownPhase(requested(), job(), before());
   // an app with majors installs each as its own app: postgres-17
   // another copy of an app (a second PocketBase) gets the first number free for both its app and its site:
   // pocketbase-2 at pocketbase-2.<domain>, then -3, and so on
@@ -468,7 +473,7 @@ function InstallSheet(props: { app: CatalogApp | null; onClose: () => void; onDo
               <p class="update-versions"><strong>{name()}</strong> <span class="mono">{a().version}</span></p>
               <JobProgress job={job()} />
               <Show when={phase() === "done"}><p class="note">{props.app!.name} is installed. You'll find it on Apps as {name()}.</p></Show>
-              <Show when={phase() === "failed" && out()}><pre class="output">{out()}</pre></Show>
+              <Show when={requested() === "failed" && out()}><pre class="output">{out()}</pre></Show>
               <Show when={phase() === "running"}><p class="hint">You can close this. It keeps going, and the Store shows how far it is.</p></Show>
             </div>
           }>
@@ -480,6 +485,7 @@ function InstallSheet(props: { app: CatalogApp | null; onClose: () => void; onDo
             for (const fld of app.env ?? []) env[fld.key] = String(f.get(`env.${fld.key}`) ?? "");
             const body = { catalog: app.catalog, id: app.id, app: String(f.get("app")), site: String(f.get("site")), policy: String(f.get("policy")), version: app.versions?.length ? pick() : "", set: env };
             setName(body.app);
+            setBefore(jobFor(body.app)?.started);
             await run("/api/store/install", body, props.poll, guard(setPhaseNow), guard(setOutNow));
           }}>
             <Show when={a().official} fallback={

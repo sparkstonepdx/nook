@@ -19,12 +19,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/sparkstonepdx/nook/internal/config"
+	"github.com/sparkstonepdx/nook/internal/publishing"
 	"github.com/sparkstonepdx/nook/internal/update"
 )
 
@@ -257,62 +258,36 @@ func buildSitePackage(a CatalogApp, bin *os.File, w io.Writer) error {
 	return zw.Close()
 }
 
-// deployPackage publishes the package file pkg as app's site, as the app user (the deploy API's path).
-func deployPackage(app, site, pkg string) (string, error) {
+// newAppWait is how long an install stays to see whether its app may use its address. After that it's only waiting. (A var for tests.)
+var newAppWait = 30 * time.Second
+
+// placeNewApp puts a new app's saved package in place as its site, and returns the folder's version. It fails when the
+// site can't go live, and not when it only hasn't yet.
+func placeNewApp(app, site, saved string) (string, error) {
 	u, err := LookupApp(app)
 	if err != nil {
 		return "", err
 	}
-	f, err := os.Open(pkg)
-	if err != nil {
-		return "", err
+	staged := stagePackage(u, site, saved)
+	if staged.name != updateStaged {
+		return "", errors.New(staged.why)
 	}
-	defer f.Close()
-	s := config.Load()
-	if out, err := u.asAppIn(f, 64<<10, "internal-unpack", site, strconv.FormatInt(s.SiteMaxBytes, 10)); err != nil {
-		return "", fmt.Errorf("%s", cmp.Or(strings.TrimSpace(string(out)), err.Error()))
+	if swapped := swapPackage(u, site, pendingUpdate{Version: staged.version, Before: staged.before}); swapped.name != updateSwapped {
+		return "", errors.New(cmp.Or(swapped.why, "other files were deployed to it"))
 	}
-	out, err := u.asAppIn(nil, 64<<10, "site", "deploy", "--move", filepath.Join(u.Home, "builds", site), site)
-	return strings.TrimSpace(string(out)), err
+	status := publishing.Await(app, filepath.Join(u.Home, sitesFolder, site), newAppWait)
+	if answer := status.State.Answer(); answer == publishing.AnswerRefused || answer == publishing.AnswerFailed {
+		return "", errors.New(status.Reason())
+	}
+	return staged.version, nil
 }
 
-// savePackage keeps a copy of the package for rollbacks.
-func savePackage(app, version, pkg string) {
-	dir := storeDir(app)
-	os.MkdirAll(dir, 0o700)
-	in, err := os.Open(pkg)
-	if err != nil {
-		return
-	}
-	defer in.Close()
-	tmp, err := os.CreateTemp(dir, ".save-")
-	if err != nil {
-		return
-	}
-	defer os.Remove(tmp.Name())
-	_, err = io.Copy(tmp, in)
-	if cerr := tmp.Close(); err == nil && cerr == nil {
-		os.Chmod(tmp.Name(), 0o600)
-		os.Rename(tmp.Name(), filepath.Join(dir, safeVersion(version)+".tgz"))
-	}
-}
-
-// loadPackage is the saved package file for version, if there is one.
-func loadPackage(app, version string) (string, error) {
-	p := filepath.Join(storeDir(app), safeVersion(version)+".tgz")
-	_, err := os.Stat(p)
-	return p, err
-}
-
+// prunePackages removes app's saved packages except these files.
 func prunePackages(app string, keep ...string) {
-	want := map[string]bool{}
-	for _, k := range keep {
-		want[safeVersion(k)+".tgz"] = true
-	}
 	entries, _ := os.ReadDir(storeDir(app))
-	for _, e := range entries {
-		if !want[e.Name()] {
-			os.Remove(filepath.Join(storeDir(app), e.Name()))
+	for _, entry := range entries {
+		if !slices.Contains(keep, entry.Name()) {
+			os.Remove(filepath.Join(storeDir(app), entry.Name()))
 		}
 	}
 }

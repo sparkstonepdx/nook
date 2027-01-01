@@ -2,6 +2,7 @@ import { Show, createSignal } from "solid-js";
 import { createResource } from "../resource";
 import { api, runCmd } from "../api";
 import { Confirm, Field, PageHead, StatusBadge } from "../components";
+import { saveTyped } from "../save-typed";
 
 type NotFound = { html: string; custom: boolean; max: number };
 
@@ -12,8 +13,7 @@ export default function NotFoundPage() {
   const text = () => draft() ?? page()?.html ?? "";
   const tooBig = () => new Blob([text()]).size > (page()?.max ?? Infinity);
   const save = async (html: string, title: string) => {
-    await runCmd(title, "/api/not-found", { html });
-    setDraft(null);
+    await saveTyped(text, async () => (await runCmd(title, "/api/not-found", { html })).ok, () => setDraft(null));
     refetch();
   };
 

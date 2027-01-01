@@ -3,25 +3,29 @@ package core
 // What the dashboard's Apps page needs from systemd and from each site's nook.json, read without a process for each.
 
 import (
+	"slices"
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/sparkstonepdx/nook/internal/grants"
+	"github.com/sparkstonepdx/nook/internal/publishing"
 )
 
 var overviewProps = []string{
 	"ActiveState", "SubState", "Result", "MainPID", "NRestarts",
 	"MemoryCurrent", "MemoryMax", "CPUQuotaPerSecUSec", "TasksCurrent", "TasksMax",
 	"NextElapseUSecRealtime", "LastTriggerUSec",
+	"InvocationID", // Caddy's: which run of it is going
 }
 
-func sliceUnit(app string) string   { return "nook-" + app + ".slice" }
-func watcherUnit(app string) string { return "nook-sync@" + app + ".path" }
+func sliceUnit(app string) string { return "nook-" + app + ".slice" }
 
 // overviewUnits is every unit the page shows something about.
 func overviewUnits(apps []AppInfo) []string {
 	var units []string
 	for _, app := range apps {
-		units = append(units, sliceUnit(app.Name), watcherUnit(app.Name))
+		units = append(units, sliceUnit(app.Name))
 		for _, site := range app.Sites {
 			switch {
 			case site.Kind == "cron":
@@ -39,10 +43,6 @@ func (app *AppInfo) addUnits(units map[string]map[string]string) {
 	slice := units[sliceUnit(app.Name)]
 	app.Memory, app.MemoryMax, app.CPU = mb(slice["MemoryCurrent"]), mb(slice["MemoryMax"]), slice["CPUQuotaPerSecUSec"]
 	app.Tasks, app.TasksMax = slice["TasksCurrent"], slice["TasksMax"]
-	app.Watcher = units[watcherUnit(app.Name)]["ActiveState"]
-	if app.Watcher == "" {
-		app.Watcher = "?"
-	}
 	for i := range app.Sites {
 		site := &app.Sites[i]
 		switch {
@@ -52,6 +52,26 @@ func (app *AppInfo) addUnits(units map[string]map[string]string) {
 		case site.Running:
 			unit := units[UnitName(app.Name, site.Name)]
 			site.Active, site.Sub, site.PID, site.Memory, site.Restarts = unit["ActiveState"], unit["SubState"], unit["MainPID"], unit["MemoryCurrent"], unit["NRestarts"]
+		}
+	}
+}
+
+// addPublished fills in which sites Caddy serves in this run of it, and why the others aren't live.
+func (h *Host) addPublished(app *AppInfo, caddyRun, dashboardHost string, granted grants.List) {
+	serving := servedHosts(app.Name, caddyRun)
+	var others map[string]string
+	for i := range app.Sites {
+		site := &app.Sites[i]
+		site.Live = site.Host != "" && slices.Contains(serving, site.Host)
+		if site.Host == "" || site.Live {
+			continue
+		}
+		if others == nil {
+			others = otherCaddyFiles(app.Name)
+		}
+		site.Refused = h.refuse(app.Name, site.Host, dashboardHost, granted, others)
+		if site.published.State.Answer() == publishing.AnswerFailed {
+			site.Failed = site.published.Reason()
 		}
 	}
 }
