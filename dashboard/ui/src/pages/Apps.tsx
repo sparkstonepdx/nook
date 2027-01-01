@@ -1,5 +1,4 @@
-import { A } from "@solidjs/router";
-import { For, Show, createEffect, createSignal, on, onMount } from "solid-js";
+import { For, Show, createEffect, createSignal, onSettled } from "solid-js";
 import { api, onServer, server, setResult, type CmdResult } from "../api";
 import { appIssues, capitalized, goingLive, isMoving, mainSiteOf, siteIssue, siteState, sortedSites, watcherStopped, webServerUp, type App, type Overview } from "../apps";
 import { AppNameInput, Field, PageHead, Sheet, TokenBox } from "../components";
@@ -22,9 +21,9 @@ export default function Apps() {
   const moves = createAppMoves();
   const after = async (done?: Promise<unknown>) => { await done; overview.poke(); };
   const [creating, setCreating] = createSignal(false);
-  onMount(loadDirectory);
+  onSettled(() => { void loadDirectory(); });
   const listed = () => !!overview.data();
-  createEffect(on(listed, (ready) => { if (ready) loadOtherPages(); }));
+  createEffect(listed, (ready) => { if (ready) loadOtherPages(); });
 
   const waitingOn = (app: App) => waitingFor(services.view(), app.name).find((request) => !request.optional);
   const needsPerson = (app: App) => appIssues(app) > 0 || app.portsAsk.length > 0 || !!waitingOn(app);
@@ -45,7 +44,7 @@ export default function Apps() {
               <NeedsYou apps={data().apps} move={data().move} webServerRunning={webServerUp(data().system.caddy)} headroom={headroom.data()} services={services} moves={moves} after={after} />
               <section class="section">
                 <h2>Your apps</h2>
-                <Show when={data().apps.length} fallback={<p class="empty">No apps yet. Make one with New app, or pick one from the <A class="link" href="/store">Store</A>.</p>}>
+                <Show when={data().apps.length} fallback={<p class="empty">No apps yet. Make one with New app, or pick one from the <a class="link" href="/store">Store</a>.</p>}>
                   <ul class="app-cards">
                     <For each={sorted()}>{(app) => <AppCard app={app} waitingOn={waitingOn(app)?.interface} usedBy={usedBy(app)} arrivals={overview.arrivals()} />}</For>
                   </ul>
@@ -54,7 +53,7 @@ export default function Apps() {
               <OtherServersApps />
             </div>
             <section class="section home-server">
-              <div class="page-head"><h2>Server</h2><div class="page-actions"><A class="link" href="/server">More</A></div></div>
+              <div class="page-head"><h2>Server</h2><div class="page-actions"><a class="link" href="/server">More</a></div></div>
               <Show when={headroom.data()?.resources.length} fallback={<p class="empty">{headroom.error() || "Measuring…"}</p>}>
                 <Meters resources={headroom.data()!.resources} />
               </Show>
@@ -89,8 +88,8 @@ function AppCard(props: { app: App; waitingOn?: string; usedBy: number; arrivals
     <li class="app-card">
       <AppIcon app={props.app} />
       <span class="app-card-text">
-        <A class="app-card-name" href={`/apps/${props.app.name}`}>{props.app.name}</A>
-        <small classList={{ "text-error": !!problem() && !onlyWaiting() }}>{problem() || detail()}</small>
+        <a class="app-card-name" href={`/apps/${props.app.name}`}>{props.app.name}</a>
+        <small class={{ "text-error": !!problem() && !onlyWaiting() }}>{problem() || detail()}</small>
       </span>
       <Show when={site()}>
         {(open) => (
@@ -122,7 +121,7 @@ function NewApp(props: { open: boolean; defaults: Overview["defaults"]; onClose:
   };
   return (<>
     <Sheet open={!!created()} title={`Created ${created()?.app ?? ""}`} onClose={() => setCreated(null)}
-      footer={<><button class="btn btn-secondary" onClick={() => setCreated(null)}>Done</button><Show when={created()?.on !== server} fallback={<A class="btn" href={`/apps/${created()?.app}/deploy`}>Setup instructions</A>}>
+      footer={<><button class="btn btn-secondary" onClick={() => setCreated(null)}>Done</button><Show when={created()?.on !== server} fallback={<a class="btn" href={`/apps/${created()?.app}/deploy`}>Setup instructions</a>}>
         {/* another server: a full load, since the page acts on one server per load */}
         <a class="btn" href={onServer(`/apps/${created()?.app}/deploy`, created()?.on)}>Setup instructions</a>
       </Show></>}>

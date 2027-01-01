@@ -1,4 +1,5 @@
-import { For, Show, createEffect, createMemo, createResource, createSignal, onCleanup, untrack } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onSettled, untrack } from "solid-js";
+import { createResource } from "../resource";
 import { api, runCmd, server } from "../api";
 import { live } from "../live";
 import { LinkedServers, current, links } from "../links";
@@ -22,10 +23,10 @@ export default function Server() {
   const [range, setRange] = createSignal<"24h" | "7d" | "30d">("24h");
   const h = live<Headroom>("headroom", () => ({ range: range() }));
   // the range the figures on screen are for: while a new one loads the last stay, dimmed (no flash, no jump)
-  const [shownRange, setShownRange] = createSignal(range());
-  createEffect(() => { if (h.data()?.series) setShownRange(untrack(range)); });
-  const data = Object.assign(() => h.data(), { get loading() { return shownRange() !== range(); } });
-  const view = createMemo<Headroom | undefined>((prev) => data() ?? prev);
+  const [shownRange, setShownRange] = createSignal<"24h" | "7d" | "30d">("24h");
+  createEffect(h.data, (read) => { if (read?.series) setShownRange(untrack(range)); });
+  const changingRange = () => shownRange() !== range();
+  const view = createMemo<Headroom | undefined>((prev) => h.data() ?? prev);
   const [hover, setHover] = createSignal<number | null>(null); // a time, shared by the three charts
 
   const [domains, { refetch: refetchDomains }] = createResource(() => api<Domains>("/api/domains"));
@@ -73,12 +74,12 @@ export default function Server() {
                   <h2>History</h2>
                   <div class="page-actions">
                     <div class="seg" role="group" aria-label="Range">
-                      <For each={["24h", "7d", "30d"] as const}>{(r) => <button type="button" aria-pressed={range() === r} classList={{ on: range() === r }} onClick={() => setRange(r)}>{{ "24h": "Day", "7d": "Week", "30d": "Month" }[r]}</button>}</For>
+                      <For each={["24h", "7d", "30d"] as const}>{(r) => <button type="button" aria-pressed={range() === r ? "true" : "false"} class={{ on: range() === r }} onClick={() => setRange(r)}>{{ "24h": "Day", "7d": "Week", "30d": "Month" }[r]}</button>}</For>
                     </div>
                   </div>
                 </div>
                 <Show when={enoughHistory()} fallback={<p class="empty">It fills in as nook takes a reading every 5 minutes.</p>}>
-                  <div class="charts" classList={{ loading: data.loading }}>
+                  <div class={["charts", { loading: changingRange() }]}>
                     <For each={current().series}>{(s) => <LineChart series={s} hover={hover()} setHover={setHover} range={range()} />}</For>
                   </div>
                   <ChartTable series={current().series} />
@@ -174,6 +175,11 @@ function LineChart(props: { series: Series; hover: number | null; setHover: (t: 
     const t = t0() + ((px - padL) / (W() - padL - padR)) * (t1() - t0());
     props.setHover(Math.max(t0(), Math.min(t1(), t)));
   };
+  onSettled(() => {
+    const ro = new ResizeObserver(() => setW(Math.max(160, svg.clientWidth)));
+    ro.observe(svg);
+    return () => ro.disconnect();
+  });
   return (
     <figure class="chart">
       <figcaption>
@@ -181,7 +187,7 @@ function LineChart(props: { series: Series; hover: number | null; setHover: (t: 
         <strong>{(nearest() ?? last())?.v.toFixed(0)}{props.series.unit}</strong>
         <Show when={nearest()}>{(n) => <small>{fmtTime(n().t, props.range)}</small>}</Show>
       </figcaption>
-      <svg ref={(el) => { svg = el; const ro = new ResizeObserver(() => setW(Math.max(160, el.clientWidth))); ro.observe(el); onCleanup(() => ro.disconnect()); }} viewBox={`0 0 ${W()} ${H}`} height={H} role="img" aria-label={`${props.series.name}, ${fmtTime(t0(), props.range)} to ${fmtTime(t1(), props.range)}`}
+      <svg ref={svg} viewBox={`0 0 ${W()} ${H}`} height={H} role="img" aria-label={`${props.series.name}, ${fmtTime(t0(), props.range)} to ${fmtTime(t1(), props.range)}`}
         onPointerMove={move} onPointerDown={move} onPointerLeave={() => props.setHover(null)}>
         <For each={[0, 50, 100]}>{(g) => <><line class="grid" x1={padL} x2={W() - padR} y1={y(g)} y2={y(g)} /><text class="tick" x={padL - 6} y={y(g) + 3}>{g}%</text></>}</For>
         <path class="area" d={area()} />

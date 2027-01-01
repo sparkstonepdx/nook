@@ -1,7 +1,8 @@
-import { A, useLocation, useNavigate } from "@solidjs/router";
+import { useLocation, useNavigate } from "@solidjs/router";
 import { ServerPick } from "./links";
-import { For, Show, createEffect, createMemo, createResource, createSignal, onCleanup, onMount, type JSX } from "solid-js";
-import { Portal } from "solid-js/web";
+import { For, Show, createEffect, createMemo, createSignal, flush, onSettled } from "solid-js";
+import { createResource } from "./resource";
+import { Portal, type JSX } from "@solidjs/web";
 import { Ansi } from "./ansi";
 import { askLater, install, installPrompt, isAndroid, isIOS, markInstalled, shouldAskInstall } from "./install";
 import { connectionLost } from "./live";
@@ -26,7 +27,7 @@ export function Nav() {
   return (
     <>
       <header class="navbar navbar-flush top-bar">
-        <A href="/" class="brand"><Logo /></A>
+        <a href="/" class="brand"><Logo /></a>
         <OverflowNav class="menubar wide-only" link="nav-link" />
         <div class="navbar-end">
           <ServerPick />
@@ -77,7 +78,7 @@ function OverflowNav(props: { class: string; link: string; icons?: boolean; up?:
     if (n < links.length && i >= n) idx[n - 1] = i;
     return new Set(idx);
   });
-  onMount(() => {
+  onSettled(() => {
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(nav);
@@ -86,18 +87,18 @@ function OverflowNav(props: { class: string; link: string; icons?: boolean; up?:
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
     document.addEventListener("pointerdown", away);
     document.addEventListener("keydown", esc);
-    onCleanup(() => { ro.disconnect(); document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", esc); });
+    return () => { ro.disconnect(); document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", esc); };
   });
-  createEffect(() => { location.pathname; setOpen(false); });
+  createEffect(() => location.pathname, () => { setOpen(false); });
   return (
     <nav class={`${props.class} overflow-nav`} aria-label="Sections" ref={nav}>
-      <For each={links}>{(l, i) => <Show when={inBar().has(i())}><A href={l.href} class={props.link} activeClass="" classList={{ "nav-active": isHere(l, location.pathname) }} aria-current={isHere(l, location.pathname) ? "page" : undefined}><Show when={props.icons}><SectionIcon path={l.icon} /></Show>{l.label}</A></Show>}</For>
+      <For each={links}>{(l, i) => <Show when={inBar().has(i())}><a href={l.href} class={[props.link, { "nav-active": isHere(l, location.pathname) }]} aria-current={isHere(l, location.pathname) ? "page" : undefined}><Show when={props.icons}><SectionIcon path={l.icon} /></Show>{l.label}</a></Show>}</For>
       <Show when={inBar().size < links.length}>
         <div class="nav-more">
           <button type="button" class={`${props.link} menu-btn`} aria-label="More sections" aria-haspopup="true" aria-expanded={open() ? "true" : "false"} onClick={() => setOpen(!open())}><MenuIcon /></button>
           <Show when={open()}>
             <div class={`nav-menu${props.up ? " up" : ""}`} role="menu">
-              <For each={links}>{(l, i) => <Show when={!inBar().has(i())}><A href={l.href} role="menuitem" activeClass="" classList={{ "nav-active": isHere(l, location.pathname) }} onClick={() => setOpen(false)}>{l.label}</A></Show>}</For>
+              <For each={links}>{(l, i) => <Show when={!inBar().has(i())}><a href={l.href} role="menuitem" class={{ "nav-active": isHere(l, location.pathname) }} onClick={() => setOpen(false)}>{l.label}</a></Show>}</For>
             </div>
           </Show>
         </div>
@@ -114,13 +115,13 @@ function OverflowNav(props: { class: string; link: string; icons?: boolean; up?:
 // The dock publishes its height as --dock-h so notices and the page's bottom padding sit above it.
 function Dock(props: { children: JSX.Element }) {
   let el!: HTMLDivElement;
-  onMount(() => {
+  onSettled(() => {
     const set = () => document.documentElement.style.setProperty("--dock-h", `${getComputedStyle(el).display === "none" ? 0 : el.offsetHeight}px`);
     const ro = new ResizeObserver(set);
     ro.observe(el);
     window.addEventListener("resize", set);
     set();
-    onCleanup(() => { ro.disconnect(); window.removeEventListener("resize", set); document.documentElement.style.removeProperty("--dock-h"); });
+    return () => { ro.disconnect(); window.removeEventListener("resize", set); document.documentElement.style.removeProperty("--dock-h"); };
   });
   return <div ref={el} class="dock phone-only">{props.children}</div>;
 }
@@ -191,11 +192,12 @@ export function Notices() {
 }
 
 // A sheet slides up from the bottom (centred from 700px). It closes with ×, Escape, Back, or a tap on the
-// backdrop after the first 400 ms. Swipe-to-close is @sparkstone/kit's, which needs Solid 2.
+// backdrop after the first 400 ms. Swipe-to-close is @sparkstone/kit's, which is private.
 // For going to another page as a sheet closes: a page pushed while the step back is on its way would be undone by it.
 export function useLeave() {
   const navigate = useNavigate();
-  return (to: string) => afterSheets(() => navigate(to));
+  // flush: a sheet closed just before this has let go of its history entry by now
+  return (to: string) => { flush(); afterSheets(() => navigate(to)); };
 }
 
 // The mark: an arch with an app inside. The window is a hole, so it sits on any background.
@@ -213,25 +215,25 @@ export function Sheet(props: { open: boolean; title: string; onClose: () => void
   // Only open/closed matters: `open={!!props.app}` would otherwise rerun this (and step Back, closing the
   // sheet) every time the page refreshes its data and hands over a new object.
   const open = createMemo(() => !!props.open);
-  createEffect(() => {
-    if (!open()) return;
+  createEffect(open, (isOpen) => {
+    if (!isOpen) return;
     opened = Date.now();
     const release = pushSheet(() => props.onClose());
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
     window.addEventListener("keydown", onKey);
     document.body.style.overflow = "hidden";
-    onCleanup(() => {
+    return () => {
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = "";
       release();
-    });
+    };
   });
   const close = () => props.onClose();
   return (
     <Show when={props.open}>
       <Portal>
         <div class="sheet-backdrop" onClick={(e) => { if (e.target === e.currentTarget && Date.now() - opened > 400) close(); }}>
-          <div class="sheet" classList={{ "sheet-wide": props.wide }} role="dialog" aria-modal="true" aria-label={props.title}>
+          <div class={["sheet", { "sheet-wide": props.wide }]} role="dialog" aria-modal="true" aria-label={props.title}>
             <div class="sheet-grip" />
             <div class="sheet-header">
               <h2>{props.title}</h2>
@@ -334,7 +336,7 @@ export function ErrorAlert(props: { error?: string }) {
 export function PageHead(props: { title: JSX.Element; back?: { href: string; label: string }; detail?: JSX.Element; children?: JSX.Element }) {
   return (
     <div class="page-head">
-      <Show when={props.back}><div class="back-row"><A class="btn btn-ghost btn-sm back" href={props.back!.href}>‹ {props.back!.label}</A></div></Show>
+      <Show when={props.back}><div class="back-row"><a class="btn btn-ghost btn-sm back" href={props.back!.href}>‹ {props.back!.label}</a></div></Show>
       <h1>{props.title}</h1>
       <Show when={props.detail}><span class="text-secondary">{props.detail}</span></Show>
       <Show when={props.children}><div class="page-actions">{props.children}</div></Show>
@@ -344,7 +346,7 @@ export function PageHead(props: { title: JSX.Element; back?: { href: string; lab
 
 
 export function LinkRow(props: { href: string; label: string; children?: JSX.Element }) {
-  return <li><A class="row" href={props.href}><span class="row-main"><span>{props.label}</span><small>{props.children}</small></span><span class="row-end"><span class="chev">›</span></span></A></li>;
+  return <li><a class="row" href={props.href}><span class="row-main"><span>{props.label}</span><small>{props.children}</small></span><span class="row-end"><span class="chev">›</span></span></a></li>;
 }
 
 export function SheetRow(props: { label: string; onOpen: () => void; children?: JSX.Element }) {

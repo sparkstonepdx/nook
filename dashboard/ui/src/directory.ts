@@ -1,4 +1,5 @@
-import { createResource, createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal } from "solid-js";
+import { createResource } from "./resource";
 import { api } from "./api";
 
 // Every site on the server with its card (from its own web manifest), shared by the launcher and the site sheet.
@@ -16,7 +17,7 @@ export const faviconURL = (c: Pick<DirCard, "favicon">) => (c.favicon ? `/api/di
 export const maskableURL = (c: Pick<DirCard, "maskable">) => (c.maskable ? `/api/directory/icon/${c.maskable}` : "");
 
 export async function setListed(host: string, listed: boolean) {
-  setDirectory((l) => l?.map((c) => (c.host === host ? { ...c, listed } : c))); // show it at once
+  setDirectory((directory() ?? []).map((c) => (c.host === host ? { ...c, listed } : c))); // show it at once
   try {
     await api("/api/directory/listed", { host, listed });
   } finally {

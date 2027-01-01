@@ -1,6 +1,6 @@
-import { render } from "solid-js/web";
-import { Router, Route, Navigate, useLocation, useNavigate } from "@solidjs/router";
-import { Show, createEffect, onMount, type ParentProps } from "solid-js";
+import { render } from "@solidjs/web";
+import { createRouter, useLocation, useNavigate } from "@solidjs/router";
+import { Loading, Show, createEffect, onSettled, type ParentProps } from "solid-js";
 import "@sparkstone/css";
 import "./tokens.css";
 import "./app.css";
@@ -33,12 +33,12 @@ const Deploy = otherPage("Deploy");
 const MemberHome = otherPage("MemberHome");
 
 function Shell(props: ParentProps) {
-  onMount(loadSession);
+  onSettled(() => { void loadSession(); });
   // links inside the dashboard are plain paths: keep the server being acted on in the address after each one
   const loc = useLocation();
   const navigate = useNavigate();
-  createEffect(() => {
-    if (server && new URLSearchParams(loc.search).get("server") !== server) navigate(onServer(loc.pathname + loc.search + loc.hash), { replace: true });
+  createEffect(() => ({ search: loc.search, path: loc.pathname + loc.search + loc.hash }), ({ search, path }) => {
+    if (server && new URLSearchParams(search).get("server") !== server) navigate(onServer(path), { replace: true });
   });
   return <>{props.children}<ResultSheet /><Notices /></>;
 }
@@ -52,15 +52,20 @@ function StayConnected() {
   return null;
 }
 
-// Pages that need a login. MemberHome loads later, and needs an element of its own to load into: straight under the
-// root, Solid loses its place and the page stays blank.
+// back here after logging in
+function ToLogin() {
+  useNavigate()(`/login?next=${encodeURIComponent(location.pathname + location.search)}`, { replace: true });
+  return null;
+}
+
+// Pages that need a login. Most load apart from this file, so the bars stay up while one does.
 function Authed(props: ParentProps) {
   const loc = useLocation();
   return (
     <Show when={user() !== undefined}>
-      <Show when={user()} fallback={<Navigate href={`/login?next=${encodeURIComponent(location.pathname + location.search)}`} />}>
+      <Show when={user()} fallback={<ToLogin />}>
         <StayConnected />
-        <Show when={admin()} fallback={<Show when={APP_DOCS.test(loc.pathname)} fallback={<div><MemberHome /></div>}><main class="container page">{props.children}</main></Show>}>
+        <Show when={admin()} fallback={<Show when={APP_DOCS.test(loc.pathname)} fallback={<Loading><MemberHome /></Loading>}><main class="container page"><Loading>{props.children}</Loading></main></Show>}>
           <Nav />
           <Page>{props.children}</Page>
         </Show>
@@ -73,7 +78,7 @@ function Page(props: ParentProps) {
   const { s, mutate } = useUpdate();
   return (
     <div class="dock-space">
-      <main class="container page"><ReloadBanner /><UpdateBanner s={s} />{props.children}</main>
+      <main class="container page"><ReloadBanner /><UpdateBanner s={s} /><Loading>{props.children}</Loading></main>
       <UpdateFooter s={s} mutate={mutate} />
     </div>
   );
@@ -83,33 +88,39 @@ setupInstall();
 watchForUpdates();
 sayIfUpdated();
 
-render(() => (
-  <Router root={Shell}>
-    <Route path="/login" component={Login} />
-    <Route path="/invite" component={Invite} />
-    <Route path="/" component={Authed}>
-      <Route path="/" component={Apps} />
-      <Route path="/apps/:app" component={AppPage} />
-      <Route path="/apps/:app/domains" component={AppDomains} />
-      <Route path="/apps/:app/services" component={AppServices} />
-      <Route path="/apps/:app/sites/:site/logs" component={Logs} />
-      <Route path="/apps/:app/sync-log" component={Logs} />
-      <Route path="/apps/:app/env" component={Env} />
-      <Route path="/apps/:app/deploy" component={Deploy} />
-      <Route path="/apps/:app/docs" component={Docs} />
-      <Route path="/server" component={Server} />
-      <Route path="/domains" component={Domains} />
-      <Route path="/certificates" component={Certificates} />
-      <Route path="/not-found" component={NotFound} />
-      <Route path="/services" component={Services} />
-      <Route path="/store" component={Store} />
-      <Route path="/store/install" component={Store} />
-      <Route path="/store/catalogs" component={Store} />
-      <Route path="/store/apps/:catalog/:id" component={Store} />
-      <Route path="/users" component={Users} />
-      <Route path="/tokens" component={Tokens} />
-      <Route path="/backups" component={Backups} />
-    </Route>
-  </Router>
-), document.getElementById("root")!);
+const Dashboard = createRouter({
+  routes: [
+    { path: "/login", component: Login },
+    { path: "/invite", component: Invite },
+    {
+      path: "/",
+      component: Authed,
+      children: [
+        { path: "/", component: Apps },
+        { path: "/apps/:app", component: AppPage },
+        { path: "/apps/:app/domains", component: AppDomains },
+        { path: "/apps/:app/services", component: AppServices },
+        { path: "/apps/:app/sites/:site/logs", component: Logs },
+        { path: "/apps/:app/sync-log", component: Logs },
+        { path: "/apps/:app/env", component: Env },
+        { path: "/apps/:app/deploy", component: Deploy },
+        { path: "/apps/:app/docs", component: Docs },
+        { path: "/server", component: Server },
+        { path: "/domains", component: Domains },
+        { path: "/certificates", component: Certificates },
+        { path: "/not-found", component: NotFound },
+        { path: "/services", component: Services },
+        { path: "/store", component: Store },
+        { path: "/store/install", component: Store },
+        { path: "/store/catalogs", component: Store },
+        { path: "/store/apps/:catalog/:id", component: Store },
+        { path: "/users", component: Users },
+        { path: "/tokens", component: Tokens },
+        { path: "/backups", component: Backups },
+      ],
+    },
+  ],
+});
+
+render(() => <Dashboard>{(props) => <Shell>{props.children}</Shell>}</Dashboard>, document.getElementById("root")!);
 watchSheetHistory();

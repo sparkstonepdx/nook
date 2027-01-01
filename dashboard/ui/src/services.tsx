@@ -1,4 +1,5 @@
-import { For, Show, createEffect, createMemo, createResource, createSignal, untrack } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
+import { createResource } from "./resource";
 import { api, attempt, runCmd, say } from "./api";
 import { Confirm, ConfirmStrip, ErrorAlert, Field, Sheet, StatusBadge } from "./components";
 import { live } from "./live";
@@ -43,14 +44,15 @@ export function createServices() {
   const [state, setState] = createSignal<ServicesState<ServicesView>>({ name: "loading" });
   const move = (event: ServicesEvent<ServicesView>) => setState((now) => nextServices(now, event));
   const [answer, { refetch: readAgain }] = createResource(readServices);
-  createEffect(() => {
-    if (answer.state === "errored") move({ name: "read failed", problem: String(answer.error.message) });
-    if (answer.state === "ready") move({ name: "read", view: answer() });
+  createEffect(() => ({ reading: answer.loading, problem: answer.error?.message, view: answer() }), ({ reading, problem, view }) => {
+    if (reading) return;
+    if (problem) move({ name: "read failed", problem });
+    else if (view) move({ name: "read", view });
   });
 
   const following = createMemo(() => state().name === "following");
   const followed = live<ServicesView>("services", () => (following() ? {} : undefined), { onValue: (view) => move({ name: "live value", view }) });
-  createEffect(() => { if (followed.error()) move({ name: "live failed", problem: `Can't see how the move is going right now. nook keeps trying, and you can reload the page to look again. (${followed.error()})` }); });
+  createEffect(followed.error, (error) => { if (error) move({ name: "live failed", problem: `Can't see how the move is going right now. nook keeps trying, and you can reload the page to look again. (${error})` }); });
 
   const view = () => { const now = state(); return "view" in now ? now.view : undefined; };
   const problem = () => { const now = state(); return "problem" in now ? now.problem : ""; };
@@ -85,8 +87,7 @@ export function ServiceConnections(props: { services: ReturnType<typeof createSe
   const migrationOf = (binding: Binding) => (view()?.migrations ?? []).find((migration) => migration.app === binding.app && migration.interface === binding.interface);
   const isMoving = (binding: Binding) => !!migrationOf(binding) && !migrationOf(binding)!.done;
 
-  createEffect(() => {
-    const migrations = view()?.migrations ?? [];
+  createEffect(() => view()?.migrations ?? [], (migrations) => {
     for (const migration of migrations) {
       const key = migration.app + migration.started;
       if (!migration.done || told.has(key)) continue;
@@ -139,7 +140,7 @@ export function ServiceConnections(props: { services: ReturnType<typeof createSe
                 <span class="row-main">
                   <span><Show when={!props.app}>{binding.app} <span class="text-secondary">uses</span> </Show>{providerName(binding.provider)}</span>
                   <small>Gives it {serviceName(binding.interface)}<Show when={binding.env.length}>, through <span class="mono">{binding.env.join(" ")}</span></Show></small>
-                  <Show when={isMoving(binding)}><small classList={{ "text-error": !!migrationOf(binding)!.problem }}>{moveText(migrationOf(binding)!)}</small></Show>
+                  <Show when={isMoving(binding)}><small class={{ "text-error": !!migrationOf(binding)!.problem }}>{moveText(migrationOf(binding)!)}</small></Show>
                   <Show when={migrationOf(binding)?.error}><small class="text-error">Couldn't move to {providerName(migrationOf(binding)!.to)}: {migrationOf(binding)!.error}</small></Show>
                 </span>
                 <span class="row-end">

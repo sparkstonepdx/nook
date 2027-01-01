@@ -1,4 +1,5 @@
-import { For, Show, createResource, createSignal } from "solid-js";
+import { For, Show, createSignal } from "solid-js";
+import { createResource } from "./resource";
 import { admin, api, attempt, say } from "./api";
 import { Confirm, ErrorAlert, Field } from "./components";
 
@@ -145,7 +146,7 @@ function NewToken(props: { issuer: Issuer; issuers: Issuer[]; apps: string[]; na
         </Field>
         <Show when={target() === NEW_NAME}>
           <Field label="New name">
-            <input class="input mono" maxLength={63} pattern="[a-z0-9][a-z0-9\-]*" placeholder="design-assets" value={newName()} onInput={(event) => setNewName(event.currentTarget.value)} />
+            <input class="input mono" maxlength={63} pattern="[a-z0-9][a-z0-9\-]*" placeholder="design-assets" value={newName()} onInput={(event) => setNewName(event.currentTarget.value)} />
           </Field>
         </Show>
       </div>
@@ -158,7 +159,7 @@ function NewToken(props: { issuer: Issuer; issuers: Issuer[]; apps: string[]; na
         </For>
       </div>
       <div class="field-row">
-        <Field label="Label"><input class="input" maxLength={40} placeholder="laptop" value={label()} onInput={(event) => setLabel(event.currentTarget.value)} /></Field>
+        <Field label="Label"><input class="input" maxlength={40} placeholder="laptop" value={label()} onInput={(event) => setLabel(event.currentTarget.value)} /></Field>
         <button class="btn" disabled={!ready()}>New token</button>
       </div>
     </form>

@@ -1,4 +1,4 @@
-import { Show, createSignal, lazy, onMount, type Component } from "solid-js";
+import { Show, createSignal, lazy, onSettled, type Component } from "solid-js";
 import { newerBuildReady } from "./update";
 
 // The pages that aren't needed to show the app list, loaded apart from it so it shows sooner.
@@ -21,9 +21,8 @@ export const Docs = lazy(() => orUnloaded(import("./pages/Docs")));
 // loading again by itself could go round forever.
 function UnloadedPage() {
   const [failed, setFailed] = createSignal(false);
-  onMount(async () => {
-    if (await newerBuildReady()) location.reload();
-    else setFailed(true);
+  onSettled(() => {
+    void newerBuildReady().then((ready) => { if (ready) location.reload(); else setFailed(true); });
   });
   return (
     <Show when={failed()} fallback={<p class="empty">Loading…</p>}>

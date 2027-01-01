@@ -1,4 +1,5 @@
-import { For, Show, createEffect, createResource, createSignal, untrack } from "solid-js";
+import { For, Show, createEffect, createSignal } from "solid-js";
+import { createResource } from "./resource";
 import { api } from "./api";
 import { ConfirmStrip, Field, Sheet, StatusBadge } from "./components";
 import { ago } from "./format";
@@ -91,9 +92,8 @@ function SetupForm(props: { onStarted: () => void }) {
   const [own, setOwn] = createSignal(true);
   const canOwn = () => !move() && underDash() && dns() && link();
   const underDash = () => !!info()?.cloudflare && address().trim().endsWith("." + info()!.dashboard);
-  createEffect(() => {
-    const i = info();
-    if (i?.cloudflare && !untrack(address)) setAddress(`server-${(links()?.links.length ?? 0) + 2}.${i.dashboard}`);
+  createEffect(() => ({ i: info(), linked: links()?.links.length ?? 0 }), ({ i, linked }) => {
+    if (i?.cloudflare && !address()) setAddress(`server-${linked + 2}.${i.dashboard}`);
   });
   // turning passwords off needs a key left to log in with: yours, or the private key you're logging in with
   const canNoPw = () => !!pub().trim() || by() === "key";
@@ -134,8 +134,8 @@ function SetupForm(props: { onStarted: () => void }) {
         <Field label="User"><input class="input mono" autocomplete="off" spellcheck={false} value={user()} onInput={(e) => setUser(e.currentTarget.value)} /></Field>
       </div>
       <div class="seg" role="group" aria-label="Log in with">
-        <button type="button" aria-pressed={by() === "password"} classList={{ on: by() === "password" }} onClick={() => { setBy("password"); setSecret(""); }}>Password</button>
-        <button type="button" aria-pressed={by() === "key"} classList={{ on: by() === "key" }} onClick={() => { setBy("key"); setSecret(""); }}>Private key</button>
+        <button type="button" aria-pressed={by() === "password" ? "true" : "false"} class={{ on: by() === "password" }} onClick={() => { setBy("password"); setSecret(""); }}>Password</button>
+        <button type="button" aria-pressed={by() === "key" ? "true" : "false"} class={{ on: by() === "key" }} onClick={() => { setBy("key"); setSecret(""); }}>Private key</button>
       </div>
       <Show when={by() === "password"} fallback={
         <Field label="Private key" hint="The whole file, without a passphrase. Used once to add this server's own key, then forgotten.">
@@ -261,7 +261,7 @@ function KeyHelp() {
       <div class="stack">
         <div class="seg" role="group" aria-label="Your computer">
           {(Object.keys(keyHelp) as OS[]).map((o) => (
-            <button type="button" aria-pressed={os() === o} classList={{ on: os() === o }} onClick={() => setOS(o)}>{keyHelp[o].label}</button>
+            <button type="button" aria-pressed={os() === o ? "true" : "false"} class={{ on: os() === o }} onClick={() => setOS(o)}>{keyHelp[o].label}</button>
           ))}
         </div>
         <p class="hint">Your public key is the file ending in <span class="mono">.pub</span> ({h().file}). It's safe to give out; the file without <span class="mono">.pub</span> is the private half, which never leaves your computer. {os() === "windows" ? "In PowerShell:" : "In a terminal:"}</p>

@@ -1,5 +1,6 @@
-import { For, Show, createEffect, createResource, createSignal, on } from "solid-js";
-import { A, useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { createResource } from "../resource";
+import { useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router";
 import { api, attempt, say, type PublicPort } from "../api";
 import { capitalized, memoryText } from "../apps";
 import { AppNameInput, Field, PageHead, Sheet, StatusBadge, Confirm, useLeave } from "../components";
@@ -37,8 +38,8 @@ const appPath = (a: CatalogApp) => `/store/apps/${encodeURIComponent(a.catalog)}
 
 function AppIcon(props: { app: CatalogApp; big?: boolean }) {
   return (
-    <Show when={props.app.icon} fallback={<span class="app-coin" classList={{ big: props.big }} aria-hidden="true">{props.app.name.slice(0, 1)}</span>}>
-      {(i) => <img class="app-coin" classList={{ big: props.big }} src={imageURL(props.app, i())} alt="" width={props.big ? 64 : 44} height={props.big ? 64 : 44} />}
+    <Show when={props.app.icon} fallback={<span class={["app-coin", { big: props.big }]} aria-hidden="true">{props.app.name.slice(0, 1)}</span>}>
+      {(i) => <img class={["app-coin", { big: props.big }]} src={imageURL(props.app, i())} alt="" width={props.big ? 64 : 44} height={props.big ? 64 : 44} />}
     </Show>
   );
 }
@@ -84,7 +85,8 @@ export default function Store() {
   const row = () => data()?.installed.find((r) => r.app === open());
   const pollNow = watchJobs();
   // a job that just finished changes versions and the list: read it again
-  createEffect(on(() => jobs().filter((j) => j.done).map((j) => j.app + j.updated).join(), (k, prev) => { if (prev !== undefined && k !== prev) refetch(); }));
+  const finished = createMemo(() => jobs().filter((j) => j.done).map((j) => j.app + j.updated).join());
+  createEffect(finished, () => { void refetch(); }, { defer: true });
   const installing = () => jobs().filter((j) => j.action === "install" && (running(j) || (j.error && !data()?.installed.some((r) => r.app === j.app))));
 
   // A storefront's "Install on nook" lands here: /store/install?app=ID&catalog=official, or &source=owner/repo
@@ -92,11 +94,9 @@ export default function Store() {
   const [params, setParams] = useSearchParams();
   const [offer, setOffer] = createSignal<string | null>(null);
   let handled = false;
-  createEffect(() => {
-    const d = data(), app = params.app as string | undefined;
+  createEffect(() => ({ d: data(), app: params.app as string | undefined, source: params.source as string | undefined }), ({ d, app, source }) => {
     if (!d || !app || handled) return;
     handled = true;
-    const source = params.source as string | undefined;
     const cat = source ? d.catalogs.find((c) => c.repo?.toLowerCase() === source.toLowerCase() || c.url === source || c.url === `${source.replace(/\/$/, "")}/`) : d.catalogs.find((c) => c.official);
     if (!cat) { setOffer(source!); return; }
     const a = d.catalog.find((x) => x.catalog === cat.id && x.id === app);
@@ -134,9 +134,9 @@ export default function Store() {
       <Show when={data.error || data()?.error}><div class="note note-bad">{String(data.error?.message ?? data()?.error)}</div></Show>
 
       <nav class="tabs" role="tablist">
-        <A href="/store" end class="tab" activeClass="tab-active" role="tab">Installed<Show when={data()?.installed.length}> ({data()!.installed.length})</Show></A>
-        <A href="/store/install" class="tab" activeClass="tab-active" role="tab">Browse</A>
-        <A href="/store/catalogs" class="tab" activeClass="tab-active" role="tab">Catalogs</A>
+        <a href="/store" class={["tab", { "tab-active": loc.pathname === "/store" }]} role="tab">Installed<Show when={data()?.installed.length}> ({data()!.installed.length})</Show></a>
+        <a href="/store/install" class={["tab", { "tab-active": browsing() }]} role="tab">Browse</a>
+        <a href="/store/catalogs" class={["tab", { "tab-active": managing() }]} role="tab">Catalogs</a>
       </nav>
 
       <Show when={!browsing() && !managing()}>
@@ -152,7 +152,7 @@ export default function Store() {
             </For>
           </ul>
         </Show>
-        <Show when={data()?.installed.length} fallback={<Show when={data() && !installing().length}><p class="empty">You haven't installed anything from the Store yet. <A class="link" href="/store/install">Browse apps</A></p></Show>}>
+        <Show when={data()?.installed.length} fallback={<Show when={data() && !installing().length}><p class="empty">You haven't installed anything from the Store yet. <a class="link" href="/store/install">Browse apps</a></p></Show>}>
           <ul class="list">
             <For each={data()!.installed}>
               {(r) => (
@@ -178,7 +178,7 @@ export default function Store() {
         <ul class="list">
           <For each={data()?.catalog} fallback={<Show when={data()}><li class="row"><span class="empty">There are no apps here yet.</span></li></Show>}>
             {(a) => (
-              <li><A class="row" href={appPath(a)}>
+              <li><a class="row" href={appPath(a)}>
                 <AppIcon app={a} />
                 <span class="row-main">
                   <span>{a.name} <Origin official={a.official} name={a.catalogName} /> <Show when={a.experimental}><Experimental /></Show></span>
@@ -186,7 +186,7 @@ export default function Store() {
                   <Show when={a.needsNewerNook}><small>Needs nook {a.nook} or newer</small></Show>
                 </span>
                 <span class="row-end"><Show when={installedIDs().has(`${a.catalog}/${a.id}`)}><span class="badge">Installed</span></Show><span class="chev">›</span></span>
-              </A></li>
+              </a></li>
             )}
           </For>
         </ul>
@@ -262,7 +262,7 @@ const hasAddress = (app: CatalogApp) => (app.kind || "web") === "web";
 // A need's service name without "?" or a version ("email?", "postgres>=16"); a list as "a, b or c".
 const serviceOf = (n: string) => n.replace(/[?<>=~^].*$/, "");
 const orList = (v?: string[]) => (v?.length ? (v.length > 1 ? `${v.slice(0, -1).join(", ")} or ${v.at(-1)}` : v[0]) : "");
-const appLinks = (list: CatalogApp[]) => <For each={list}>{(p, i) => <>{i() ? ", " : ""}<A class="link" href={appPath(p)}>{p.name}</A></>}</For>;
+const appLinks = (list: CatalogApp[]) => <For each={list}>{(p, i) => <>{i() ? ", " : ""}<a class="link" href={appPath(p)}>{p.name}</a></>}</For>;
 
 function NeedsNook(props: { name: string; version: string }) {
   return <div class="note note-warn"><span>{props.name} needs nook {props.version} or newer. Update nook first.</span></div>;
@@ -366,7 +366,7 @@ function InstalledSheet(props: { row?: Row; onClose: () => void; onDone: () => v
   const job = () => props.row && jobFor(props.row.app);
   const phase = () => shownPhase(requested(), job(), before());
   const [watching, setWatching] = createSignal(false);
-  createEffect(() => { if (running(job())) setWatching(true); });
+  createEffect(() => running(job()), (isRunning) => { if (isRunning) setWatching(true); });
   const close = () => { session++; setPhaseNow("form"); setWatching(false); props.onClose(); };
   const showing = () => phase() !== "form" || watching();
   const ended = () => phase() === "done" || (phase() === "form" && job()?.done && !job()?.error);
@@ -425,7 +425,7 @@ function InstalledSheet(props: { row?: Row; onClose: () => void; onDone: () => v
                   props.onDone();
                 }}>{installingPkgs() ? "Installing…" : "Install packages"}</button>
               </Show>
-              <A class="btn btn-secondary" href={`/apps/${r().app}`}>Settings</A>
+              <a class="btn btn-secondary" href={`/apps/${r().app}`}>Settings</a>
             </div>
           </div>
           </Show>

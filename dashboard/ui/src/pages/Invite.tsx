@@ -1,4 +1,5 @@
-import { Show, createResource, createSignal } from "solid-js";
+import { Show, createSignal } from "solid-js";
+import { createResource } from "../resource";
 import { useNavigate, useSearchParams } from "@solidjs/router";
 import { api, loadSession, unkeptLogin, user } from "../api";
 import { ErrorAlert, Field, Logo } from "../components";

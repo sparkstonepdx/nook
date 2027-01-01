@@ -1,4 +1,5 @@
-import { For, type JSX } from "solid-js";
+import { For } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 // Terminal output (logs, command output) often carries ANSI escape codes: colours from a logger like
 // tracing or zap, bold, dim. Ansi renders the SGR ones (ESC[...m) as styled spans and drops every other

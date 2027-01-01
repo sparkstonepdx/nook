@@ -1,4 +1,5 @@
-import { For, Show, createResource, createSignal } from "solid-js";
+import { For, Show, createSignal } from "solid-js";
+import { createResource } from "../resource";
 import { api, runCmd } from "../api";
 import { Confirm, Field, PageHead, Sheet, StatusBadge } from "../components";
 import { listOf } from "../format";

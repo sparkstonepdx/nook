@@ -17,7 +17,7 @@ export const running = (j?: StoreJob) => !!j && !j.done;
 // for right after starting one.
 export function watchJobs() {
   const l = live<{ jobs: StoreJob[] }>("storeJobs");
-  createEffect(() => { const d = l.data(); if (d) setJobs(d.jobs ?? []); });
+  createEffect(l.data, (d) => { if (d) setJobs(d.jobs ?? []); });
   return l.poke;
 }
 

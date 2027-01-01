@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createMemo, createSignal, untrack } from "solid-js";
 import { api, attempt, runCmd, switchServer } from "./api";
 import { canCallOff, jobWords, moveEnded, sideWords, type AppMoveJob, type AppMoving, type MoveByHand } from "./appmove-words";
 import { Confirm, ConfirmStrip, ErrorAlert, Field, Sheet, TokenBox } from "./components";
@@ -41,7 +41,7 @@ export function MoveRow(props: { app: string; moves: AppMoves }) {
 // The move to begin, and then the one that began, to its end.
 function MoveSheet(props: { app: string; moves: AppMoves; onClose: () => void }) {
   const [begun, setBegun] = createSignal<AppMoveJob>();
-  const id = begun()?.id ?? props.moves.leaving(props.app)?.id;
+  const id = untrack(() => props.moves.leaving(props.app)?.id);
   const job = () => { const known = begun()?.id ?? id; return known ? props.moves.jobs().find((candidate) => candidate.id === known) ?? begun() : undefined; };
   return (
     <Show when={job()} fallback={<BeginSheet app={props.app} onClose={props.onClose} onBegun={(move) => { setBegun(move); props.moves.poke(); }} />}>
@@ -95,7 +95,7 @@ function JobSheet(props: { job: AppMoveJob; moves: AppMoves; onClose: () => void
   return (
     <Sheet open title={words().title} onClose={props.onClose} wide>
       <div class="stack">
-        <div class="note" classList={{ "note-bad": words().tight, "note-warn": !words().tight }} role="status"><span>{words().detail}</span></div>
+        <div class={["note", { "note-bad": words().tight, "note-warn": !words().tight }]} role="status"><span>{words().detail}</span></div>
         <Show when={!moveEnded(props.job)}><p class="hint">You can close this page: the move goes on. The home page shows how far it is.</p></Show>
         <Show when={props.job.state === "moved" && props.job.token}><TokenBox token={props.job.token!} note="It's kept here until you press Done. Store it as the repo's NOOK_TOKEN secret first." /></Show>
         <div class="actions-row">
@@ -130,7 +130,7 @@ const sameOffers = (before: MoveByHand[], after: MoveByHand[]) => JSON.stringify
 
 // For when the server that runs the move can't finish it.
 export function MoveByHandButtons(props: { app: string; moving: AppMoving; after: (done: Promise<unknown>) => void }) {
-  const offers = createMemo(() => sideWords(props.app, props.moving).byHand, [], { equals: sameOffers });
+  const offers = createMemo(() => sideWords(props.app, props.moving).byHand, { equals: sameOffers });
   return (
     <For each={offers()}>
       {(offer) => <Confirm label={offer.label} class="btn btn-secondary btn-sm" ask={offer.ask} yes={offer.label}
