@@ -1,5 +1,11 @@
 # nook
 
+## 1.90.0
+
+### Minor Changes
+
+- 7a759f9: Updating nook shows each step, like installing an app does. You can close it and it keeps going, and an update that's cut off partway is finished or can be tried again.
+
 ## 1.89.0
 
 ### Minor Changes
