@@ -637,7 +637,7 @@ var operatorOps = map[string]bool{
 	"certs": true, "certSet": true, "certRemove": true, "caddyPlugin": true, "caddyUpgrade": true,
 	"store": true, "storeJobs": true, "storeImage": true, "storeInstall": true, "storeUpdate": true, "storePolicy": true,
 	"services": true, "bind": true, "unbind": true, "directory": true, "directorySet": true,
-	"updateStatus": true, "updateNow": true, "updateCheck": true,
+	"updateStatus": true, "updateJob": true, "updateNow": true, "updateCheck": true,
 	"systemStatus": true, "systemCheck": true, "systemUpdate": true, "systemAuto": true,
 	"backupStatus": true, "backupRun": true, "backupSnapshots": true, "appDisk": true,
 }

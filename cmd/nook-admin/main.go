@@ -98,14 +98,13 @@ func main() {
 	update.Version = version
 	core.UpdateHooks.Status = update.CurrentStatus
 	core.UpdateHooks.Now = func(out *bytes.Buffer) error {
-		// a backup first, when they're set up; one that fails is said, not a reason to hold the update back
+		var backup func() error
 		if core.LoadBackupConfig().Configured() {
-			if err := core.New(out).BackupRun("before update"); err != nil {
-				fmt.Fprintf(out, "backup before the update: %v\n", err)
-			}
+			backup = func() error { return core.New(out).BackupRun("before update") }
 		}
-		return update.Apply(out, false)
+		return update.Apply(out, false, backup)
 	}
+	core.UpdateHooks.Job = func() any { return map[string]any{"job": update.CurrentJob()} }
 	core.UpdateHooks.Notify = update.Notify
 	core.UpdateHooks.Check = func() (any, error) {
 		update.Check(io.Discard, false) // the error is recorded in the status
@@ -130,6 +129,7 @@ func main() {
 		noApt := fs.Bool("no-apt", false, "don't apt-get install missing packages")
 		fs.Parse(args)
 		die(install.Run(install.Opts{BaseDomain: *domain, SSHHost: *ip, Upgrade: *upgrade, NoApt: *noApt, Out: os.Stdout}))
+		update.SetupWorked()
 	case "create":
 		needRoot()
 		if len(args) < 1 {
@@ -307,7 +307,7 @@ func main() {
 			die(err)
 			return
 		}
-		die(update.Apply(os.Stdout, false))
+		die(update.Apply(os.Stdout, false, nil))
 	case "move":
 		needRoot()
 		switch {
@@ -395,6 +395,7 @@ func main() {
 	case "helper":
 		needRoot()
 		log.SetFlags(0)
+		update.Resume(log.Writer())
 		die(core.ServeHelper())
 	case "web":
 		serveWeb()

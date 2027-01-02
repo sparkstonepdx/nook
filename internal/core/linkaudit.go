@@ -107,4 +107,4 @@ func LinkAudit(n int, all bool) []AuditEntry {
 // lookOps only read: left out of the short list.
 var lookOps = map[string]bool{"overview": true, "headroom": true, "domains": true, "siteLogs": true, "syncLog": true, "instructions": true, "appDocs": true,
 	"envGet": true, "tokenList": true, "appTokens": true, "dnsPlan": true, "notFoundGet": true, "certs": true, "store": true, "storeJobs": true, "storeImage": true,
-	"services": true, "directory": true, "updateStatus": true, "systemStatus": true, "backupStatus": true, "backupSnapshots": true, "appDisk": true}
+	"services": true, "directory": true, "updateStatus": true, "updateJob": true, "systemStatus": true, "backupStatus": true, "backupSnapshots": true, "appDisk": true}

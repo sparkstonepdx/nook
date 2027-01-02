@@ -119,7 +119,7 @@ This project used to be called app-host. Running `nook-admin install` (or `--upg
 ## Updating
 
 - Releases are automatic. A PR that should ship adds a changeset (`npx changeset`: patch, minor or major, plus a changelog line; see `.changeset/README.md`). When it merges, the release workflow bumps the version, writes `CHANGELOG.md`, commits that to main, then tags, builds both architectures, signs `checksums.txt` with ed25519 and publishes the release with those notes. PRs without a changeset release nothing. One-time setup: `scripts/setup-release-key.sh`.
-- Servers: `nook-admin update` verifies the signature against the key built into the running binary, swaps both binaries, runs the install step again, and restarts the dashboard. Running sites are not touched.
+- Servers: `nook-admin update` verifies the signature against the key built into the running binary, swaps both binaries, runs the install step again, and restarts the dashboard. Running sites are not touched. The dashboard shows each step to anyone who opens it. The steps are saved in `/var/lib/nook/update-job.json`: an update that's cut off before the new version is in place says so and can be tried again, and one cut off after that is finished when the helper starts.
 - Notifications: a daily check shows "update available" on the dashboard (with an Update button) and in the SSH login message, and posts to `UPDATE_NOTIFY_URL` (ntfy, Discord or Slack) if set in `/etc/nook/update.env`.
 - While the repo is private the server needs a read-only `GITHUB_TOKEN` in `/etc/nook/update.env`.
 

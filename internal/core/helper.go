@@ -30,6 +30,7 @@ var UpdateHooks struct {
 	Status func() (any, error)
 	Check  func() (any, error) // ask GitHub now
 	Now    func(out *bytes.Buffer) error
+	Job    func() any                    // the update that's going, or the last one
 	Notify func(title, msg string) error // a push to the admin's phone (update.Notify)
 }
 
@@ -317,6 +318,11 @@ func Dispatch(req *rpc.Request) rpc.Response {
 			return data(nil, errors.New("updates aren't available"))
 		}
 		return data(UpdateHooks.Status())
+	case "updateJob":
+		if UpdateHooks.Job == nil {
+			return data(nil, errors.New("updates aren't available"))
+		}
+		return data(UpdateHooks.Job(), nil)
 	case "instructions":
 		if _, err := LookupApp(p["app"]); err != nil {
 			return data(nil, err)
