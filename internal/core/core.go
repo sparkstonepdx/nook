@@ -20,6 +20,7 @@ import (
 
 	"github.com/sparkstonepdx/nook/internal/config"
 	"github.com/sparkstonepdx/nook/internal/names"
+	"github.com/sparkstonepdx/nook/internal/update"
 )
 
 // Host carries settings and where progress goes.
@@ -179,6 +180,9 @@ var lockFile = config.LockFile // a var for tests
 
 // Lock serializes everything that edits app state (the same lock the old scripts used).
 func Lock() (func(), error) {
+	if os.Getenv(update.HasAppLock) != "" { // an update is running this, and has the lock for it
+		return func() {}, nil
+	}
 	os.MkdirAll(filepath.Dir(lockFile), 0o755)
 	f, err := os.OpenFile(lockFile, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {

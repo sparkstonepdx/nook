@@ -9,11 +9,13 @@ import (
 	"io"
 	"log"
 	"net"
+	"net/http"
 	"os"
 	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -47,33 +49,26 @@ func ServeHelper() error {
 	os.Chown(dir, 0, webGID)
 	os.Chmod(dir, 0o750)
 	inHelper = true // before anything that asks for work only the helper does
-	if WatchSites() {
-		go retirePathUnits()
+	// while this version is being tried, it only answers: what it did to the apps couldn't be undone
+	trying := update.Trying()
+	waiting.Store(trying)
+	if !trying {
+		startWork()
 	}
-	if _, err := FollowUpdates(log.Writer()); err != nil {
-		log.Printf("couldn't follow the Store's updates: %v", err)
-	}
-	// after those two, which go on with the apps these start; before anyone can ask for a new move
-	(&Host{S: config.Load(), Out: log.Writer()}).recoverMove()
-	recoverAppMoves()
-	recoverMigrations()
-	go recoverFrozen()
 	os.Remove(config.HelperSocket)
 	ln, err := net.Listen("unix", config.HelperSocket)
 	if err != nil {
 		return err
 	}
-	go func() {
-		if err := RestartStale(log.Writer(), false); err != nil {
-			log.Print(err)
-		}
-	}()
-	go WatchWildcards()
-	go WatchAppTLS()
-	go WatchOwnDNS()
-	go WatchLinkAddress()
-	go SweepStoreScratch()
-	go (&Host{Out: log.Writer()}).EnsureServerPackages()
+	if trying {
+		go func() {
+			update.Settled()
+			startWork()
+			watchServer()
+		}()
+	} else {
+		watchServer()
+	}
 	os.Chown(config.HelperSocket, 0, webGID)
 	os.Chmod(config.HelperSocket, 0o660)
 	log.Printf("helper listening on %s", config.HelperSocket)
@@ -87,6 +82,40 @@ func ServeHelper() error {
 		go handleHelper(c.(*net.UnixConn), webUID)
 	}
 }
+
+// startWork goes on with what the last helper was doing. Before anyone can ask for more: requests that change things
+// are refused until it's run.
+func startWork() {
+	if WatchSites() {
+		go retirePathUnits()
+	}
+	if _, err := FollowUpdates(log.Writer()); err != nil {
+		log.Printf("couldn't follow the Store's updates: %v", err)
+	}
+	// after those two, which go on with the apps these start
+	(&Host{S: config.Load(), Out: log.Writer()}).recoverMove()
+	recoverAppMoves()
+	recoverMigrations()
+	go recoverFrozen()
+	waiting.Store(false)
+}
+
+func watchServer() {
+	go func() {
+		if err := RestartStale(log.Writer(), false); err != nil {
+			log.Print(err)
+		}
+	}()
+	go WatchWildcards()
+	go WatchAppTLS()
+	go WatchOwnDNS()
+	go WatchLinkAddress()
+	go SweepStoreScratch()
+	go (&Host{Out: log.Writer()}).EnsureServerPackages()
+}
+
+// waiting is whether the helper leaves its work, and requests that change things, until this version is accepted.
+var waiting atomic.Bool
 
 func peerUID(c *net.UnixConn) (int, error) {
 	raw, err := c.SyscallConn()
@@ -125,6 +154,10 @@ func handleHelper(c *net.UnixConn, webUID int) {
 	}
 	if !rpc.Ops[req.Op] {
 		json.NewEncoder(c).Encode(rpc.Response{Error: "unknown operation", Status: 404})
+		return
+	}
+	if waiting.Load() && !lookOps[req.Op] {
+		json.NewEncoder(c).Encode(rpc.Response{Error: update.TryLater, Status: http.StatusServiceUnavailable})
 		return
 	}
 	if req.Op == "notFoundSet" { // the page itself stays out of the log

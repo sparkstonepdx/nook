@@ -88,6 +88,19 @@ func die(err error) {
 	}
 }
 
+// runsDuringUpdate is whether a command goes ahead while a new version of nook is being tried: what the update itself
+// runs, and what changes nothing that matters to it. The firewall has to: as the server starts, apps wait for it, and
+// the update waits for them.
+func runsDuringUpdate(cmd string, args []string) bool {
+	switch cmd {
+	case "version", "install", "helper", "web", "firewall":
+		return true
+	case "update":
+		return len(args) == 1 && args[0] == "finish"
+	}
+	return false
+}
+
 func needRoot() {
 	if os.Geteuid() != 0 {
 		die(fmt.Errorf("run as root"))
@@ -117,6 +130,10 @@ func main() {
 	cmd, args := os.Args[1], os.Args[2:]
 	h := core.New(os.Stdout)
 	h.By = core.MadeOnServer
+	if !runsDuringUpdate(cmd, args) && os.Geteuid() == 0 && update.Trying() {
+		fmt.Fprintln(os.Stderr, "waiting for nook's update to finish")
+		update.Settled()
+	}
 	switch cmd {
 	case "version":
 		fmt.Println(version)
@@ -286,6 +303,10 @@ func main() {
 		}
 	case "update":
 		needRoot()
+		if len(args) == 1 && args[0] == "finish" { // the update's own last steps (nook-update-finish)
+			die(update.Finish(os.Stdout))
+			return
+		}
 		check, notify := false, false
 		for _, a := range args {
 			check = check || a == "--check"

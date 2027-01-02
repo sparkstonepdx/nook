@@ -42,7 +42,7 @@ func apiMain(tok string) {
 		fail("site %q must be a subdomain like \"blog\" or a hostname like \"client.com\"", site)
 	}
 	client := &http.Client{Timeout: 20 * time.Minute}
-	call := func(method, path string, body io.Reader, ctype string) (int, []byte) {
+	once := func(method, path string, body io.Reader, ctype string) (int, []byte) {
 		req, err := http.NewRequest(method, base+path, body)
 		if err != nil {
 			fail("%v", err)
@@ -59,6 +59,15 @@ func apiMain(tok string) {
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		return resp.StatusCode, b
+	}
+	call := func(method, path string, body io.ReadSeeker, ctype string) (int, []byte) {
+		return untilUpdated(func() (int, []byte) {
+			if body == nil {
+				return once(method, path, nil, ctype)
+			}
+			body.Seek(0, io.SeekStart)
+			return once(method, path, io.NopCloser(body), ctype)
+		})
 	}
 	errOf := func(b []byte) string {
 		var e struct {
@@ -164,6 +173,29 @@ func apiMain(tok string) {
 		fail("%s is deployed but isn't healthy: %s didn't answer under 400 within 60 s. Its logs are on the dashboard.", host, res.Health)
 	}
 	live(site, name, host, url, pr)
+}
+
+// vars for tests
+var (
+	updateMayTake = 5 * time.Minute
+	askAgainEvery = 5 * time.Second
+)
+
+// untilUpdated asks again while the server's dashboard is restarting (502) or refuses changes (503), which is what
+// it does while nook updates.
+func untilUpdated(ask func() (int, []byte)) (int, []byte) {
+	said := false
+	for deadline := time.Now().Add(updateMayTake); ; time.Sleep(askAgainEvery) {
+		code, b := ask()
+		updating := code == http.StatusBadGateway || code == http.StatusServiceUnavailable
+		if !updating || time.Now().After(deadline) {
+			return code, b
+		}
+		if !said {
+			fmt.Println("the server's dashboard is restarting or updating; waiting for it")
+			said = true
+		}
+	}
 }
 
 // previewInfo reads the PR number (0 on a push, or when previews are off) and whether the PR just closed.
